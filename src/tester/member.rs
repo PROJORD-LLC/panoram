@@ -29,9 +29,18 @@ pub(super) fn events_agreed() -> bool {
 }
 
 /// The first Training Terms version that lists a sentence's signals (said.rs `Signals`): they're
-/// kept only for members who agreed to it. Above [`TERMS_VERSION`] until that version's page is
-/// published and the version raised, so until then no member has agreed to it and none are kept.
+/// kept only for members who agreed to it.
 pub const SIGNALS_TERMS: u32 = 8;
+
+/// The first Training Terms version that lists pause clips (turn_clips.rs): short sound clips at
+/// the pauses in what a member says to Pano, and this computer's pause counts. Kept only for
+/// members who agreed to it.
+pub const TURN_CLIPS_TERMS: u32 = 8;
+
+/// The member agreed to Training Terms that list pause clips.
+pub(super) fn turn_clips_agreed() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| s.terms >= TURN_CLIPS_TERMS))
+}
 
 /// The member agreed to Training Terms that list the signals.
 pub(super) fn signals_agreed() -> bool {
@@ -128,6 +137,7 @@ pub(super) fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R 
             s.day = today();
             s.seconds.clear();
             s.said = 0;
+            s.pause_clips = 0;
         }
     }
     let r = f(&mut g);

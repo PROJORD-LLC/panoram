@@ -23,9 +23,15 @@
 //! the pause side and it ends whatever the chance says. The starting point's pauses run to
 //! [`MAX_FRAMES`], so a chance of exactly zero is ended only by ears.rs's longest utterance.
 //!
-//! **Kept on this computer only**, never sent anywhere: pauses.json holds counts of silence lengths
-//! and nothing of what was said, locked like own_words.json with a key in the system's credential
-//! store (lock.rs, vault.rs). Without the credential store it's kept in memory until Panoram closes.
+//! **Kept on this computer**: pauses.json holds counts of silence lengths and nothing of what was
+//! said, locked like own_words.json with a key in the system's credential store (lock.rs, vault.rs).
+//! Without the credential store it's kept in memory until Panoram closes. For Training Program
+//! members who agreed to Training Terms that list it, the counts ([`counts`]) go with their pause
+//! clips (tester/turn_clips.rs), which this judge cuts at each pause it decides on.
+//!
+//! **The starting point** is Projord's when it has sent one: `pauses-start.json`, rebuilt from
+//! members' pause counts and shipped as a signed model update (model_update.rs `TURN_WAIT`, taken at
+//! the next start); otherwise the paper's below.
 
 use crate::lock;
 use base64::Engine as _;
@@ -87,7 +93,7 @@ impl Kind {
 /// Counts for one situation: how many silences were ends, and how many mid-thought pauses lasted
 /// each number of frames (`mid[k - 1]`: k frames).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-struct Cell {
+pub struct Cell {
     ends: f32,
     mid: Vec<f32>,
 }
@@ -130,14 +136,78 @@ fn calib_bin(p: f32) -> usize {
 
 const CELLS: usize = 6;
 
+/// The cells' names, in order ([`Pauses::cell`]: kind, then short or long for this person).
+pub const CELL_NAMES: [&str; CELLS] = ["talk-short", "talk-long", "answer-short", "answer-long", "busy-short", "busy-long"];
+
+/// This computer's pause counts, numbers only, for Training Program members' pause clips
+/// (tester/turn_clips.rs).
+pub fn counts() -> serde_json::Value {
+    let p = with(false, |m| m.pauses.clone());
+    let mut v = serde_json::to_value(&p).unwrap_or_default();
+    v["frame_ms"] = FRAME_MS.into();
+    v["max_frames"] = MAX_FRAMES.into();
+    v["cell_names"] = serde_json::json!(CELL_NAMES);
+    v
+}
+
 impl Default for Pauses {
     fn default() -> Self {
         seed()
     }
 }
 
-/// The starting point: every situation starts from the paper's pauses, as one turn's worth.
+/// The starting point: Projord's from members' pauses when it has sent one, else the paper's.
 fn seed() -> Pauses {
+    if cfg!(test) {
+        return paper_seed();
+    }
+    static FROM_MEMBERS: std::sync::OnceLock<Option<Vec<Cell>>> = std::sync::OnceLock::new();
+    let cells = FROM_MEMBERS.get_or_init(|| {
+        crate::model_update::take(&crate::model_update::TURN_WAIT);
+        let f = crate::model_update::file(&crate::model_update::TURN_WAIT, START_FILE)?;
+        let cells = start_cells(&std::fs::read(f).ok()?);
+        if cells.is_none() {
+            crate::model_update::refuse(&crate::model_update::TURN_WAIT, &anyhow::anyhow!("its starting pauses don't read"));
+        }
+        cells
+    });
+    match cells {
+        Some(c) => Pauses { cells: c.clone(), ..paper_seed() },
+        None => paper_seed(),
+    }
+}
+
+/// The file of starting pauses Projord sends (model_update.rs `TURN_WAIT`).
+pub const START_FILE: &str = "pauses-start.json";
+
+/// The cells in a starting pauses file: `{"format":1, "frame_ms", "max_frames", "cells": [{"ends",
+/// "mid"}; 6]}`, each weighed as one turn ([`SEED_TURNS`]). None unless every part fits.
+pub fn start_cells(bytes: &[u8]) -> Option<Vec<Cell>> {
+    #[derive(Deserialize)]
+    struct Start {
+        format: u32,
+        frame_ms: usize,
+        max_frames: usize,
+        cells: Vec<Cell>,
+    }
+    let s: Start = serde_json::from_slice(bytes).ok()?;
+    if s.format != 1 || s.frame_ms != FRAME_MS || s.max_frames != MAX_FRAMES || s.cells.len() != CELLS {
+        return None;
+    }
+    let mut cells = s.cells;
+    for c in cells.iter_mut() {
+        if c.mid.len() != MAX_FRAMES || !(c.ends.is_finite() && c.ends > 0.0) || c.mid.iter().any(|m| !m.is_finite() || *m < 0.0) {
+            return None;
+        }
+        let scale = SEED_TURNS / c.ends;
+        c.ends = SEED_TURNS;
+        c.mid.iter_mut().for_each(|m| *m *= scale);
+    }
+    Some(cells)
+}
+
+/// The paper's starting point: every situation starts from its pauses, as one turn's worth.
+fn paper_seed() -> Pauses {
     let (mu, sigma) = fit_lognormal(HE_PAUSE_MIN_MS, HE_PAUSE_OVER_500, HE_PAUSE_OVER_1000);
     let min_frames = (HE_PAUSE_MIN_MS / FRAME_MS as f64).round() as usize;
     let surv = |ms: f64| q((ms.ln() - mu) / sigma);
@@ -455,11 +525,14 @@ pub struct Judge<'a> {
     /// Frames since the last turn closed, until speech starts again, and its silence then.
     after_close: Option<usize>,
     closed_silence: usize,
+    /// Cuts a pause clip at each pause decided on, for a member's Training Program
+    /// (tester/turn_clips.rs decides whether it's kept). On while learning.
+    pub keep_clips: bool,
 }
 
 impl<'a> Judge<'a> {
     pub fn new(learn: bool, rate: usize, chance: impl FnMut(&[f32]) -> Option<f32> + 'a, kind: impl Fn() -> Kind + 'a) -> Self {
-        Judge { learn, rate, chance: Box::new(chance), kind: Box::new(kind), asked_at: 0, next_ask: 1, finished_odds: 1.0, chance_now: None, after_close: None, closed_silence: 0 }
+        Judge { learn, rate, chance: Box::new(chance), kind: Box::new(kind), asked_at: 0, next_ask: 1, finished_odds: 1.0, chance_now: None, after_close: None, closed_silence: 0, keep_clips: learn }
     }
 
     /// Listening for the name asleep: reads the pauses, learns nothing, keeps nothing.
@@ -509,10 +582,42 @@ impl<'a> Judge<'a> {
         true
     }
 
-    /// Voice came back after `silence` quiet frames, `speech_samples` into the utterance: a
-    /// mid-thought pause.
-    pub fn resumed(&mut self, silence: usize, speech_samples: usize) {
+    /// A pause clip for the silence of `silence` frames from `start` in `speech`, when one may be
+    /// kept now.
+    fn clip(&self, speech: &[f32], start: usize, end: usize, silence: usize, cell: usize) -> Option<crate::tester::turn_clips::Clip> {
+        if !self.keep_clips {
+            return None;
+        }
+        let program = crate::tester::turn_clips::wanted()?;
+        let (pcm, pause_at) = crate::tester::turn_clips::cut(speech, self.rate, start, end);
+        let kept_ms = (pcm.len() - pause_at) * 1000 / crate::tester::turn_clips::RATE;
+        Some(crate::tester::turn_clips::Clip {
+            t_unix_ms: chrono::Utc::now().timestamp_millis(),
+            pcm,
+            pause_at,
+            silence_ms: (silence * FRAME_MS) as u32,
+            kept_silence_ms: kept_ms as u32,
+            asked_ms: self.chance_now.map(|_| (self.asked_at * FRAME_MS) as u32),
+            chance: self.chance_now,
+            cell: CELL_NAMES[cell],
+            program,
+            how: None,
+        })
+    }
+
+    /// Voice came back after `silence` quiet frames in `speech` (the utterance so far, ending with
+    /// the frame that has the voice): a mid-thought pause.
+    pub fn resumed(&mut self, silence: usize, speech: &[f32]) {
         self.next_ask = 1;
+        let speech_samples = speech.len();
+        if self.keep_clips && silence * FRAME_MS >= crate::tester::turn_clips::MIN_PAUSE_MS {
+            let frame = self.rate * FRAME_MS / 1000;
+            let end = speech.len().saturating_sub(frame);
+            let cell = with(false, |m| m.pauses.cell((self.kind)(), self.ms(end)));
+            if let Some(c) = self.clip(speech, end.saturating_sub(silence * frame), end, silence, cell) {
+                crate::tester::turn_clips::pause(c);
+            }
+        }
         if self.learn {
             let ms = self.ms(speech_samples);
             let heard = self.chance_now.take();
@@ -527,11 +632,20 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// The turn closed after `silence` quiet frames; its last word ended at `spoke_until`.
-    pub fn closed(&mut self, silence: usize, speech_samples: usize, spoke_until: Instant) {
+    /// The turn closed after `silence` quiet frames at the end of `speech`; its last word ended at
+    /// `spoke_until`.
+    pub fn closed(&mut self, silence: usize, speech: &[f32], spoke_until: Instant) {
         self.next_ask = 1;
         self.after_close = Some(0);
         self.closed_silence = silence;
+        let speech_samples = speech.len();
+        if self.keep_clips {
+            let frame = self.rate * FRAME_MS / 1000;
+            let start = speech.len().saturating_sub(silence * frame);
+            let cell = with(false, |m| m.pauses.cell((self.kind)(), self.ms(start)));
+            let end = self.clip(speech, start, speech.len(), silence, cell);
+            crate::tester::turn_clips::closed(end, spoke_until);
+        }
         if !self.learn {
             return;
         }
@@ -557,6 +671,9 @@ impl<'a> Judge<'a> {
 
     /// The turn just closed is held for its rest (ears.rs): the next speech carries it on.
     pub fn held(&mut self) {
+        if self.keep_clips {
+            crate::tester::turn_clips::held();
+        }
         if self.learn {
             with(false, |m| {
                 if let Some(c) = m.closes.back_mut() {
@@ -568,6 +685,9 @@ impl<'a> Judge<'a> {
 
     /// Nothing more came for a held turn: it ended after all.
     pub fn held_ended(&mut self) {
+        if self.keep_clips {
+            crate::tester::turn_clips::held_ended();
+        }
         if self.learn {
             with(false, |m| {
                 if let Some(c) = m.closes.back_mut() {
@@ -593,6 +713,9 @@ impl<'a> Judge<'a> {
     pub fn started(&mut self, voiced_run: usize) {
         self.next_ask = 1;
         let Some(after) = self.after_close.take() else { return };
+        if self.keep_clips {
+            crate::tester::turn_clips::held_resumed();
+        }
         if !self.learn {
             return;
         }
@@ -626,6 +749,7 @@ pub fn continues(spoke_until: Instant) -> bool {
 
 /// The turn that ended at `spoke_until` was carried on: its silence was a mid-thought pause.
 pub fn continued(spoke_until: Instant) {
+    crate::tester::turn_clips::continued(spoke_until);
     with(true, |m| {
         let Some(c) = m.closes.iter_mut().find(|c| c.spoke_until == spoke_until && !c.settled) else { return };
         let Some(gap) = c.resumed else { return };
@@ -641,6 +765,7 @@ pub fn continued(spoke_until: Instant) {
 /// The turn that ended at `spoke_until` was followed by a new request said before its answer
 /// was done.
 pub fn new_over_reply(spoke_until: Instant) {
+    crate::tester::turn_clips::new_over_reply(spoke_until);
     with(true, |m| {
         let Some(c) = m.closes.iter_mut().find(|c| c.spoke_until == spoke_until && !c.settled) else { return };
         c.settled = true;
@@ -657,6 +782,32 @@ mod tests {
         let speech = vec![0.0f32; 16 * speech_ms];
         let mut j = Judge::new(false, 16_000, move |_| chance, move || kind);
         (1..=MAX_FRAMES).find(|&s| j.ended(s, &speech)).unwrap_or(MAX_FRAMES + 1)
+    }
+
+    /// Projord's starting pauses read only when every part fits, each cell weighed as one turn.
+    #[test]
+    fn starting_pauses_from_members() {
+        let cell = |ends: f32| serde_json::json!({"ends": ends, "mid": vec![0.002f32; MAX_FRAMES]});
+        let file = |cells: Vec<serde_json::Value>, frame_ms: usize| {
+            serde_json::to_vec(&serde_json::json!({"format": 1, "frame_ms": frame_ms, "max_frames": MAX_FRAMES, "members": 3, "cells": cells})).unwrap()
+        };
+        let cells = start_cells(&file(vec![cell(2.0); CELLS], FRAME_MS)).expect("reads");
+        assert!(cells.iter().all(|c| c.ends == SEED_TURNS && (c.mid[0] - 0.001).abs() < 1e-6));
+        assert!(start_cells(&file(vec![cell(1.0); CELLS - 1], FRAME_MS)).is_none(), "a cell missing");
+        assert!(start_cells(&file(vec![cell(1.0); CELLS], 20)).is_none(), "other frames");
+        assert!(start_cells(&file(vec![cell(0.0); CELLS], FRAME_MS)).is_none(), "no ends");
+        assert!(start_cells(b"not json").is_none());
+    }
+
+    /// The counts sent with members' pause clips are numbers, in the shape projord-ai reads.
+    #[test]
+    fn counts_are_numbers_only() {
+        reset_for_test();
+        let c = counts();
+        assert_eq!(c["cells"].as_array().unwrap().len(), CELLS);
+        assert_eq!(c["cells"][0]["mid"].as_array().unwrap().len(), MAX_FRAMES);
+        assert_eq!(c["max_frames"], MAX_FRAMES);
+        assert_eq!(c["cell_names"][5], "busy-long");
     }
 
     /// The fit gives back the paper's shares, and with nothing else known the first turn ends
@@ -700,9 +851,9 @@ mod tests {
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
         for _ in 0..30 {
             // Two 600 ms mid-thought pauses a turn, then the end.
-            j.resumed(20, speech.len());
-            j.resumed(20, speech.len());
-            j.closed(30, speech.len(), Instant::now());
+            j.resumed(20, &speech);
+            j.resumed(20, &speech);
+            j.closed(30, &speech, Instant::now());
         }
         let slow = wait(Kind::Talk, 1500, None);
         assert!(slow > before && slow * FRAME_MS > 600, "{before} -> {slow}");
@@ -710,8 +861,8 @@ mod tests {
         reset_for_test();
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
         for _ in 0..30 {
-            j.resumed(2, speech.len());
-            j.closed(8, speech.len(), Instant::now());
+            j.resumed(2, &speech);
+            j.closed(8, &speech, Instant::now());
         }
         let quick = wait(Kind::Talk, 1500, None);
         assert!(quick < before && quick <= 3, "{before} -> {quick}");
@@ -728,10 +879,10 @@ mod tests {
         let (short, long) = (vec![0.0f32; 16 * 400], vec![0.0f32; 16 * 4000]);
         for _ in 0..5 {
             for _ in 0..3 {
-                j.resumed(12, long.len());
+                j.resumed(12, &long);
             }
-            j.closed(12, long.len(), Instant::now());
-            j.closed(10, short.len(), Instant::now());
+            j.closed(12, &long, Instant::now());
+            j.closed(10, &short, Instant::now());
         }
         let stop = wait(Kind::Busy, 400, None);
         let talk = wait(Kind::Busy, 4000, None);
@@ -766,7 +917,7 @@ mod tests {
         let speech = vec![0.0f32; 16 * 800];
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Answer);
         for _ in 0..10 {
-            j.closed(10, speech.len(), Instant::now());
+            j.closed(10, &speech, Instant::now());
         }
         assert!(wait(Kind::Answer, 800, None) < wait(Kind::Talk, 800, None));
     }
@@ -779,7 +930,7 @@ mod tests {
         let speech = vec![0.0f32; 16 * 1500];
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
         let first = Instant::now();
-        j.closed(10, speech.len(), first);
+        j.closed(10, &speech, first);
         // 400 ms after the last word ("Open my budget sheet. [pause] And add March.").
         for _ in 0..3 {
             j.quiet_frame();
@@ -789,7 +940,7 @@ mod tests {
         continued(first);
 
         let second = first + std::time::Duration::from_secs(5);
-        j.closed(10, speech.len(), second);
+        j.closed(10, &speech, second);
         for _ in 0..90 {
             j.quiet_frame();
         }
@@ -807,7 +958,7 @@ mod tests {
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
         for i in 0..6 {
             let at = Instant::now() + std::time::Duration::from_secs(i);
-            j.closed(before, speech.len(), at);
+            j.closed(before, &speech, at);
             for _ in 0..10 {
                 j.quiet_frame();
             }

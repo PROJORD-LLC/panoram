@@ -1,7 +1,9 @@
 //! What members say to Pano, kept as text for the Training Program (owner, Dec 22, 2026): every
 //! sentence heard while a member is in the program, Panoram is awake and recording isn't paused,
 //! with what Panoram made of it and what happened next, so Projord's models (Gate, the router
-//! above all) learn from real use. No sound is kept.
+//! above all) learn from real use. The sentences keep no sound; from Training Terms version
+//! [`super::TURN_CLIPS_TERMS`], short clips at the pauses in them go in pause clips recordings
+//! (turn_clips.rs), kept only with a sentence kept here with its words.
 //!
 //! Each sentence ([`Said`]) has the words as heard (and as first heard, when one of Panoram's
 //! learned fixes changed them: heard_fixes.rs), when, the program in front and the screen
@@ -101,6 +103,11 @@ pub(crate) fn set_front(f: Front) {
 
 fn front() -> Front {
     FRONT.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// What's in front now, as the recorder last saw it (turn_clips.rs).
+pub(crate) fn front_now() -> Front {
+    front()
 }
 
 /// One sentence and what came of it.
@@ -316,7 +323,10 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     // Pano learns the person's tone from how they react to its replies, whether or not they're in
     // the Training Program (tone.rs).
     crate::tone::heard(text, speaking);
-    let front = keeping()?;
+    let Some(front) = keeping() else {
+        super::turn_clips::decided(None, route);
+        return None;
+    };
     let _ = detail;
     let busy = crate::actor::running_task().is_some();
     let now = chrono::Utc::now().timestamp_millis();
@@ -337,6 +347,7 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
         }
     }
     let id = s.id;
+    super::turn_clips::decided(s.text.as_deref().filter(|_| s.hidden.is_none()).map(|t| (id, t)), route);
     list.push(s);
     drop(list);
     // Today's count is on the disk with it, so a sudden end doesn't reset it.
@@ -660,6 +671,7 @@ fn ready(s: &Said, force: bool) -> bool {
 /// [`EVERY`], at [`MAX_EACH`] sentences, or right away when paused or asleep).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn tick(paused: bool) {
+    super::turn_clips::tick(paused);
     if DIRTY.load(Ordering::Relaxed) && STAGED_AT.lock().map(|t| t.is_none_or(|t| t.elapsed() >= STAGE_EVERY)).unwrap_or(true) {
         stage();
     }
@@ -675,6 +687,9 @@ pub(crate) fn tick(paused: bool) {
 
 /// Puts the sentences that are ready in a conversation recording (all of them with `force`).
 pub(crate) fn flush(force: bool) {
+    if force {
+        super::turn_clips::flush(true);
+    }
     let mut take: Vec<Said> = {
         let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
         mark_ignored(&mut list);
@@ -714,6 +729,7 @@ pub(crate) fn flush(force: bool) {
 
 /// Forgets every sentence not yet in a recording (the member left), on the disk too.
 pub(crate) fn clear() {
+    super::turn_clips::clear();
     if let Ok(mut l) = SAID.lock() {
         l.clear();
     }

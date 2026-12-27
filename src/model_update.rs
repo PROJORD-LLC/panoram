@@ -126,7 +126,11 @@ pub const PROJORD_GAME: Kind = Kind { name: "projord-game", shipped: 0, files: &
 /// projord-game and taken with it when play next starts.
 pub const PROJORD_GAME_FILLER: Kind = Kind { name: "projord-game-filler", shipped: 0, files: &["filler.bin"], max_bytes: 10 * MB, swaps: "when play next starts" };
 
-pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER];
+/// The starting pauses every new person's waits start from (turn_wait.rs), rebuilt from Training
+/// Program members' pause counts by Gate's "Starting pauses" card: numbers only, no model.
+pub const TURN_WAIT: Kind = Kind { name: "turn-wait", shipped: 0, files: &["pauses-start.json"], max_bytes: MB, swaps: "at the next start" };
+
+pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
 
 /// One file of a version.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -696,6 +700,11 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
             let v = f.speed(&[(0.1, 0.0); 5], 10.0, 5.0, &[(0.1, 0.0)], &[])?;
             format!("one step: mouse speed ({:.3}, {:.3}) px/ms, runs on the {}", v.0, v.1, f.describe())
         }
+        "turn-wait" => {
+            let bytes = std::fs::read(dir.join("pauses-start.json"))?;
+            let cells = crate::turn_wait::start_cells(&bytes).ok_or_else(|| anyhow!("pauses-start.json isn't a set of starting pauses Panoram reads"))?;
+            format!("read starting pauses for {} situations", cells.len())
+        }
         _ => bail!("no load check for {name}"),
     };
     Ok(format!("{name}: loaded and ran on this Panoram ({}) in {:.0} ms; {what}", env!("CARGO_PKG_VERSION"), t.elapsed().as_secs_f64() * 1000.0))
@@ -1067,6 +1076,7 @@ mod tests {
             ("setup_model.rs", "from_update", "SETUP"),
             ("game.rs", "model", "PROJORD_GAME"),
             ("game.rs", "model", "PROJORD_GAME_FILLER"),
+            ("turn_wait.rs", "seed", "TURN_WAIT"),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = vec![];

@@ -634,6 +634,14 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--turn-clips-check") {
+        let path = std::env::args().nth(2).unwrap_or_default();
+        match tester::turn_clips::check_file(std::path::Path::new(&path)) {
+            Ok(r) => println!("{r}"),
+            Err(e) => eprintln!("pause clips check failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--tester-dry") {
         let title = std::env::args().nth(2).unwrap_or_default();
         let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(10);

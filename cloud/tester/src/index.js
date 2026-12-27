@@ -12,6 +12,7 @@ import { testerCheck } from "../../shared/health-checks.js";
 //   GET    /v1/me                        still allowed here? how much sent today
 //   PUT    /v1/upload/<session>/<file>   one file of one recording (video.ivf, detail.ivf and keyframes.bin if any, frames.jsonl, then meta.json; video.h264 and detail.h264 from Panoram before 0.5.3)
 //                                         or a conversation recording's meta.json alone
+//                                         or a pause clips recording's pauses.pcm, then its meta.json
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   POST   /v1/terms                     a member agrees to the current Training Terms
@@ -53,6 +54,14 @@ import { testerCheck } from "../../shared/health-checks.js";
 // come before it, it isn't junk while it has sentences, and Pano's replies are kept in it only when
 // Projord's own model or a model on the member's computer wrote them (cleanSaid()).
 //
+// Pause clips recordings (Panoram's tester/turn_clips.rs, from Training Terms version 8, accepted
+// only from members who agreed to version 8: PAUSES_FROM): short sound clips at the pauses in what a
+// member said to Pano, each with whether they carried on or had finished, the words, the end-of-turn
+// model's chance and the situation, plus the computer's pause counts (numbers only). pauses.pcm
+// (16-bit samples at 16 kHz) comes first, then a meta.json ("kind": "pauses", program "Panoram",
+// its clips in "pauses", the counts in "pause_counts"; pauses()). Kept and deleted like any
+// recording. They train Projord's end-of-turn model and the starting pauses (projord-ai turn_end/).
+//
 // Who did each step (actors(): the person, or Panoram for which AI model) is stored with the
 // meta.json object and in the inbox entry, so the trainer can leave out steps chosen by models
 // whose terms forbid training on them without downloading anything. Recordings from before
@@ -92,7 +101,7 @@ const BLOCKED = new Set([
   "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH", "T1", "XX",
 ]);
 // Videos are AV1 in IVF; H.264 from recordings made before Panoram 0.5.3.
-const FILES = new Set(["video.ivf", "detail.ivf", "video.h264", "detail.h264", "keyframes.bin", "frames.jsonl", "meta.json"]);
+const FILES = new Set(["video.ivf", "detail.ivf", "video.h264", "detail.h264", "keyframes.bin", "frames.jsonl", "pauses.pcm", "meta.json"]);
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 // A conversation recording's meta.json, and its sentences (Panoram writes at most 200 of up to
@@ -107,7 +116,7 @@ const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // before): a member who
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
-export const TERMS_VERSION = 7;
+export const TERMS_VERSION = 8;
 // The oldest version still accepted, while copies of Panoram that show it are in use: such a copy
 // can join, agree and send screen recordings under it. Members who agreed to at least this version
 // keep the recordings they sent; recordings by members below it are deleted 30 days after
@@ -121,6 +130,14 @@ export const CONVERSATIONS_FROM = 5;
 // voice just before, time since Pano last spoke or acted) are kept only from members who agreed to
 // this version or later; for anyone else cleanSaid() takes them out.
 export const SIGNALS_FROM = 8;
+// Pause clips recordings (sound at the pauses in what a member says to Pano) come only from members
+// who agreed to this version or later.
+export const PAUSES_FROM = 8;
+// A pause clips recording: Panoram writes at most 100 clips of up to 11 s (16 kHz, 16-bit: 352 KB).
+const MAX_PAUSES = 200;
+const MAX_PAUSES_META = 4 * 1024 * 1024;
+const PAUSE_HOWS = new Set(["resumed", "held", "give_way", "new_request", "next_own", "quiet"]);
+const PAUSE_CELLS = new Set(["talk-short", "talk-long", "answer-short", "answer-long", "busy-short", "busy-long"]);
 /** Whether a copy may join or agree under `terms` (a version it showed and the member agreed to).
  * Terms whose page isn't published yet need no check here: the agreement service gives a receipt
  * for them only to Projord's own copies (its TRAINING_EARLY_KEYS), and joining and agreeing need
@@ -348,6 +365,7 @@ const slug = (s) =>
  */
 function junk(meta) {
   if (meta.kind === "conversation") return Array.isArray(meta.said) && meta.said.length ? null : "nothing was said";
+  if (meta.kind === "pauses") return Array.isArray(meta.pauses) && meta.pauses.length ? null : "no pauses";
   const q = meta.quality || {};
   const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   if ((n(meta.seconds_recorded) ?? 0) < 20) return "shorter than 20 seconds";
@@ -383,6 +401,31 @@ export function conversation(meta, size) {
     if (typeof s.decided_by !== "string" || !/^[a-z0-9:._\/-]{1,120}$/i.test(s.decided_by)) return "a sentence doesn't say who decided";
     if (s.signals != null && !signalsOk(s.signals)) return "a sentence's signals aren't as Panoram writes them";
   }
+  return null;
+}
+
+/** Why a pause clips recording's meta.json can't be stored, or null. `pcm`: its pauses.pcm's size
+ * in bytes, opened. */
+export function pauses(meta, size, pcm) {
+  if (size > MAX_PAUSES_META) return "too large";
+  if (meta.program !== "Panoram") return "not Panoram's";
+  if (meta.pauses_version !== 1 || meta.rate !== 16000) return "not a version this service reads";
+  const list = meta.pauses;
+  if (!Array.isArray(list) || list.length > MAX_PAUSES) return "no list of pauses, or too many";
+  const samples = Math.floor((pcm || 0) / 2);
+  const whole = (v) => Number.isInteger(v) && v >= 0;
+  for (const p of list) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) return "a pause isn't an object";
+    if (!whole(p.at) || !whole(p.n) || p.n === 0 || p.at + p.n > samples) return "a pause's sound isn't in pauses.pcm";
+    if (!whole(p.pause_at) || p.pause_at > p.n) return "a pause doesn't say where its silence starts";
+    if (!whole(p.silence_ms) || !whole(p.kept_silence_ms)) return "a pause doesn't say how long it was";
+    if (typeof p.carried_on !== "boolean" || !PAUSE_HOWS.has(p.how)) return "a pause doesn't say what came after it";
+    if (!PAUSE_CELLS.has(p.cell)) return "a pause's situation isn't one Panoram writes";
+    if (p.chance != null && !(typeof p.chance === "number" && p.chance >= 0 && p.chance <= 1)) return "a pause's chance isn't a chance";
+    if (typeof p.words !== "string" || p.words.length > MAX_SAID_TEXT) return "a pause's words are missing or too long";
+  }
+  const c = meta.pause_counts;
+  if (c != null && (typeof c !== "object" || Array.isArray(c) || !Array.isArray(c.cells))) return "the pause counts aren't Panoram's";
   return null;
 }
 
@@ -435,6 +478,7 @@ export function actors(meta) {
     const said = Array.isArray(meta.said) ? meta.said : [];
     return { actor_version: String(v), kind: "conversation", said: String(said.length) };
   }
+  if (meta.kind === "pauses") return {};
   const n = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : 0);
   const frames = meta.actor_frames && typeof meta.actor_frames === "object" ? meta.actor_frames : {};
   const by = Object.entries(frames)
@@ -732,6 +776,14 @@ export default {
       // The member's Projord account is set to be deleted: nothing is taken until it's kept. 423
       // isn't 401, 451 or a 2xx, so every Panoram keeps the recording and tries again later.
       if (member.paused) return json({ error: "Your Projord account is set to be deleted, so the Training Program is paused.", paused: true }, 423);
+      // Sound at pauses only under terms that cover it: refused before anything is stored, and
+      // answered as not kept so Panoram drops the recording and goes on with the rest.
+      if (file === "pauses.pcm" && member.terms < PAUSES_FROM)
+        return json({
+          stored: false,
+          kept: false,
+          reason: `pause clips are kept only under version ${PAUSES_FROM} of the Training Terms or later, and you agreed to version ${member.terms}`,
+        });
       const size = Number(request.headers.get("content-length"));
       if (!Number.isFinite(size) || size <= 0) return fail(411, "size needed");
       if (size > MAX_FILE) return fail(413, "file too large");
@@ -749,6 +801,8 @@ export default {
       // A sealed file streams through being opened as it's stored.
       let opening = null;
       let meta = null;
+      // A file's size as Panoram sent it, opened (before it's sealed again for storage).
+      let openedSize = null;
       if (file === "meta.json") {
         let bytes = new Uint8Array(await request.arrayBuffer());
         if (!isSealed(bytes)) return fail(400, "meta.json isn't sealed");
@@ -780,6 +834,22 @@ export default {
           if (why) return fail(400, `conversation: ${why}`);
           meta = cleanSaid(meta, member.terms);
           body = JSON.stringify(meta);
+        } else if (meta.kind === "pauses") {
+          if (member.terms < PAUSES_FROM)
+            return json({
+              stored: false,
+              kept: false,
+              reason: `pause clips are kept only under version ${PAUSES_FROM} of the Training Terms or later, and you agreed to version ${member.terms}`,
+            });
+          // The sound comes before its description.
+          const pcm = await env.BUCKET.head(`recordings/${id}/${session}/pauses.pcm`);
+          if (!pcm) return fail(409, "send pauses.pcm before its meta.json");
+          const opened = Number(pcm.customMetadata?.opened_size) || pcm.size;
+          const why = pauses(meta, bytes.length, opened);
+          if (why) {
+            await deletePrefix(env, `recordings/${id}/${session}/`);
+            return fail(400, `pauses: ${why}`);
+          }
         } else {
           // The recording comes before its description: a meta.json alone is refused.
           const [av1, h264, frames] = await Promise.all([
@@ -815,6 +885,7 @@ export default {
           const opened = await openStream(env, whole, size);
           from = opened.body;
           length = opened.size;
+          openedSize = opened.size;
         } catch (e) {
           return fail(400, `couldn't open ${file}: ${e.message}`);
         }
@@ -843,7 +914,12 @@ export default {
         if (meta && to) body = await sealBytes(to, body);
         await Promise.all([
           env.BUCKET.put(`recordings/${id}/${session}/${file}`, body, {
-            customMetadata: { country: where, ...(meta ? actors(meta) : {}), ...(to ? { sealed: to.id } : {}) },
+            customMetadata: {
+              country: where,
+              ...(meta ? actors(meta) : {}),
+              ...(to ? { sealed: to.id } : {}),
+              ...(openedSize != null ? { opened_size: String(openedSize) } : {}),
+            },
           }),
           opening,
         ]);

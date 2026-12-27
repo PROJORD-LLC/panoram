@@ -481,6 +481,8 @@ fn controller(
                 last_audio = h.audio;
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
                 crate::tester::said::signals(&sig);
+                // Its pause clips wait for its words (tester/turn_clips.rs).
+                crate::tester::turn_clips::heard(h.timing.spoke_until, h.mine);
                 let unclear = crate::ears::too_doubtful(h.unsure_lang, h.over_pano, h.doubtful);
                 (h.text, sure, sig, unclear, h.timing.spoke_until, h.mine, rang)
             }

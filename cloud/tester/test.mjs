@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { purge, recordedAt, sealStored, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
 import { openBytes } from "../shared/lock.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, SIGNALS_FROM, replyKept, conversation, cleanSaid } from "./src/index.js";
+import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, SIGNALS_FROM, PAUSES_FROM, replyKept, conversation, cleanSaid, pauses } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
@@ -127,6 +127,17 @@ for (const a of ["pano:projord:projord-auto", "pano:local:open-4b", "pano:rule"]
 for (const a of ["pano:anthropic:claude-x", "pano:openai:gpt-6-luna", "pano:google:gemini", "pano:projord:claude-x", "pano:local:gpt-oss", "unknown", "mixed", ""])
   assert.ok(!replyKept(a), a);
 assert.equal(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule" }] }, 100), null);
+// Pause clips: each clip inside pauses.pcm, with an outcome and situation Panoram writes.
+{
+  const clip = { at: 0, n: 100, pause_at: 60, silence_ms: 400, kept_silence_ms: 400, chance: 0.3, cell: "talk-long", carried_on: true, how: "resumed", words: "open the" };
+  const m = { program: "Panoram", pauses_version: 1, rate: 16000, pauses: [clip], pause_counts: { cells: [] } };
+  assert.equal(pauses(m, 100, 200), null);
+  assert.match(pauses(m, 100, 150), /isn't in pauses.pcm/);
+  assert.match(pauses({ ...m, pauses: [{ ...clip, how: "guess" }] }, 100, 200), /what came after/);
+  assert.match(pauses({ ...m, pauses: [{ ...clip, cell: "x" }] }, 100, 200), /situation/);
+  assert.match(pauses({ ...m, rate: 8000 }, 100, 200), /version/);
+  assert.equal(PAUSES_FROM, 8);
+}
 assert.match(conversation({ program: "Panoram", said: [{ text: null, decided_by: "pano:rule" }] }, 100), /doesn't say why/);
 assert.match(conversation({ program: "Panoram", said: new Array(501).fill({ text: "a", decided_by: "pano:rule" }) }, 100), /too many/);
 assert.match(conversation({ program: "Panoram", said: [] }, 5 * 1024 * 1024), /too large/);
@@ -347,16 +358,17 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
 
   // Several versions at once: copies showing version 4 (released before version 5) join, agree and
   // send screen recordings as before; conversation recordings come only from members on version 5
-  // or later (version 6 adds launch events, which are in meta.json and need nothing here; version 7 changes no recording).
+  // or later (version 6 adds launch events, which are in meta.json and need nothing here; version 7 changes no recording; version 8 adds signals and pause clips).
   {
-    assert.equal(TERMS_VERSION, 7);
+    assert.equal(TERMS_VERSION, 8);
     assert.equal(KEEP_FROM, 4);
     assert.equal(CONVERSATIONS_FROM, 5);
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 4 }), nowMs), "a version 4 receipt");
     assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 3 }), nowMs)), "older than accepted");
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 6 }), nowMs), "a version 6 receipt");
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 7 }), nowMs), "a version 7 receipt");
-    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 8 }), nowMs)), "newer than current");
+    assert.ok(await joiningReceiptOk(receipt({ terms_version: 8 }), nowMs), "a version 8 receipt");
+    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 9 }), nowMs)), "newer than current");
     const joinAs = (terms, agreement, ip) =>
       worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms, agreement }), headers: { "cf-connecting-ip": ip } }), { cf: { country: "US" } }), env);
     const copy4 = "00000000-0000-4000-8000-0000000004a1";
@@ -406,6 +418,16 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     assert.deepEqual(await r.json(), { terms: 4 });
     assert.equal((await req("/v1/terms", "POST", { terms: 5, agreement: receipt({ install_id: copy4, terms_version: 4 }) }, t4)).status, 403, "the receipt is for the version sent");
     assert.equal((await req("/v1/terms", "POST", { terms: 3, agreement: receipt({ install_id: copy4, terms_version: 3 }) }, t4)).status, 409);
+    // Pause clips: refused below version 8 before anything is stored; from version 8, the sound
+    // first, then its meta.json, each clip checked against the sound's length.
+    const clips = "20270102-093000-panoram-pauses";
+    const pcm = new Uint8Array(400).fill(1);
+    const clip = { at: 0, n: 100, pause_at: 60, silence_ms: 400, kept_silence_ms: 400, chance: 0.3, cell: "talk-long", carried_on: true, how: "resumed", words: "open the" };
+    const pauseMeta = { kind: "pauses", program: "Panoram", pauses_version: 1, rate: 16000, pauses: [clip, { ...clip, at: 100, how: "quiet", carried_on: false }], pause_counts: { cells: [] } };
+    let pr = await (await up(clips, "pauses.pcm", pcm)).json();
+    assert.equal(pr.kept, false);
+    assert.match(pr.reason, /version 8 of the Training Terms/);
+    assert.ok(![...store.keys()].some((k) => k.includes(clips)), "nothing of it is stored");
     // After updating to a version 5 copy and agreeing to version 5, conversations are kept.
     r = await req("/v1/terms", "POST", { terms: 5, agreement: receipt({ install_id: copy4, terms_version: 5 }) }, t4);
     assert.deepEqual(await r.json(), { terms: 5 });
@@ -425,6 +447,17 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     // A member below version 4 sends nothing.
     store.get(`testers/${m5}.json`).meta.terms = "3";
     assert.equal((await up("20270102-094000-paint", "video.h264", new Uint8Array(10), t5)).status, 409);
+    // Agreeing to version 8, pause clips are kept.
+    store.get(`testers/${m5}.json`).meta.terms = "5";
+    assert.equal((await req("/v1/terms", "POST", { terms: 8, agreement: receipt({ install_id: copy4, terms_version: 8 }) }, t4)).status, 200);
+    assert.equal((await up(clips, "meta.json", json(pauseMeta))).status, 409, "the sound comes first");
+    assert.equal((await up(clips, "pauses.pcm", pcm)).status, 200);
+    assert.deepEqual(await (await up(clips, "meta.json", json(pauseMeta))).json(), { stored: true, kept: true });
+    assert.ok(store.has(`inbox/${m4}/${clips}.json`));
+    const bad = "20270102-093500-panoram-pauses";
+    assert.equal((await up(bad, "pauses.pcm", new Uint8Array(100))).status, 200);
+    assert.equal((await up(bad, "meta.json", json(pauseMeta))).status, 400, "clips past the sound's end");
+    assert.ok(![...store.keys()].some((k) => k.includes(bad)), "a bad one is deleted");
   }
 
   // With the trainer's key set, what's stored is sealed to it: this service can't open it, the

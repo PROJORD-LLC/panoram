@@ -95,7 +95,7 @@ mod tests {
 
     /// ears.rs closing a turn at `at`, with speech again `frames` later.
     fn turn(j: &mut Judge, at: Instant, frames: usize) {
-        j.closed(10, 16 * 1500, at);
+        j.closed(10, &vec![0.0; 16 * 1500], at);
         for _ in 0..frames {
             j.quiet_frame();
         }

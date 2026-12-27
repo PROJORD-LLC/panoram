@@ -915,7 +915,7 @@ pub(crate) fn vad_loop(
                 if voiced {
                     // Voice back after a pause: a mid-thought one (turn_wait.rs learns it).
                     if silent_run > 0 {
-                        judge.resumed(silent_run, speech.len());
+                        judge.resumed(silent_run, &speech);
                     }
                     silent_run = 0;
                     last_voiced = std::time::Instant::now();
@@ -930,7 +930,7 @@ pub(crate) fn vad_loop(
                     if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
                         let last_chance = speech.len() >= rate * MAX_UTTERANCE_S;
                         SPOKE_UNTIL.with(|c| c.set(Some(last_voiced)));
-                        judge.closed(silent_run, speech.len(), last_voiced);
+                        judge.closed(silent_run, &speech, last_voiced);
                         if on_utterance(&speech, last_chance) {
                             speech.clear();
                         } else {

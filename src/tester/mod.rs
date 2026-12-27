@@ -25,6 +25,10 @@
 //! password field, password manager, private window or blocked program in front; without the words
 //! in front of a mail, messaging or money window.
 //!
+//! From Training Terms version [`TURN_CLIPS_TERMS`], short sound clips at the pauses in what a
+//! member says to Pano go too, each with whether they carried on or had finished, in "pause clips"
+//! recordings of their own (turn_clips.rs), with this computer's pause counts (turn_wait.rs).
+//!
 //! A clip is thinned as it's recorded (thin.rs) and its files are locked as they're written, with a
 //! key held only in memory. When the clip ends, every file is sealed for Projord (lock.rs): from then on nothing on this
 //! computer can read it, only Projord's tester service, which opens each file as it arrives. Only
@@ -63,6 +67,7 @@ pub(crate) mod os;
 mod procs;
 pub mod said;
 mod session;
+pub mod turn_clips;
 pub(crate) mod thin;
 mod member;
 mod record;
@@ -77,7 +82,7 @@ pub const SERVICE: &str = crate::local_servers::TESTER_URL;
 /// [`TERMS_VERSION`] as a literal, so the page address can carry it.
 macro_rules! training_terms_version {
     () => {
-        7
+        8
     };
 }
 /// Bump when the tester terms change: testers who joined earlier are asked again. Raise it in
@@ -148,6 +153,9 @@ struct State {
     /// Sentences kept today (said.rs).
     #[serde(default)]
     said: u32,
+    /// Pause clips kept today (turn_clips.rs).
+    #[serde(default)]
+    pause_clips: u32,
     #[serde(default)]
     sent_bytes: u64,
     #[serde(default)]
@@ -228,7 +236,7 @@ const VIDEOS: [&str; 4] = [VIDEO_FILE, DETAIL_FILE, "video.h264", "detail.h264"]
 
 /// The files sent for a clip, in the order they're sent (meta.json last); ones a clip doesn't
 /// have are skipped.
-const FILES: [&str; 7] = [VIDEO_FILE, DETAIL_FILE, "video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", "meta.json"];
+const FILES: [&str; 8] = [VIDEO_FILE, DETAIL_FILE, "video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", turn_clips::FILE, "meta.json"];
 
 /// Turns a finished clip into what's sent: every file sealed as `to` says (Projord's key),
 /// meta.json last, then its description kept here. A clip is thinned as it's recorded, so its
