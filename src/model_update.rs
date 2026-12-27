@@ -608,6 +608,18 @@ pub fn wanted() -> bool {
 /// The first time Pano is asked to play: marks projord-game as wanted and checks for it now, in
 /// the background at low priority, instead of waiting for the next start or sleep. Not while a
 /// game is played, in tests, or while this build has no model key.
+/// Whether Panoram fetches models at all: signed models are on (a key in [`MODEL_KEYS`]), and
+/// it isn't a test.
+pub fn can_fetch() -> bool {
+    !cfg!(test) && !MODEL_KEYS.is_empty()
+}
+
+/// Whether projord-game can play here: it's on this computer, or Panoram can fetch it
+/// (`autoplay`'s first call does, [`want_game`]). Fetches nothing.
+pub fn game_can_play() -> bool {
+    file(&PROJORD_GAME, "model.bin").is_some() || can_fetch()
+}
+
 pub fn want_game() -> bool {
     if cfg!(test) || MODEL_KEYS.is_empty() || crate::neural::awake::playing() {
         return false;

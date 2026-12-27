@@ -504,6 +504,14 @@ pub(crate) fn chat_tools() -> Vec<Value> {
         .collect()
 }
 
+/// The tools one request offers: every tool, except `play` while projord-game can play (on this
+/// computer, or Panoram can fetch it). Then a game is played by `autoplay` alone, so asked to
+/// play, the model doesn't pick between two players (owner, Dec 27, 2026: Pano kept choosing
+/// play). `play` is offered when projord-game can't play.
+pub(crate) fn offered_tools(game_can_play: bool) -> Vec<Value> {
+    chat_tools().into_iter().filter(|t| !(game_can_play && t["function"]["name"] == "play")).collect()
+}
+
 /// The request Panoram sends a Chat Completions model, as templates (`Panoram --dump-request`):
 /// Projord's AI is trained on exactly this (projord-ai/training/projord_ai/prompt.py), so the served model
 /// sees what it learned. Placeholders in braces are filled per step.
@@ -674,7 +682,7 @@ impl Chat {
             // Enough for a step's tool calls and a short reply.
             "max_tokens": MAX_TOKENS,
             "messages": self.messages,
-            "tools": chat_tools(),
+            "tools": offered_tools(crate::model_update::game_can_play()),
         });
         llm::projord_hint(&mut body);
         if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
@@ -814,6 +822,17 @@ mod tests {
             .flatten()
             .filter(|p| p["type"] == "image_url")
             .count()
+    }
+
+    /// While projord-game can play, a request offers autoplay and not play; when it can't, both.
+    #[test]
+    fn play_is_offered_only_when_projord_game_cant_play() {
+        let names = |v: Vec<Value>| v.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let can = names(offered_tools(true));
+        assert!(can.contains(&"autoplay".to_string()) && !can.contains(&"play".to_string()));
+        let cant = names(offered_tools(false));
+        assert!(cant.contains(&"autoplay".to_string()) && cant.contains(&"play".to_string()));
+        assert_eq!(cant.len(), chat_tools().len());
     }
 
     /// No tool goes out without a description.
