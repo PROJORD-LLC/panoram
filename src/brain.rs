@@ -585,6 +585,69 @@ fn save_request(body: &Value) {
     let _ = std::fs::write(dir.join(format!("{n:04}.json")), body.to_string());
 }
 
+/// Tool calls written into a reply's text in the model's own markup, which the server's parser
+/// didn't turn into calls (owner's log, Dec 26, 2026: projord-lite's `<tool_call><function=play>
+/// <parameter=area>…</parameter></function></tool_call>`, spoken whole). Returns the text without
+/// them, and each one as a Chat Completions tool call; a parameter's value is read as JSON where
+/// it is JSON, else kept as text. A block that can't be read is dropped and logged.
+pub fn text_calls(text: &str) -> (String, Vec<Value>) {
+    if !["<tool_call>", "</tool_call>", "<toolcall>", "<function="].iter().any(|t| text.contains(t)) {
+        return (text.to_string(), vec![]);
+    }
+    let mut out = String::new();
+    let mut calls = vec![];
+    let mut rest = text;
+    loop {
+        let start = match (rest.find("<tool_call>"), rest.find("<function=")) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => break,
+        };
+        out.push_str(&rest[..start]);
+        let block = &rest[start..];
+        // To the end of the block: its </tool_call>, else its </function>, else the end.
+        let end = block
+            .find("</tool_call>")
+            .map(|e| e + "</tool_call>".len())
+            .or_else(|| block.find("</function>").map(|e| e + "</function>".len()))
+            .unwrap_or(block.len());
+        match read_call(&block[..end], calls.len()) {
+            Some(c) => calls.push(c),
+            None => crate::logs::append("trace", "The AI wrote a tool call into its reply that couldn't be read: dropped."),
+        }
+        rest = &block[end..];
+    }
+    out.push_str(rest);
+    // Stray closing tags around a block ("<toolcall>" echoes, "</tool_call>").
+    for tag in ["</tool_call>", "<tool_call>", "<toolcall>", "</toolcall>"] {
+        out = out.replace(tag, "");
+    }
+    (out.trim().to_string(), calls)
+}
+
+/// One `<function=name><parameter=key>value</parameter>…</function>` block as a tool call.
+fn read_call(block: &str, n: usize) -> Option<Value> {
+    let f = block.find("<function=")? + "<function=".len();
+    let name_end = block[f..].find('>')? + f;
+    let name = block[f..name_end].trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    let mut args = serde_json::Map::new();
+    let mut rest = &block[name_end + 1..];
+    while let Some(p) = rest.find("<parameter=") {
+        let k = p + "<parameter=".len();
+        let key_end = rest[k..].find('>')? + k;
+        let key = rest[k..key_end].trim().to_string();
+        let close = rest[key_end + 1..].find("</parameter>")? + key_end + 1;
+        let raw = rest[key_end + 1..close].trim();
+        let value = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+        args.insert(key, value);
+        rest = &rest[close + "</parameter>".len()..];
+    }
+    Some(json!({ "id": format!("text_call{n}"), "type": "function", "function": { "name": name, "arguments": Value::Object(args).to_string() } }))
+}
+
 impl Chat {
     /// Reads a call's pointing numbers on this model's scale, settling an unknown scale from the
     /// first answer that shows it. Pixel evidence always wins: no grid number is above 1000.
@@ -622,23 +685,29 @@ impl Chat {
             bail!("the AI service returned no answer ({why})");
         }
 
+        // A tool call the server left in the text, in the model's own markup: read as the call it
+        // is, and never said or shown (text_calls).
+        let (text, written) = text_calls(&llm::chat_text(&v));
+        let mut tool_calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
+        tool_calls.extend(written);
+
         // Keep the assistant turn: its text and its tool calls.
-        let mut keep = json!({ "role": "assistant", "content": msg["content"].clone() });
+        let mut keep = json!({ "role": "assistant", "content": if tool_calls.len() > msg["tool_calls"].as_array().map_or(0, Vec::len) { json!(text) } else { msg["content"].clone() } });
         if keep["content"].is_null() {
             keep["content"] = json!("");
         }
-        if msg["tool_calls"].is_array() {
-            keep["tool_calls"] = msg["tool_calls"].clone();
+        if !tool_calls.is_empty() {
+            keep["tool_calls"] = json!(tool_calls);
         }
         self.messages.push(keep);
 
         let mut turn = Turn {
-            text: llm::chat_text(&v),
+            text,
             calls: vec![],
             stop_note: None,
             model: crate::projord::answered(&v),
         };
-        for (i, tc) in msg["tool_calls"].as_array().into_iter().flatten().enumerate() {
+        for (i, tc) in tool_calls.iter().enumerate() {
             let f = &tc["function"];
             let name = f["name"].as_str().unwrap_or("").to_string();
             // Arguments are a JSON string; a few local servers send the object itself.
@@ -709,6 +778,30 @@ impl Session for Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// projord-lite's play call, written as text (owner's log, Dec 26, 2026, 23:23:10): read as
+    /// the call, with nothing of it left to say.
+    #[test]
+    fn a_call_written_as_text_is_the_call() {
+        let said = "<tool_call>\n<function=play>\n<parameter=area>\n[0, 0, 1366, 768]\n</parameter>\n<parameter=check_in_seconds>\n3\n</parameter>\n<parameter=expect>\n{\"player\", \"seen\", \"true\"}\n</parameter>\n<parameter=mouse>\nabsolute\n</parameter>\n<parameter=objects>\n[{\"name\": \"player\", \"at\": [500, 500]}]\n</parameter>\n<parameter=rules>\n[{\"label\": \"move forward\", \"when\": [], \"press\": \"space\"}]\n</parameter>\n</function>\n</tool_call>";
+        let (text, calls) = text_calls(said);
+        assert_eq!(text, "");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "play");
+        let args: Value = serde_json::from_str(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args["area"], json!([0, 0, 1366, 768]));
+        assert_eq!(args["check_in_seconds"], json!(3));
+        assert_eq!(args["mouse"], json!("absolute"));
+        assert_eq!(args["objects"][0]["at"], json!([500, 500]));
+        // Not JSON: kept as the text it is.
+        assert_eq!(args["expect"], json!("{\"player\", \"seen\", \"true\"}"));
+        // Words around a call stay; a block that can't be read goes, unsaid.
+        let (text, calls) = text_calls("Starting now. <tool_call><function=play></tool_call>");
+        assert_eq!((text.as_str(), calls.len()), ("Starting now.", 1));
+        let (text, calls) = text_calls("Okay. <tool_call><function=>broken</function></tool_call> Done.");
+        assert_eq!((text.as_str(), calls.len()), ("Okay.  Done.", 0));
+        assert_eq!(text_calls("Plain words.").0, "Plain words.");
+    }
 
     fn images_left(messages: &[Value]) -> usize {
         messages

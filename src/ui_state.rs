@@ -244,9 +244,10 @@ impl UiHandle {
         }
     }
 
-    /// What Panoram said back.
+    /// What Panoram said back, as it was said: the name in, no raw tool output (the history the
+    /// person can ask for reads it: history.rs).
     pub fn assistant(&self, text: impl Into<String>) {
-        self.push(Kind::Assistant, no_dashes(&text.into()));
+        self.push(Kind::Assistant, no_dashes(&no_raw_output(&crate::profile::fill(&text.into()))));
     }
 
     fn push(&self, kind: Kind, text: String) {
@@ -477,11 +478,13 @@ impl Captions {
             self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             log_said(r);
         }
-        // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
+        // The user's name goes in here, in the voice and in the log (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
         // legal ones (the terms, the Training Program): those stay as written, in English.
         let text = if links.is_empty() { crate::lang::tr(&text).into_owned() } else { text };
         let text = crate::profile::fill(&text);
+        // A tool's raw output the AI copied into its reply is never shown (or said: voice.rs).
+        let text = if message && links.is_empty() { no_raw_output(&text) } else { text };
         let text = no_dashes(&text);
         // Pano's new name, if the person gave it one (name.rs); legal notices stay as written.
         let text = if links.is_empty() { crate::name::said(&text) } else { text };
@@ -563,6 +566,9 @@ pub fn take_shown_here() -> Option<(u64, String)> {
 /// so a log showed what was heard but not what Pano answered (owner, Dec 25, 2026).
 pub(crate) fn log_said(text: &str) {
     static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    // As it was said: the name filled in or left out, no raw tool output. A log that kept
+    // "{name}" read as if Pano had said the marker (owner, Dec 26, 2026).
+    let text = &no_raw_output(&crate::profile::fill(text));
     // The same line can arrive with and without trailing spaces (the bubble's copy and the chat's).
     let text = text.trim();
     if let Ok(mut last) = LAST.lock() {
@@ -587,6 +593,106 @@ fn append_log_file(kind: Kind, text: &str) {
     crate::logs::append(tag, text);
 }
 
+/// Pano's words without machine output in them: a JSON object (or a list of them) written into
+/// a reply, such as a tool's result the model copied out (owner's log, Dec 26, 2026: a reply
+/// ending in `{"Celsius": 2.2222222222222223, "Fahrenheit": 28.0}`, read aloud for 18 seconds).
+/// It's never said or shown; the words around it stay. Text in a code block is left alone, and
+/// braces that don't hold JSON ("{name}" before it's filled) stay too.
+pub fn no_raw_output(text: &str) -> String {
+    // A tool call written in the model's markup (brain.rs `text_calls` reads it as the call).
+    let calls;
+    let text = if text.contains("<tool_call>") || text.contains("<function=") || text.contains("<toolcall>") {
+        calls = crate::brain::text_calls(text).0;
+        calls.as_str()
+    } else {
+        text
+    };
+    if !text.contains('{') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        if fenced {
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(&without_json(line));
+    }
+    if out.len() == text.len() {
+        return out;
+    }
+    // "right now.{…}" leaves "right now."; "it {…} works" leaves one space.
+    let tidy: Vec<String> = out.split('\n').map(|l| l.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")).collect();
+    tidy.join("\n").trim().to_string()
+}
+
+/// `line` with each JSON object, or list starting with one, taken out.
+fn without_json(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        let Some(at) = rest.find(['{', '[']) else { break };
+        match json_end(&rest[at..]) {
+            Some(len) if is_machine_output(&rest[at..at + len]) => {
+                out.push_str(&rest[..at]);
+                rest = &rest[at + len..];
+            }
+            _ => {
+                let c = rest[at..].chars().next().map_or(1, char::len_utf8);
+                out.push_str(&rest[..at + c]);
+                rest = &rest[at + c..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The length of the bracketed value `s` starts with, matching brackets outside strings.
+fn json_end(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if in_str {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A JSON object with at least one key, or a list whose first item is one.
+fn is_machine_output(s: &str) -> bool {
+    match serde_json::from_str::<serde_json::Value>(s) {
+        Ok(serde_json::Value::Object(m)) => !m.is_empty(),
+        Ok(serde_json::Value::Array(a)) => a.first().is_some_and(|v| v.as_object().is_some_and(|m| !m.is_empty())),
+        _ => false,
+    }
+}
+
 /// Pano's words without em dashes, which the owner doesn't want in anything Pano writes: a dash
 /// between words becomes a comma ("open — then" -> "open, then"), and so does a spaced en dash.
 /// An en dash between numbers ("3–5") stays.
@@ -600,6 +706,23 @@ pub fn no_dashes(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// A tool's raw output the AI wrote into its reply isn't shown or said; the words around it,
+    /// code blocks, and braces that aren't JSON stay.
+    #[test]
+    fn raw_tool_output_is_never_shown() {
+        let log = "That explains the 35-degree forecast, while 28 degrees is the actual temperature right now.{\"Celsius\": 2.2222222222222223, \"Fahrenheit\": 28.0}";
+        assert_eq!(no_raw_output(log), "That explains the 35-degree forecast, while 28 degrees is the actual temperature right now.");
+        assert_eq!(no_raw_output("It's {\"temp\": 4} cold. Bring a coat."), "It's cold. Bring a coat.");
+        assert_eq!(no_raw_output("Results: [{\"a\": 1}, {\"a\": 2}]"), "Results:");
+        assert_eq!(no_raw_output("Hi {name}, sets {} and [1, 2] stay."), "Hi {name}, sets {} and [1, 2] stay.");
+        let code = "Here it is:\n```\n{\"a\": 1}\n```";
+        assert_eq!(no_raw_output(code), code);
+        // The model's call markup (owner's log, 23:24:20), and the "<toolcall>" echo after it.
+        assert_eq!(no_raw_output("<tool_call>\n<function=play>\n<parameter=area>\n[0, 0, 1366, 768]\n</parameter>\n</function>\n</tool_call>"), "");
+        assert_eq!(no_raw_output("<toolcall>"), "");
+    }
+
     use super::*;
 
     #[test]

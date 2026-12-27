@@ -276,15 +276,54 @@ pub fn ai_hint() -> &'static str {
 pub const NAME_HINT: &str = "\n\nThe user has told Pano their name. You don't know it: write {name} exactly where you'd say it, and Panoram puts it in when your reply is shown, spoken or typed. Address them by name only where a person naturally would, such as a greeting, a thank-you, or now and then at the start of a reply; most replies don't use it. Never guess or spell out the name, and never ask for it.";
 
 /// Puts the name into text from the AI. With no name, the marker comes out along with the comma
-/// or space around it ("Done, {name}." is "Done.").
+/// or space around it ("Done, {name}." is "Done."; "ありがとう、{name}さん。" is "ありがとう。").
+/// The marker in any case ("{Name}") counts: nothing spoken or shown keeps one.
 pub fn fill(text: &str) -> String {
+    fill_with(text, name().as_deref())
+}
+
+/// [`fill`] with the name given (None: no name known).
+pub fn fill_with(text: &str, name: Option<&str>) -> String {
+    let text = &marker_as_written(text);
     if !text.contains(MARKER) {
         return text.to_string();
     }
-    if let Some(n) = name() {
-        return text.replace(MARKER, &n);
+    if let Some(n) = name {
+        return text.replace(MARKER, n);
     }
-    let mut out = text.replace(&format!(", {MARKER}"), "").replace(&format!("{MARKER}, "), "").replace(&format!(" {MARKER}"), "").replace(MARKER, "");
+    // Commas that only set the name apart, in every language Pano speaks.
+    const COMMAS: [char; 3] = [',', '\u{ff0c}', '\u{3001}'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(MARKER) {
+        let before = &rest[..at];
+        let mut after = &rest[at + MARKER.len()..];
+        // Japanese puts "san" after a name: it goes with it.
+        after = after.strip_prefix("\u{3055}\u{3093}").unwrap_or(after);
+        let next = after.trim_start_matches(' ');
+        if let Some(c) = next.chars().next().filter(|c| COMMAS.contains(c)) {
+            // "{name}, thanks": the comma after it goes.
+            out.push_str(before);
+            after = next[c.len_utf8()..].trim_start_matches(' ');
+        } else {
+            // "Done, {name}." and "Hi {name}!": the comma or space before it goes.
+            let b = before.trim_end_matches(' ');
+            let b = b.strip_suffix(COMMAS).unwrap_or(b);
+            // "¿{name}?": a question that was only the name goes with it.
+            if b.ends_with('\u{bf}') && next.starts_with('?') {
+                out.push_str(b.strip_suffix('\u{bf}').unwrap_or(b));
+                after = next[1..].trim_start_matches(' ');
+            } else {
+                out.push_str(b);
+                if !next.is_empty() && !next.starts_with(|c: char| c.is_ascii_punctuation() || "\u{3002}\u{ff1f}\u{ff01}\u{964}".contains(c)) && !b.is_empty() && after.starts_with(' ') {
+                    out.push(' ');
+                }
+                after = next;
+            }
+        }
+        rest = after;
+    }
+    out.push_str(rest);
     // "{name}, thanks" became "thanks": start the sentence with a capital again.
     if let Some(first) = out.chars().next() {
         if first.is_lowercase() && !text.starts_with(|c: char| c.is_lowercase()) {
@@ -292,6 +331,24 @@ pub fn fill(text: &str) -> String {
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` with the marker as Panoram writes it, whatever case the AI wrote it in ("{Name}").
+fn marker_as_written(text: &str) -> String {
+    let lower = text.to_lowercase();
+    // Lowercasing that changes a character's length would move the positions: left as it is.
+    if lower.len() != text.len() || !lower.contains(MARKER) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(at) = lower[i..].find(MARKER) {
+        out.push_str(&text[i..i + at]);
+        out.push_str(MARKER);
+        i += at + MARKER.len();
+    }
+    out.push_str(&text[i..]);
+    out
 }
 
 /// What the user said, with any marker taken out before it goes to the AI.
@@ -1044,12 +1101,45 @@ mod tests {
     #[test]
     fn fills_the_marker() {
         assert_eq!(strip_marker("say {name} and {NAME}"), "say  and ");
-        // With no name kept here (tests don't read profile.json's name unless set), the marker
-        // comes out cleanly.
-        if name().is_none() {
-            assert_eq!(fill("Done, {name}."), "Done.");
-            assert_eq!(fill("{name}, your files are moved."), "Your files are moved.");
-            assert_eq!(fill("Hi {name}!"), "Hi!");
+        let none = |t: &str| fill_with(t, None);
+        assert_eq!(none("Done, {name}."), "Done.");
+        assert_eq!(none("{name}, your files are moved."), "Your files are moved.");
+        assert_eq!(none("Hi {name}!"), "Hi!");
+        assert_eq!(none("Hi {Name} there."), "Hi there.");
+        assert_eq!(none("Want to join, {name}?"), "Want to join?");
+        assert_eq!(none("\u{3042}\u{308a}\u{304c}\u{3068}\u{3046}\u{3001}{name}\u{3055}\u{3093}\u{3002}"), "\u{3042}\u{308a}\u{304c}\u{3068}\u{3046}\u{3002}");
+        assert_eq!(none("\u{8c22}\u{8c22}\u{4f60}\u{ff0c}{name}\u{3002}"), "\u{8c22}\u{8c22}\u{4f60}\u{3002}");
+        assert_eq!(none("{name}\u{ff0c}\u{8bad}\u{7ec3}"), "\u{8bad}\u{7ec3}");
+        assert_eq!(none("\u{bf}{name}? Solo compruebo."), "Solo compruebo.");
+        assert_eq!(fill_with("Thanks, {NAME}.", Some("Jordan")), "Thanks, Jordan.");
+    }
+
+    /// No line Pano says or shows keeps a placeholder, with a name or without one (owner's log,
+    /// Dec 26, 2026: "{name}, the Training Terms have changed"): every line written with the
+    /// marker, in English and in each language's copy.
+    #[test]
+    fn no_line_keeps_a_placeholder() {
+        use crate::training_voice::{AGREED, JOINING, QUESTION, RENEW};
+        let marked = [RENEW, AGREED, QUESTION, JOINING];
+        let mut lines: Vec<String> = marked.iter().map(|l| l.replace("{app}", "Chrome")).collect();
+        lines.push(crate::training_voice::question(None));
+        // Each language's copy of them.
+        for lang in crate::lang::LANGUAGES {
+            for row in lang.text.lines() {
+                let Some((en, there)) = row.split_once('\t') else { continue };
+                if marked.contains(&en) {
+                    lines.push(there.replace("{app}", "Chrome"));
+                }
+            }
+        }
+        for line in &lines {
+            for name in [None, Some("Jordan")] {
+                let said = fill_with(line, name);
+                assert!(!said.contains('{') && !said.contains('}'), "{said:?} (from {line:?})");
+                let first = said.trim_start().chars().next();
+                assert!(!first.is_some_and(|c| ",\u{ff0c}\u{3001}\u{3002}".contains(c)), "{said:?} starts with punctuation (from {line:?})");
+                assert!(!said.starts_with("\u{3055}\u{3093}"), "{said:?} (from {line:?})");
+            }
         }
     }
 }

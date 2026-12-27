@@ -842,13 +842,13 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 let mut voiced: Option<Vec<(String, String)>> = first_text.strip_prefix(IN_VOICE).map(|body| {
                     body.lines()
                         .filter_map(|l| l.split_once('\u{1f}'))
-                        .map(|(v, t)| (v.to_string(), crate::lang::tr(t).into_owned()))
+                        .map(|(v, t)| (v.to_string(), to_say(&crate::lang::tr(t))))
                         .collect()
                 });
                 // Pano's own lines in the current language (lang/mod.rs); a reply being streamed
                 // is the AI's, already in it.
                 let first_text = if streamed { first_text } else { crate::lang::tr(&first_text).into_owned() };
-                let mut buf = if voiced.is_some() { String::new() } else { spoken_as(crate::profile::fill(&first_text)) };
+                let mut buf = if voiced.is_some() { String::new() } else { to_say(&first_text) };
                 if let Some(id) = caption {
                     let words = match &voiced {
                         Some(lines) => lines.iter().map(|(_, t)| t.split_whitespace().count()).sum(),
@@ -868,6 +868,11 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                     for (voice, sentence) in ready {
                         if stopping() || replaced {
                             break;
+                        }
+                        // A streamed reply's tool output can span pieces: taken out once whole.
+                        let sentence = if pause { sentence } else { crate::ui_state::no_raw_output(&sentence) };
+                        if sentence.trim().is_empty() {
+                            continue;
                         }
                         if !from_lane && newer_waiting(&rx, &mut queue) {
                             replaced = true;
@@ -969,6 +974,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                         }
                         Ok(m) => {
                             let m = m.strip_prefix(PART).unwrap_or(&m);
+                            // Tool output is taken out per sentence below, once whole.
                             let more = spoken_as(crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m)));
                             if let Some(id) = caption {
                                 crate::spoken::more_words(id, more.split_whitespace().count());
@@ -1217,6 +1223,25 @@ mod stream_tests {
         assert_eq!(queue.len(), 1);
     }
 
+    /// Nothing the voice says keeps a placeholder or a tool's raw output (owner's log, Dec 26,
+    /// 2026): the lines from that log, as the voice gets them.
+    #[test]
+    fn nothing_said_keeps_braces() {
+        use super::to_say;
+        let log = [
+            crate::training_voice::RENEW,
+            crate::training_voice::AGREED,
+            "That explains the 35-degree forecast you were asking about, I see that represents the overnight high, while 28 degrees is the actual temperature you're experiencing right now.{\"Celsius\": 2.2222222222222223, \"Fahrenheit\": 28.0}",
+            "Done, {Name}. [{\"tool\": \"weather\", \"place\": \"Oshkosh\"}]",
+        ];
+        for line in log {
+            let said = to_say(line);
+            assert!(!said.contains(['{', '}']), "{said:?}");
+            assert!(!said.is_empty());
+        }
+        assert!(to_say(log[2]).ends_with("experiencing right now."), "{}", to_say(log[2]));
+    }
+
     /// Tasks side by side (plan AA): lines from the tasks queue in the order they come, and an
     /// answer to something newer doesn't drop them; only older answers give way to it.
     #[test]
@@ -1280,4 +1305,11 @@ mod stream_tests {
 /// (interrupt.rs `hold`), stay word for word.
 fn spoken_as(text: String) -> String {
     if crate::interrupt::held() { text } else { crate::name::said(&text) }
+}
+
+/// A line as the voice says it: the user's name in (or left out, with no name: profile.rs), no
+/// raw tool output (ui_state.rs `no_raw_output`), Pano's new name. Every line the voice model
+/// gets passes here, so none is said with a placeholder or a tool's JSON in it.
+pub(crate) fn to_say(text: &str) -> String {
+    spoken_as(crate::ui_state::no_raw_output(&crate::profile::fill(text)))
 }

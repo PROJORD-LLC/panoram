@@ -595,7 +595,7 @@ pub fn say_alone(line: &str) {
     if cfg!(test) {
         return;
     }
-    let line = line.to_string();
+    let line = crate::voice::to_say(line);
     let _ = std::thread::Builder::new().name("interruption-line".into()).spawn(move || {
         let Ok(model) = crate::voice::model(&|_| {}) else { return };
         let Ok(spoken) = model.say(&crate::voice::voice(), &line, 1.0) else { return };
