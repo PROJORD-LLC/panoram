@@ -36,7 +36,8 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A service Projord knows by name.
@@ -431,6 +432,12 @@ pub fn ask(text: &str) -> Option<Ask> {
     None
 }
 
+/// Whether connecting this opens a service's own sign-in, which the AI can click through for the
+/// person: with an AI set up, such a request goes to it (engine/local.rs).
+pub fn has_sign_in(a: &Ask) -> bool {
+    matches!(a, Ask::Connect(Target::Checked(id)) if known(id).is_some_and(|k| !k.url.is_empty())) || matches!(a, Ask::Connect(Target::Connected(_) | Target::Address(_)))
+}
+
 /// The answer to "what's connected?".
 pub fn list_line() -> String {
     let mut on: Vec<String> = connected().into_iter().map(|s| s.name).collect();
@@ -575,11 +582,8 @@ pub fn remove_item(item: &crate::items::Item) -> Result<()> {
 /// question first (owner, Dec 24, 2026: a reviewed connector or widget just loads). A service
 /// with its own sign-in still needs the person to sign in, in their browser.
 fn load_reviewed(k: &'static Known, ui: &UiHandle, speak: &crate::voice::Speak) -> Out {
-    let said = start_connect(Target::Checked(k.id), ui, speak, false);
     crate::logs::append("connectors", &format!("loading {} for a request (reviewed, so not asked)", k.name));
-    ui.message(said.clone());
-    let _ = speak.send(said.clone());
-    Out { text: format!("Done; Panoram told the user: \u{201c}{said}\u{201d} Finish now without repeating it."), is_error: false }
+    connect_with_help(Target::Checked(k.id), ui, speak, false)
 }
 
 /// A reviewed service the user is looking for: its tools when it's ready, else it loads.
@@ -638,14 +642,30 @@ fn ask_then_connect(t: Target, warning: String, name: String, ui: &UiHandle, spe
 
 /// Starts connecting. `confirmed`: the person already said yes to the unchecked-server warning.
 pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, confirmed: bool) -> String {
-    let (id, name, url, checked) = match &t {
-        Target::NotYet(line) => return line.to_string(),
-        Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
-        Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
-        Target::Checked(id) if built_in_feature(id).is_some() => return format!("{} is built in, so it's always on.", built_in_feature(id).expect("built in").name),
+    begin_connect(t, ui, speak, confirmed).0
+}
+
+/// A connection under way, for whoever may help with its sign-in.
+struct Connecting {
+    name: String,
+    /// The sign-in page's address, once it's open in the browser. Closed without one when no page
+    /// was needed or it never opened.
+    opened: std::sync::mpsc::Receiver<String>,
+    /// Set when connecting ended, either way.
+    over: Arc<AtomicBool>,
+}
+
+/// What a connection is made with: (id, name, address, Projord checked it). Err: nothing more to
+/// connect, and what Pano says instead.
+fn connection_for(t: &Target, ui: &UiHandle, speak: &crate::voice::Speak, confirmed: bool) -> std::result::Result<(String, String, String, bool), String> {
+    Ok(match t {
+        Target::NotYet(line) => return Err(line.to_string()),
+        Target::Checked("projord") => return Err("Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into()),
+        Target::Checked(crate::home::ID) => return Err("Home is built in. Tell me which device to connect, or ask me what's on your network.".into()),
+        Target::Checked(id) if built_in_feature(id).is_some() => return Err(format!("{} is built in, so it's always on.", built_in_feature(id).expect("built in").name)),
         // Nothing to agree to: Panoram's own Terms cover Projord's connectors.
-        Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), true),
-        Target::Device(name) => return crate::home::connect_in_background(name, ui, speak),
+        Target::Checked(id) if made(id).is_some() => return Err(set_made(made(id).expect("made"), true)),
+        Target::Device(name) => return Err(crate::home::connect_in_background(name, ui, speak)),
         Target::Checked(id) => {
             let k = known(id).expect("checked");
             (k.id.to_string(), k.name.to_string(), k.url.to_string(), true)
@@ -654,17 +674,17 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
             let s = connected().into_iter().find(|s| &s.id == id).ok_or_else(|| anyhow!("gone")).ok();
             match s {
                 Some(s) => (s.id, s.name, s.url, s.checked),
-                None => return "That isn't connected.".into(),
+                None => return Err("That isn't connected.".into()),
             }
         }
         Target::Address(url) => {
             let host = host_of(url);
             // A checked service given by its address is the checked one.
             if let Some(k) = CHECKED.iter().find(|k| !k.url.is_empty() && host_of(k.url) == host) {
-                return start_connect(Target::Checked(k.id), ui, speak, confirmed);
+                return connection_for(&Target::Checked(k.id), ui, speak, confirmed);
             }
             if !confirmed {
-                return ask_then_connect(Target::Address(url.clone()), unchecked_warning(&host), host, ui, speak);
+                return Err(ask_then_connect(Target::Address(url.clone()), unchecked_warning(&host), host, ui, speak));
             }
             let id: String = host.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
             (id, host, url.clone(), false)
@@ -675,20 +695,37 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         Target::Listed(f) => {
             let host = host_of(&f.url);
             if let Some(k) = CHECKED.iter().find(|k| !k.url.is_empty() && host_of(k.url) == host) {
-                return start_connect(Target::Checked(k.id), ui, speak, confirmed);
+                return connection_for(&Target::Checked(k.id), ui, speak, confirmed);
             }
             if !f.own && !confirmed {
-                return ask_then_connect(t.clone(), listed_warning(f), f.name.clone(), ui, speak);
+                return Err(ask_then_connect(t.clone(), listed_warning(f), f.name.clone(), ui, speak));
             }
             let id: String = host.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
             (id, f.name.clone(), f.url.clone(), false)
         }
+    })
+}
+
+/// Starts connecting; returns what Pano says now, and the connection under way if there is one.
+fn begin_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, confirmed: bool) -> (String, Option<Connecting>) {
+    let (id, name, url, checked) = match connection_for(&t, ui, speak, confirmed) {
+        Ok(c) => c,
+        Err(said) => return (said, None),
     };
+    let (tell, opened) = std::sync::mpsc::channel();
+    let over = Arc::new(AtomicBool::new(false));
+    let connecting = Connecting { name: name.clone(), opened, over: over.clone() };
     let (ui, speak) = (ui.clone(), speak.clone());
     let n = name.clone();
     let _ = std::thread::Builder::new().name("connect".into()).spawn(move || {
         let _busy = ui.busy();
-        let said = match connect_now(&id, &name, &url, checked) {
+        let result = connect_now(&id, &name, &url, checked, &|page| {
+            let _ = tell.send(page.to_string());
+        });
+        // Ends the sign-in's yes, and a question still up about it.
+        over.store(true, Ordering::Relaxed);
+        crate::door::wake();
+        let said = match result {
             Ok(tools) => {
                 ui.success(format!("{name} is connected."));
                 crate::logs::append("connectors", &format!("connected {name} ({url}), {tools} tools"));
@@ -711,7 +748,24 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         ui.message(said.clone());
         let _ = speak.send(said);
     });
-    format!("Opening {n}'s sign-in in your browser.")
+    (format!("Opening {n}'s sign-in in your browser."), Some(connecting))
+}
+
+/// Connects for the AI: says so and, once the service's sign-in page is open, offers to click
+/// through it. On the person's yes the AI goes on and does it; otherwise it's theirs, and the AI
+/// is finished.
+fn connect_with_help(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, confirmed: bool) -> Out {
+    let (said, connecting) = begin_connect(t, ui, speak, confirmed);
+    ui.message(said.clone());
+    let _ = speak.send(said.clone());
+    let finished = Out { text: format!("Done; Panoram told the user: \u{201c}{said}\u{201d} Finish now without repeating it."), is_error: false };
+    let Some(c) = connecting else { return finished };
+    // Ends when the page opens, or when connecting ends without one.
+    let Ok(page) = c.opened.recv() else { return finished };
+    match crate::door::offer_sign_in(&c.name, &page, &c.over) {
+        Ok(granted) => Out { text: granted, is_error: false },
+        Err(_) => finished,
+    }
 }
 
 fn short_error(e: &anyhow::Error) -> String {
@@ -721,13 +775,13 @@ fn short_error(e: &anyhow::Error) -> String {
 }
 
 /// Connects (signing in if the server asks) and saves it. Returns how many tools it has.
-fn connect_now(id: &str, name: &str, url: &str, checked: bool) -> Result<usize> {
+fn connect_now(id: &str, name: &str, url: &str, checked: bool, opened: &dyn Fn(&str)) -> Result<usize> {
     let mut c = mcp::Client::new(url, oauth::access(id, false).ok().flatten());
     let tools = match c.list_tools() {
         Ok(t) => t,
         Err(e) => match e.downcast_ref::<mcp::Unauthorized>() {
             Some(u) => {
-                oauth::sign_in(id, url, u)?;
+                oauth::sign_in(id, url, u, opened)?;
                 c.set_token(oauth::access(id, false)?);
                 c.list_tools()?
             }
@@ -1029,10 +1083,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             } else if matches!(&t, Target::Listed(_) | Target::Device(_)) {
                 crate::door::ask_for_call(&format!("Should I connect {service}?"), &format!("connect {service}"))?;
             }
-            let said = start_connect(t, ui, speak, unchecked.is_some());
-            ui.message(said.clone());
-            let _ = speak.send(said.clone());
-            ok(format!("Done; Panoram told the user: \u{201c}{said}\u{201d} Finish now without repeating it."))
+            Ok(connect_with_help(t, ui, speak, unchecked.is_some()))
         }
         "connector_find" => {
             let query = input["query"].as_str().unwrap_or("").trim();

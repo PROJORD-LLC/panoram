@@ -187,6 +187,12 @@ pub struct Difference {
     pub data: serde_json::Value,
 }
 
+/// A warning the window shows now that wasn't there at the yes ("Google hasn't verified this
+/// app"): the one thing on a page that ends a yes to a whole sign-in, whose pages change by nature.
+pub fn new_warnings(yes: &BTreeSet<String>, now: Option<&str>) -> bool {
+    now.is_some_and(|t| !facts(t).warnings.is_subset(yes))
+}
+
 /// What the window shows now that the yes didn't cover, or None. `now` is the window's text at
 /// the press (None when it couldn't be read: nothing to compare, so nothing found).
 pub fn differs(yes: &Sight, now: Option<&str>) -> Option<Difference> {

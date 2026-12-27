@@ -124,6 +124,13 @@ pub struct Scene {
     pub address: Option<String>,
 }
 
+/// The site the browser in front is on, as its registrable domain ("notion.com"). None when it
+/// isn't a browser or its address can't be read.
+pub(crate) fn front_site() -> Option<String> {
+    let scene = look::front_scene()?;
+    domain::registrable(&domain::host_of(scene.address.as_deref()?)?)
+}
+
 /// Browsers, by their program's name (Windows and Linux) or app name (Mac), lowercase.
 pub fn is_browser(app: &str) -> bool {
     matches!(

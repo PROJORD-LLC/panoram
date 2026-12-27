@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// A button that only says yes to what the page asks: what it does is in the page's words.
+pub(super) const AFFIRMS: &str = r"^(?:continue|accept|yes|ok|okay|connect|confirm|agree|got it|enable)$";
+
+/// A page asking to let a program into an account ("Notes wants to access your Google Account",
+/// "This will allow Notes to see your files").
+pub(super) const ASKS_ACCESS: &str = r"\b(?:wants?|would like|is (?:asking|requesting)|requests?|needs?) (?:to |your |for |the )*(?:access|permissions?)\b|\bwants to (?:sign you in and )?(?:see|view|read|manage|edit|use)\b|\b(?:will|would) (?:be able to|have access to)\b|\b(?:allow|let|authori[sz]e|grant|give) .{1,60}?\b(?:to (?:access|see|view|read|manage|edit|use)|access to)\b|\balready has (?:some )?access\b";
+
+/// Whether pressing a control named `name` on a page reading `page` gives access: a button that
+/// only affirms, on a page that asks for access. "Allow" and "Authorize" say so by themselves
+/// ([`WORDS`]).
+pub(super) fn gives_access(name: &str, page: &str) -> bool {
+    affirms(name) && re(ASKS_ACCESS).is_match(&page.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Whether a control's name, or one of its parts, only affirms ([`AFFIRMS`]).
+pub(super) fn affirms(name: &str) -> bool {
+    name.split(['|', '\n']).any(|p| re(AFFIRMS).is_match(p.trim()))
+}
+
 /// What a control is, as far as committing goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {

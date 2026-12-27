@@ -139,6 +139,82 @@ impl Permit {
     }
 }
 
+/// How long a yes to a sign-in lasts at most.
+pub(super) const SIGN_IN_FOR: Duration = Duration::from_secs(300);
+
+/// A yes to click through one sign-in (owner, Dec 27, 2026): signing in takes several presses, and
+/// one answer covers them, for any service or site. It covers only signing in ([`What::SignIn`])
+/// and the password manager's fill ([`What::Autofill`]), only on the site the user said yes to
+/// and the companies that sign people in for other sites, and ends when the sign-in is done, after
+/// [`SIGN_IN_FOR`], or with the task. Giving access, creating an account, agreeing to terms, paying
+/// and "stay signed in" still ask on their own.
+#[derive(Clone, Debug)]
+pub(super) struct SignInPass {
+    pub(super) site: String,
+    pub(super) until: Instant,
+    /// Set once the service says the sign-in is done (connectors/mod.rs).
+    pub(super) over: Option<Arc<AtomicBool>>,
+    pub(super) warnings: std::collections::BTreeSet<String>,
+}
+
+impl SignInPass {
+    pub(super) fn covers(&self, site: Option<&str>) -> bool {
+        Instant::now() < self.until
+            && !self.over.as_ref().is_some_and(|o| o.load(Ordering::Relaxed))
+            && site.is_some_and(|s| s == self.site || crate::stop_signs::domain::signs_in_for_others(s))
+    }
+}
+
+/// Whether the running sign-in's yes covers the page in front now. The page is read only while
+/// there is one. A warning that wasn't there at the yes ends it.
+pub(super) fn sign_in_covered() -> bool {
+    let pass = TASK.lock().ok().and_then(|t| t.as_ref().filter(|t| !t.repeating && !t.cancel.load(Ordering::Relaxed)).and_then(|t| t.sign_in.clone()));
+    let Some(pass) = pass else { return false };
+    if !pass.covers(probe::site().as_deref()) {
+        return false;
+    }
+    if sight::new_warnings(&pass.warnings, probe::read_window().as_deref()) {
+        if let Ok(mut t) = TASK.lock() {
+            if let Some(t) = t.as_mut() {
+                t.sign_in = None;
+            }
+        }
+        return false;
+    }
+    true
+}
+
+/// Keeps the user's yes to a sign-in on `site`. `seen`: the window's text at the yes, when it was
+/// this page.
+fn keep_sign_in(site: &str, over: Option<Arc<AtomicBool>>, seen: Option<&str>) {
+    if let Ok(mut t) = TASK.lock() {
+        if let Some(t) = t.as_mut() {
+            t.sign_in = Some(SignInPass { site: site.to_string(), until: Instant::now() + SIGN_IN_FOR, over, warnings: seen.map(|s| sight::facts(s).warnings).unwrap_or_default() });
+        }
+    }
+}
+
+/// What the AI is told a yes to a sign-in covers, as data.
+fn sign_in_granted(site: &str) -> String {
+    serde_json::json!({ "granted": What::SignIn.id(), "site": site, "until": "signed_in", "minutes": SIGN_IN_FOR.as_secs() / 60 }).to_string()
+}
+
+/// Asks whether Pano should click through the sign-in just opened for `service` at `address`
+/// (connectors/mod.rs). `over`: set when the sign-in ends, which also takes the question away: the
+/// user did it themselves. Returns what was granted, as data for the AI.
+pub fn offer_sign_in(service: &str, address: &str, over: &Arc<AtomicBool>) -> anyhow::Result<String> {
+    let site = crate::stop_signs::domain::host_of(address)
+        .and_then(|h| crate::stop_signs::domain::registrable(&h))
+        .ok_or_else(|| anyhow::anyhow!("the sign-in page's address isn't a website's"))?;
+    let Some((ui, speak, cancel)) = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| (t.ui.clone(), t.speak.clone(), t.cancel.clone()))) else {
+        return Err(NotDone("Not done: there was no one to ask.".into()).into());
+    };
+    let q = format!("Should I click through {service}'s sign-in for you?");
+    ask_until(&ui, &speak, &cancel, Some(over), q, What::SignIn.doing(), "a service's sign-in page opened", ask_timeout())?;
+    keep_sign_in(&site, Some(over.clone()), None);
+    Ok(sign_in_granted(&site))
+}
+
 /// What the AI reads when it tried to type a secret. For the open model to write (`python -m steer
 /// write message secret_refusal`), replaced as above. Marked until then.
 pub(super) const SECRET_REFUSAL: &str = "(secret refusal line not written yet)";
@@ -207,6 +283,10 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
         }
         Some(false) => {}
     }
+    // The sign-in the user already said yes to.
+    if w == What::SignIn && sign_in_covered() {
+        return Ok(sign_in_granted(&probe::site().unwrap_or_default()));
+    }
     let mut line = None;
     let mut for_good = false;
     // Whether Panoram has a way to count what it would touch (a command's files: it hasn't).
@@ -260,7 +340,8 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
                 anyhow::bail!("autofill: name the password manager: {}", MANAGERS.join(", "));
             };
             let why = format!("the AI asked to {}: {what}", w.doing());
-            return match ask_with(w.question().to_string(), w.doing(), &why) {
+            let asked = if sign_in_covered() { Ok(()) } else { ask_with(w.question().to_string(), w.doing(), &why) };
+            return match asked {
                 Ok(()) => {
                     press_fill(&keys);
                     log_line(format!("Asked your password manager to fill in ({what}). Panoram doesn't see what it fills."));
@@ -290,6 +371,14 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
     let why = format!("the AI asked to {}: {}", w.doing(), if what.is_empty() { "-" } else { &what });
     match ask_with(question, w.doing(), &why) {
         Ok(()) => {
+            // A sign-in on a site Panoram can name: the yes covers all of it. Where the address
+            // can't be read, it covers one press, like any other.
+            if w == What::SignIn {
+                if let Some(site) = probe::site() {
+                    keep_sign_in(&site, None, seen.as_deref());
+                    return Ok(sign_in_granted(&site));
+                }
+            }
             if let Ok(mut t) = TASK.lock() {
                 if let Some(t) = t.as_mut() {
                     let turn = Some(t.turn);

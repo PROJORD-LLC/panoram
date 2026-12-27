@@ -82,7 +82,7 @@ impl What {
             What::Paste => "Should I paste it?",
             What::Upload => "Should I upload it?",
             What::Discard => "Should I throw away the unsaved changes?",
-            What::SignIn => "Should I sign in?",
+            What::SignIn => "Should I click through the sign-in for you?",
             What::SignOut => "Should I sign out?",
             What::SignUp => "Should I create the account?",
             What::Standing => "Should I turn that on?",

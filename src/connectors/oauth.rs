@@ -449,8 +449,8 @@ pub fn authorize_url(plan: &Plan, client_id: &str, redirect: &str, challenge: &s
 const PAGE_HEAD: &str = "<!doctype html><meta charset=utf-8><title>Panoram</title><body style=\"font:600 20px system-ui;background:#0b0d12;color:#fff;display:grid;place-items:center;height:90vh;margin:0\">";
 
 /// The whole browser sign-in for a service whose server answered `challenge`. Saves the tokens
-/// under `id`. `cancel` stops the wait.
-pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized) -> Result<()> {
+/// under `id`. `opened` is told the page's address once it's open in the browser.
+pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized, opened: &dyn Fn(&str)) -> Result<()> {
     let mut plan = discover(server_url, challenge)?;
     // More access asked for: what was granted before, and what's asked for now.
     if challenge.insufficient_scope {
@@ -470,7 +470,9 @@ pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized) -> Result<(
     let (client_id, client_secret) = register(&plan, &redirect)?;
     let (verifier, challenge_hash) = pkce();
     let state = random_text(24);
-    crate::connect::open_page(&authorize_url(&plan, &client_id, &redirect, &challenge_hash, &state));
+    if crate::connect::open_page(&authorize_url(&plan, &client_id, &redirect, &challenge_hash, &state)) {
+        opened(&plan.server.authorize);
+    }
 
     // Waits on the return address until the browser comes back to it. At the time limit a
     // connection of Panoram's own wakes the wait, which then ends; finishing first ends that timer.

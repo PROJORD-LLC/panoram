@@ -47,6 +47,19 @@ pub fn focus_is_password() -> bool {
     crate::stop_signs::focus_is_password()
 }
 
+/// For tests: the site the made-up browser is on.
+#[cfg(test)]
+pub static FAKE_SITE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The site the browser in front is on ("notion.com"), or None when it can't be read.
+pub fn site() -> Option<String> {
+    #[cfg(test)]
+    if fake().is_some() {
+        return FAKE_SITE.lock().ok().and_then(|s| s.clone());
+    }
+    crate::stop_signs::front_site()
+}
+
 /// Where the window in front is (input coordinates).
 pub fn front_rect() -> Option<[i32; 4]> {
     #[cfg(test)]

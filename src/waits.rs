@@ -156,7 +156,7 @@ mod tests {
         ("pointer.rs", "run", "draws a glide every 14 ms; idle, waits for a window message or condvar notice, 25 ms between looks while motion ends"),
         ("recorder.rs", "run", "checks the window in front every 200 ms until the named game is there, then paces captures at the frame rate"),
         ("safe_listening/apps.rs", "watch", "a 500 ms tick steps sustained loudness down or up; a sudden jump wakes it at once over the channel"),
-        ("screen_guard/mod.rs", "ask_on", "a condvar wakes on the answer or a stop; the timeout is the silence after which it counts as no"),
+        ("screen_guard/mod.rs", "ask_until", "a condvar wakes on the answer or a stop; the timeout is the silence after which it counts as no"),
         ("selftest.rs", "esc_test", "self-test run only by hand (--esc-test): waits up to 1 s for the watcher to see Escape"),
         ("selftest.rs", "tap_test", "self-test run only by hand (--tap-test): prints the cursor every 50 ms after a click"),
         ("skill.rs", "bench", "measuring tool run only by hand: times captures and waits 2 ms for a fresh picture"),

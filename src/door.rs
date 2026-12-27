@@ -57,6 +57,14 @@ pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &A
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
 }
 
+/// A service's sign-in page just opened (connectors/mod.rs): Pano offers to click through it. A
+/// yes covers that sign-in, not one press; what it leaves out still asks
+/// (screen_guard/permit.rs `SignInPass`). A sign-in anywhere else gets the same yes through
+/// [`request`]. `over` is set, and [`wake`] called, when the sign-in ends.
+pub fn offer_sign_in(service: &str, address: &str, over: &Arc<AtomicBool>) -> anyhow::Result<String> {
+    crate::screen_guard::offer_sign_in(service, address, over)
+}
+
 /// Before projord-game plays a game that anti-cheat watches (game.rs): playing is the person's
 /// choice and risk, so it asks once, naming what it found, and only their spoken yes lets it play
 /// that game in that window. Panoram's overlay still never loads into such a game (ingame.rs).
@@ -175,7 +183,7 @@ mod tests {
     #[test]
     fn one_door() {
         // Reached only through this module.
-        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "guard::needs_yes("];
+        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "screen_guard::offer_sign_in(", "guard::needs_yes("];
         // Where keyboard and mouse input is sent, and why that's safe.
         let input_ok: &[(&str, &str)] = &[
             ("hands.rs", "the AI's steps: door::press runs before every one"),

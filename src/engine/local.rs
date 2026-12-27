@@ -506,9 +506,10 @@ fn training(l: &mut Local, s: &Said) -> Option<Flow> {
 }
 
 /// Connecting, disconnecting and listing services in the usual words; other wordings go to the
-/// AI, which has the same as tools.
+/// AI, which has the same as tools. So does connecting a service with a sign-in of its own: the AI
+/// can click through it for the person. Signed out of Projord there's no AI, so it connects here.
 fn connectors(l: &mut Local, s: &Said) -> Option<Flow> {
-    let asked = crate::connectors::ask(s.raw)?;
+    let asked = crate::connectors::ask(s.raw).filter(|a| !(crate::account::is_signed_in() && crate::connectors::has_sign_in(a)))?;
     l.ui.user(s.raw.to_string());
     let said = crate::connectors::handle(asked, l.ui, l.speak);
     // Empty when the door asks its own question (an unchecked server's warning).

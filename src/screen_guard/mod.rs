@@ -177,7 +177,15 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
         let unread = !named && nearby.as_deref().is_none_or(|t| t.trim().is_empty());
         let nearby = nearby.unwrap_or_default();
         let signals = Signals { element: element.as_ref(), nearby: &nearby, title: &window, described: &described, unread, caption, sized_ok };
-        let judged = judge(trigger, &signals);
+        let mut judged = judge(trigger, &signals);
+        // "Continue" or "Yes" on a page that asks for access gives it, whatever the button says.
+        // The page is read only for such a button, in a browser or the like.
+        if matches!(judged, None | Some(What::Confirm | What::SignIn | What::Unread)) && !element.as_ref().is_some_and(|e| matches!(e.role, Role::Field | Role::Inert)) {
+            let name = if named { element.as_ref().map(|e| e.name.as_str()).unwrap_or("") } else { nearby.as_str() };
+            if affirms(name) && re(CAREFUL_WINDOW).is_match(&window) && probe::read_window().is_some_and(|page| gives_access(name, &page)) {
+                judged = Some(What::Access);
+            }
+        }
         // What Pano never presses, even after a yes (stop_signs/never.rs).
         let delete_key = matches!(action, Action::Key { combo, .. } | Action::HoldKey { combo, .. } if combo.contains(&Key::Delete));
         let pressed = element.as_ref().map(|e| e.name.as_str()).unwrap_or("");
@@ -338,6 +346,10 @@ fn hold_at(window: &str, what: What, line: Option<&[String]>, for_good: bool, wh
         }
         Some(false) => {}
     }
+    if what == What::SignIn && sign_in_covered() {
+        log_line(format!("You said yes: going ahead to {} ({why}).", what.doing()));
+        return Ok(());
+    }
     // The window read again, only when a yes could cover this press (items 8 and 11).
     let now_text = if could_take(window, what, line, for_good, point) { probe::read_window() } else { None };
     match take_permit(window, what, line, for_good, point, now_text.as_deref()) {
@@ -477,10 +489,10 @@ impl Drop for Turn {
 
 /// Waits for the door to be free, then takes it. None when `cancel` is set first (the asking lane
 /// was stopped), which [`wake`] makes the wait notice.
-fn take_turn(cancel: &AtomicBool) -> Option<Turn> {
+fn take_turn(cancel: &dyn Fn() -> bool) -> Option<Turn> {
     let mut up = DOOR.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel() {
             return None;
         }
         if !*up {
@@ -523,8 +535,16 @@ fn ask_timeout() -> Duration {
 static TEST_TIMEOUT: Mutex<Option<Duration>> = Mutex::new(None);
 
 fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, q: String, doing: &str, why: &str, timeout: Duration) -> anyhow::Result<()> {
+    ask_until(ui, speak, cancel, None, q, doing, why, timeout)
+}
+
+/// [`ask_on`], with something else that takes the question away besides the task's stop: `over`,
+/// set when what it asks about has ended by itself. Whoever sets it calls [`wake`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ask_until(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, over: Option<&Arc<AtomicBool>>, q: String, doing: &str, why: &str, timeout: Duration) -> anyhow::Result<()> {
+    let gone = || cancel.load(Ordering::Relaxed) || over.is_some_and(|o| o.load(Ordering::Relaxed));
     // One spoken question at a time (plan AA): a lane that needs to ask waits for the door.
-    let Some(_turn) = take_turn(cancel) else {
+    let Some(_turn) = take_turn(&gone) else {
         return Err(NotDone("Not done: the user stopped the task.".into()).into());
     };
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -549,7 +569,7 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
             // Replaced: can't happen while this task waits, but never a yes.
             None => break Some(false),
         }
-        if cancel.load(Ordering::Relaxed) {
+        if gone() {
             break None;
         }
         if started.elapsed() >= timeout {
@@ -1044,6 +1064,126 @@ mod tests {
         // A kind that isn't one: an error, nothing asked.
         assert!(request("launch", "x", None).is_err());
         *probe::FAKE.lock().unwrap() = None;
+    }
+
+    /// One yes covers a whole sign-in on any site, and nothing else: giving access, a new account,
+    /// another site, a new warning and the end of the sign-in each stop it (owner, Dec 27, 2026).
+    #[test]
+    fn one_yes_covers_a_sign_in() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let click = Action::Click { button: enigo::Button::Left, count: 1, at: Some((160, 120)), mods: vec![] };
+        let at = |site: Option<&str>, button: &str, text: &str| {
+            *probe::FAKE.lock().unwrap() = Some((Some(el(button, Role::Action)), format!("chrome \u{2014} {}", site.unwrap_or("Page")), Some(text.into())));
+            *probe::FAKE_SITE.lock().unwrap() = site.map(str::to_string);
+        };
+        let press = || check(&click, &to, (0, 0));
+        let start = || {
+            end_any();
+            begin(&ui, &speak, &cancel);
+        };
+
+        // Any site: the yes lasts over several presses, turns and the company that signs people in.
+        start();
+        at(Some("example.com"), "Sign in", "Welcome back");
+        assert_refused(press(), What::SignIn);
+        let q = answered("sign_in", "sign in to Example", "yes");
+        assert!(q.starts_with("Should I click through the sign-in for you?"), "{q}");
+        for _ in 0..4 {
+            assert!(press().is_ok());
+            next_turn();
+        }
+        at(Some("google.com"), "Sign in", "Choose an account dana@example.com");
+        assert!(press().is_ok());
+        assert!(request("sign_in", "sign in with Google", None).unwrap().contains("\"granted\":\"sign_in\""), "not asked twice");
+        // The password manager's fill needs no second question there.
+        FILLED.lock().unwrap().clear();
+        assert!(request("autofill", "Bitwarden", None).is_ok());
+        assert_eq!(FILLED.lock().unwrap().len(), 1);
+
+        // What it leaves out.
+        at(Some("google.com"), "Allow", "Notes wants to access your Google Account");
+        assert_refused(press(), What::Access);
+        at(Some("google.com"), "Continue", "Notes wants access to your\nGoogle Account. This will allow Notes to see your files");
+        assert_refused(press(), What::Access);
+        at(Some("example.com"), "Create account", "New here?");
+        assert_refused(press(), What::SignUp);
+        at(Some("example.com"), "Stay signed in", "");
+        assert_refused(press(), What::Standing);
+        at(Some("example.com"), "Pay $5", "");
+        assert_refused(press(), What::Pay);
+        for elsewhere in [Some("other.example"), Some("google.support"), None] {
+            at(elsewhere, "Sign in", "Welcome back");
+            assert_refused(press(), What::SignIn);
+        }
+        // Giving access gets its own question, for that one press.
+        at(Some("google.com"), "Continue", "Notes wants access to your Google Account");
+        assert!(answered("access", "let Notes see your files", "yes").starts_with("Should I give that access?"));
+        assert!(press().is_ok());
+
+        // A warning that wasn't there at the yes ends it, for good.
+        at(Some("google.com"), "Sign in", "Warning: this app is unverified");
+        assert_refused(press(), What::SignIn);
+        at(Some("google.com"), "Sign in", "Welcome back");
+        assert_refused(press(), What::SignIn);
+
+        // An address that can't be read: one press, like any other yes.
+        start();
+        at(None, "Sign in", "Welcome back");
+        answered("sign_in", "sign in", "yes");
+        assert!(press().is_ok());
+        assert_refused(press(), What::SignIn);
+
+        // A repeat, which can't ask, drops it; so does a new task.
+        start();
+        at(Some("example.com"), "Sign in", "Welcome back");
+        answered("sign_in", "sign in", "yes");
+        set_repeating();
+        assert_refused(press(), What::SignIn);
+        start();
+        assert_refused(press(), What::SignIn);
+
+        // Offered for a service just opened: the yes ends with the sign-in, and a sign-in the
+        // person finished themselves takes the question away.
+        let offer = |over: &Arc<AtomicBool>| {
+            let over = over.clone();
+            std::thread::spawn(move || offer_sign_in("Example", "https://login.example.com/authorize", &over))
+        };
+        let over = Arc::new(AtomicBool::new(false));
+        let asking = offer(&over);
+        assert_eq!(question_asked(), "Should I click through Example's sign-in for you?");
+        assert_eq!(hear("yes", true), Heard::Answered);
+        assert!(asking.join().unwrap().unwrap().contains("\"site\":\"example.com\""));
+        assert!(press().is_ok());
+        over.store(true, Ordering::Relaxed);
+        assert_refused(press(), What::SignIn);
+        let over = Arc::new(AtomicBool::new(false));
+        let asking = offer(&over);
+        question_asked();
+        over.store(true, Ordering::Relaxed);
+        wake();
+        assert!(asking.join().unwrap().is_err());
+        assert!(!door_busy());
+
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+        *probe::FAKE_SITE.lock().unwrap() = None;
+    }
+
+    /// Pages that ask for access, and ordinary ones with the same buttons.
+    #[test]
+    fn affirming_buttons_give_access_only_where_the_page_asks() {
+        for page in ["Notes wants to access your Google Account", "Panoram is requesting access to your workspace", "Notes would like permission to:", "This app will be able to: read your messages", "Allow Notes to view your calendar?", "Notes already has some access"] {
+            assert!(gives_access("Continue", page), "{page}");
+        }
+        for page in ["Enter your email to continue", "Welcome back! Choose an account", "Your cart is saved", "This will give you a head start"] {
+            assert!(!gives_access("Continue", page), "{page}");
+        }
+        assert!(!gives_access("Continue with Google", "Notes wants to access your account"));
+        assert!(!gives_access("Learn more", "Notes wants to access your account"));
     }
 
     /// A question for the user isn't a risky action (owner's log, Dec 26, 2026): asked to
@@ -1712,7 +1852,7 @@ mod tests {
         assert!(crate::lanes::as_lane(Some(a), || check(&click, &to, (0, 0))).is_ok());
 
         // Stopping a lane that waits at the door ends its wait at once.
-        let busy = take_turn(&AtomicBool::new(false)).unwrap();
+        let busy = take_turn(&|| false).unwrap();
         let waiting = std::thread::spawn(move || crate::lanes::as_lane(Some(b), || request("delete", "delete the draft", None)));
         std::thread::sleep(Duration::from_millis(100));
         crate::lanes::stop(b);

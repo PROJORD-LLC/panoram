@@ -106,6 +106,8 @@ pub(super) struct Task {
     pub(super) words: String,
     /// What the user said yes to and the AI hasn't pressed yet.
     pub(super) permits: Vec<Permit>,
+    /// The sign-in the user said Pano may click through, if one is under way ([`SignInPass`]).
+    pub(super) sign_in: Option<SignInPass>,
     /// The AI's turns in this task so far ([`next_turn`]).
     pub(super) turn: u64,
     /// A repeat (agent.rs `run_repeat`) is running: no permit is used, so a repeated risky press
@@ -181,6 +183,7 @@ pub fn begin(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool
             tab_ask: None,
             words: String::new(),
             permits: vec![],
+            sign_in: None,
             turn: 0,
             repeating: false,
             changed: None,
@@ -196,6 +199,7 @@ pub fn set_repeating() {
         if let Some(t) = t.as_mut() {
             t.repeating = true;
             t.permits.clear();
+            t.sign_in = None;
         }
     }
 }

@@ -75,6 +75,16 @@ pub const BRANDS: &[Brand] = &[
 /// Sign-in services other sites send people to: never flagged as "not the site you asked for".
 const SIGN_IN_SERVICES: &[&str] = &["okta.com", "auth0.com", "onelogin.com", "duosecurity.com", "pingidentity.com", "login.gov", "id.me", "clerk.com", "clerk.accounts.dev", "stytch.com", "workos.com", "accounts.dev"];
 
+/// The companies whose accounts other sites sign people in with ("Continue with Google"), by the
+/// domains their sign-in pages are on. Exact: a brand's name on another suffix isn't here.
+const SIGN_IN_COMPANIES: &[&str] = &["google.com", "apple.com", "microsoft.com", "microsoftonline.com", "live.com", "facebook.com", "github.com"];
+
+/// Whether a site signs people in for other sites, so a sign-in started elsewhere passes through
+/// it. `site`: a registrable domain.
+pub fn signs_in_for_others(site: &str) -> bool {
+    SIGN_IN_COMPANIES.contains(&site) || SIGN_IN_SERVICES.contains(&site)
+}
+
 /// Why a sign-in page stopped Pano.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
