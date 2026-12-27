@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool initiates game autoplay by validating the active window, checking for anti-cheat restrictions, and launching the game model for a specified duration.",
+  "description": "This function automates a game by executing user-provided standing orders to control gameplay, then reports the outcome and current screen state after each cycle.",
   "use": false,
   "sources": [
     {
@@ -45,7 +45,7 @@
   "fact": "This tool initiates automated gameplay by validating the active game environment, checking for user consent against anti-cheat measures, and triggering the game model to execute instructions while capturing the resulting screen state.",
   "fact_code_sha256": "a6d1a456eeec01ad8656b196f340551e8e60befd48f092e81f09a39494a1a924",
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
+  "fact_rejected": false
 }
