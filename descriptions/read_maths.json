@@ -1,0 +1,27 @@
+{
+  "tool": "read_maths",
+  "description": "This function extracts LaTeX math from a specified screen region by first checking for embedded text and then using OCR on the cropped image if needed.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::maths_reader::TOOL =>"
+    },
+    {
+      "file": "src/maths_reader/mod.rs",
+      "start": "fn run("
+    }
+  ],
+  "code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
+  "examples_sha256": "46e4a59a2df5fac4127070bb68d0b90a9c7bedd8fc2584725812248752b3a59a",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2026-12-27",
+  "fact": "This tool extracts LaTeX mathematical expressions from a specified screen region by first checking for embedded text and then using an OCR reader on the cropped image.",
+  "fact_code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
+  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+}
