@@ -19,12 +19,34 @@ pub fn live() -> Live {
     LIVE.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
+/// The last reason for not recording that went to the log, so each is logged once when it starts.
+static LOGGED_WHY: Mutex<Option<String>> = Mutex::new(None);
+
 pub(super) fn set_live(recording: Option<String>, why_not: Option<String>) {
+    log_why(why_not.as_deref(), recording.is_some());
     if let Ok(mut l) = LIVE.lock() {
         l.recording = recording;
         l.why_not = why_not;
     }
 }
+
+/// Writes why recording stopped to the log when the reason changes. Recording again clears it, so
+/// the next stop is logged too; except after "idle", which comes and goes with every still moment and
+/// doesn't end a clip, so it's logged once until another reason comes.
+fn log_why(why: Option<&str>, recording: bool) {
+    let Ok(mut last) = LOGGED_WHY.lock() else { return };
+    match why {
+        Some(w) if last.as_deref() != Some(w) => {
+            crate::logs::append("train", &format!("not recording: {w}"));
+            *last = Some(w.to_string());
+        }
+        None if recording && last.as_deref().is_some_and(|w| w != IDLE_WHY) => *last = None,
+        _ => {}
+    }
+}
+
+/// The reason shown while nobody touches anything (record.rs).
+pub(super) const IDLE_WHY: &str = "idle";
 
 pub(super) fn set_upload(s: Option<String>) {
     if let Ok(mut l) = LIVE.lock() {

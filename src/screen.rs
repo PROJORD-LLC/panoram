@@ -96,6 +96,69 @@ pub fn capture_full() -> Result<RgbaImage> {
     Ok(img)
 }
 
+/// The screen as it is now, where it came from and how long it took. On Windows the picture comes
+/// from the graphics card's own copy of the screen (desktop duplication, as the Training Program
+/// records): the ordinary copy can hand back an old frame of a game that draws straight to the
+/// screen. The ordinary copy is the fallback, and the only way on macOS and Linux.
+fn capture_now() -> Result<(RgbaImage, &'static str, std::time::Duration)> {
+    let began = std::time::Instant::now();
+    #[cfg(windows)]
+    if let Some(img) = stream_frame() {
+        return Ok((img, "graphics card", began.elapsed()));
+    }
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut img = capture_full()?;
+    // The Training Program's stream is running (only one fits): its next picture, of the window in
+    // front, goes over the copy. Taken after the call began, so the bubble hidden in a game is gone.
+    #[cfg(windows)]
+    if let Some((frame, at)) = crate::recorder::latest::after(began, std::time::Duration::from_millis(250)) {
+        if let Ok(m) = primary_monitor() {
+            let (x, y) = (at.0 - m.x().unwrap_or(0), at.1 - m.y().unwrap_or(0));
+            image::imageops::replace(&mut img, &*frame, x as i64, y as i64);
+            return Ok((img, "ordinary copy with the recorder's picture of the window in front", began.elapsed()));
+        }
+    }
+    Ok((img, "ordinary copy", began.elapsed()))
+}
+
+/// One frame of the primary monitor from a desktop-duplication stream started for it. None when the
+/// stream can't start or sends nothing in half a second (some exclusive-fullscreen games).
+#[cfg(windows)]
+fn stream_frame() -> Option<RgbaImage> {
+    let m = primary_monitor().ok()?;
+    let options = xcap::VideoRecorderOptions::default().fps(60).captures_cursor(false).excludes_own_windows(true);
+    let (recorder, frames) = m.video_recorder_with_options(options).ok()?;
+    recorder.start().ok()?;
+    let frame = frames.recv_timeout(std::time::Duration::from_millis(500));
+    let _ = recorder.stop();
+    let f = frame.ok()?;
+    let img = RgbaImage::from_raw(f.width, f.height, f.raw)?;
+    (img.dimensions() == (m.width().ok()?, m.height().ok()?)).then_some(img)
+}
+
+/// The last screenshot's fingerprint and when it was taken, to log a picture that didn't change.
+static LAST_SHOT: std::sync::Mutex<Option<(u64, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Logs where a screenshot came from and how long it took, and when it's exactly the picture from
+/// more than 2 seconds before: a still screen, or a stale copy of one that moved.
+fn note_shot(small: &RgbaImage, from: &str, took: std::time::Duration) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    small.as_raw().hash(&mut h);
+    let print = h.finish();
+    let now = std::time::Instant::now();
+    let same = LAST_SHOT.lock().ok().and_then(|mut last| {
+        let was = last.filter(|(p, at)| *p == print && now.duration_since(*at).as_secs_f64() > 2.0).map(|(_, at)| now.duration_since(at));
+        // The time kept is the first time this picture was seen.
+        if last.is_none_or(|(p, _)| p != print) {
+            *last = Some((print, now));
+        }
+        was
+    });
+    let same = same.map_or(String::new(), |d| format!("; the same picture as {:.0} s ago", d.as_secs_f64()));
+    crate::logs::append("trace", &format!("screenshot from the {from} in {} ms{same}", took.as_millis()));
+}
+
 /// Linux: the island bar shows in screen pictures there (X11 can't leave a window out), so what
 /// was behind it is put back. Windows and macOS leave it out of the picture themselves.
 pub fn leave_out_bar(img: &mut RgbaImage, ox: i32, oy: i32) {
@@ -150,10 +213,10 @@ pub fn capture() -> Result<Shot> {
     // capture, which takes about as long.
     let (full, boxes) = std::thread::scope(|s| {
         let boxes = s.spawn(crate::redact::secret_boxes);
-        let full = crate::ingame::hidden(capture_full);
+        let full = crate::ingame::hidden(capture_now);
         (full, boxes.join().unwrap_or_default())
     });
-    let mut full = full?;
+    let (mut full, from, took) = full?;
     crate::playback::screen_allowed();
     let origin = primary_monitor().ok().map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0))).unwrap_or((0, 0));
     crate::redact::picture_with(&mut full, origin, 1.0, boxes);
@@ -166,6 +229,7 @@ pub fn capture() -> Result<Shot> {
         full.clone()
     };
     let png_b64 = encode_png(&small)?;
+    note_shot(&small, from, took);
     Ok(Shot {
         full,
         small,
@@ -411,5 +475,48 @@ mod tests {
         assert_eq!(changed_areas(&base, &page), None);
         // A different size: send it all.
         assert_eq!(changed_areas(&base, &RgbaImage::new(800, 600)), None);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod capture_tests {
+    /// The graphics card's picture has the ordinary copy's size; beside the Training Program's
+    /// stream (only one fits) the screenshot still comes, with the recorder's picture when the
+    /// screen changed. Needs a real screen: run by hand,
+    /// `cargo test --profile quick screen::capture_tests -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_card_gives_a_whole_picture_and_shares_the_recorders() {
+        let t = std::time::Instant::now();
+        let copy = super::capture_full().unwrap();
+        let copy_ms = t.elapsed().as_millis();
+        let t = std::time::Instant::now();
+        let card = super::stream_frame().expect("no picture from the card");
+        let card_ms = t.elapsed().as_millis();
+        assert_eq!(card.dimensions(), copy.dimensions());
+        let diff = copy.as_raw().iter().zip(card.as_raw()).filter(|(a, b)| a.abs_diff(**b) > 8).count() as f64 / copy.as_raw().len() as f64;
+        println!("ordinary copy {copy_ms} ms; card {card_ms} ms; {:.2}% of values differ", diff * 100.0);
+
+        let m = super::primary_monitor().unwrap();
+        let rect = (m.x().unwrap(), m.y().unwrap(), m.width().unwrap(), m.height().unwrap());
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = stop.clone();
+        let rec = std::thread::spawn(move || {
+            let mut g = crate::recorder::Grabber::at(60);
+            while !s2.load(std::sync::atomic::Ordering::Relaxed) {
+                g.grab(rect, 256, 144);
+                g.wait(std::time::Duration::from_millis(50));
+            }
+            g.streaming()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(super::stream_frame().is_none(), "a second stream started beside the recorder's");
+        for _ in 0..3 {
+            let (img, from, took) = super::capture_now().unwrap();
+            assert_eq!(img.dimensions(), copy.dimensions());
+            println!("beside the recorder: from the {from} in {} ms", took.as_millis());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(rec.join().unwrap(), "the recorder's stream didn't start");
     }
 }

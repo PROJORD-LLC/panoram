@@ -236,8 +236,10 @@ fn checkpoint(o: &mut Open) {
     with(true, |_| {});
 }
 
-fn close(open: Option<Open>) {
+/// Finishes a clip, saying why it ended in the log.
+fn close(open: Option<Open>, why: &str) {
     let Some(mut o) = open else { return };
+    crate::logs::append("train", &format!("{} ended after {:.0} s: {why}", o.id, o.clip.seconds()));
     let dir = folder().join(&o.id);
     // Every frame written first, so its description counts them all.
     if o.clip.flush().is_err() {
@@ -439,21 +441,6 @@ type HeldInput = (os::Input, std::sync::MutexGuard<'static, ()>);
 /// or recordings can't be locked): the clip ends (deleted if the member left), the keyboard and
 /// mouse are let go, and the status says why. Waits a moment before the loop looks again.
 fn stand_down(open: &mut Option<Open>, input: &mut Option<HeldInput>) {
-    match open.take() {
-        // Left: what was being recorded is deleted, not kept.
-        Some(o) if LEFT.load(Ordering::Relaxed) => {
-            let id = o.id.clone();
-            drop(o);
-            let _ = std::fs::remove_dir_all(folder().join(id));
-        }
-        o => close(o),
-    }
-    *input = None;
-    session::end();
-    said::set_front(said::Front::Never);
-    if LEFT.load(Ordering::Relaxed) {
-        said::clear();
-    }
     let why = if !lock::ready() {
         "this copy of Panoram can't lock recordings yet"
     } else if active() {
@@ -463,6 +450,21 @@ fn stand_down(open: &mut Option<Open>, input: &mut Option<HeldInput>) {
     } else {
         "not a tester"
     };
+    match open.take() {
+        // Left: what was being recorded is deleted, not kept.
+        Some(o) if LEFT.load(Ordering::Relaxed) => {
+            let id = o.id.clone();
+            drop(o);
+            let _ = std::fs::remove_dir_all(folder().join(id));
+        }
+        o => close(o, why),
+    }
+    *input = None;
+    session::end();
+    said::set_front(said::Front::Never);
+    if LEFT.load(Ordering::Relaxed) {
+        said::clear();
+    }
     set_live(None, Some(why.to_string()));
     std::thread::sleep(Duration::from_millis(300));
 }
@@ -705,7 +707,7 @@ pub fn record_loop() {
 
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
-            close(open.take());
+            close(open.take(), "Panoram closed");
             said::flush(true);
             SHUT_DONE.store(true, Ordering::Relaxed);
             return;
@@ -759,7 +761,7 @@ pub fn record_loop() {
         let paused_now = (paused() || sleeping || held) && test_only().is_none();
         if paused_now && open.is_some() {
             // Pausing finishes the clip, so it shows up right away to look at or delete.
-            close(open.take());
+            close(open.take(), &paused_why(held, sleeping));
         }
         if paused_now {
             session::end();
@@ -777,8 +779,10 @@ pub fn record_loop() {
         };
         session::see(Some(&s.program));
         // A different window or program (a browser tab), or a long clip: start a new one.
-        if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
-            close(open.take());
+        if let Some(why) = open.as_ref().and_then(|o| {
+            (o.hwnd != key || o.program != s.program).then_some("another window in front").or((o.opened.elapsed() > CLIP_MAX).then_some("10 minutes long; a new clip starts"))
+        }) {
+            close(open.take(), why);
             shown = None;
         }
         let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
@@ -866,7 +870,7 @@ pub fn record_loop() {
                 // Left out of the video only for being still: the picture passed the checks.
                 shown = grab.full_shared().map(|f| (f, o.clip.now_ms()));
             }
-            set_live(None, Some("idle".into()));
+            set_live(None, Some(super::upload::IDLE_WHY.into()));
             continue;
         }
         if open.is_none() {

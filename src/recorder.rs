@@ -548,6 +548,58 @@ pub(crate) fn shrink(img: &image::RgbaImage, w: u32, h: u32) -> Vec<u8> {
 
 const BUTTON_NAMES: [&str; 5] = ["left", "right", "middle", "back", "forward"];
 
+/// The newest picture the recorder's screen stream received, for a screenshot taken while it runs
+/// (screen.rs): a program gets one desktop-duplication stream per screen on Windows, so a second
+/// can't start beside it. Kept only while the stream runs, and only uncensored pictures: one the
+/// Training Program blacks parts of is taken back first (Grabber::edit_full).
+pub(crate) mod latest {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    struct Frame {
+        img: Arc<image::RgbaImage>,
+        /// Its top-left corner in screen pixels.
+        at: (i32, i32),
+        when: Instant,
+    }
+
+    static LATEST: Mutex<Option<Frame>> = Mutex::new(None);
+    static NEW: Condvar = Condvar::new();
+
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    pub(crate) fn publish(img: Arc<image::RgbaImage>, at: (i32, i32)) {
+        if let Ok(mut l) = LATEST.lock() {
+            *l = Some(Frame { img, at, when: Instant::now() });
+            NEW.notify_all();
+        }
+    }
+
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    pub(crate) fn clear() {
+        if let Ok(mut l) = LATEST.lock() {
+            *l = None;
+        }
+    }
+
+    /// Takes back the picture when it's `img`, before it's changed in place.
+    pub(crate) fn withdraw(img: &Arc<image::RgbaImage>) {
+        if let Ok(mut l) = LATEST.lock() {
+            if l.as_ref().is_some_and(|f| Arc::ptr_eq(&f.img, img)) {
+                *l = None;
+            }
+        }
+    }
+
+    /// The stream's first picture received after `since`, waiting up to `wait` for one, and its
+    /// top-left corner. None at once when no stream runs.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn after(since: Instant, wait: Duration) -> Option<(Arc<image::RgbaImage>, (i32, i32))> {
+        let l = LATEST.lock().ok()?;
+        let (l, _) = NEW.wait_timeout_while(l, wait, |f| f.as_ref().is_some_and(|f| f.when <= since)).ok()?;
+        l.as_ref().filter(|f| f.when > since).map(|f| (f.img.clone(), f.at))
+    }
+}
+
 /// What every platform shares: the clip being written, the screen stream and the inputs taken
 /// since the last frame. Windows' own window and input calls are in `win`; the Training Program's
 /// layer for every platform is tester/os.
@@ -638,6 +690,7 @@ mod imp {
     impl Drop for Stream {
         fn drop(&mut self) {
             let _ = self.recorder.stop();
+            super::latest::clear();
         }
     }
 
@@ -707,6 +760,7 @@ mod imp {
         /// private in it), so everything taken from it afterwards has the change. A copy shared
         /// earlier keeps the picture it had.
         pub fn edit_full(&mut self, f: impl FnOnce(&mut image::RgbaImage)) -> Option<&image::RgbaImage> {
+            super::latest::withdraw(self.full.as_ref()?);
             f(std::sync::Arc::make_mut(self.full.as_mut()?));
             self.full.as_deref()
         }
@@ -769,8 +823,10 @@ mod imp {
                 if let Some(f) = newest {
                     if let Some(img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
                         s.last = Some((super::shrink(&img, w, h), (w, h)));
+                        let img = std::sync::Arc::new(img);
+                        super::latest::publish(img.clone(), (mx + x as i32, my + y as i32));
                         if self.keep_full {
-                            self.full = Some(std::sync::Arc::new(img));
+                            self.full = Some(img);
                         }
                     }
                 }
