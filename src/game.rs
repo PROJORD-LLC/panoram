@@ -648,6 +648,18 @@ pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &Atom
     out
 }
 
+/// What changes from the keys `held` to the keys a sub-step wants down: (keys to let go, keys to
+/// put down), each sorted. A key in both stays down untouched, so a hold is one key-down however
+/// many sub-steps it lasts, and keys held stay down while others go down and up beside them (hold
+/// W and tap space; hold shift while pressing A). A tap is a key down for a sub-step or two.
+pub(crate) fn key_changes(held: &std::collections::HashSet<String>, want: &std::collections::HashSet<String>) -> (Vec<String>, Vec<String>) {
+    let mut up: Vec<String> = held.difference(want).cloned().collect();
+    let mut down: Vec<String> = want.difference(held).cloned().collect();
+    up.sort();
+    down.sort();
+    (up, down)
+}
+
 mod imp {
     use super::*;
     use crate::tester::os;
@@ -681,22 +693,20 @@ mod imp {
         fn apply(&mut self, enigo: &mut Enigo, keys: &[String], buttons: &[String]) {
             let mut want: HashSet<String> = keys.iter().filter(|k| key(k).is_some()).cloned().collect();
             crate::skill::drop_window_shortcuts(&mut want);
-            for k in self.keys.difference(&want) {
+            let (up, down) = key_changes(&self.keys, &want);
+            for k in &up {
                 let _ = enigo.key(key(k).unwrap(), Direction::Release);
+                self.keys.remove(k);
             }
             // A new key goes down only where the door lets a model press (door::fast_key_press_ok):
             // never into a password field, nor where a click would buy or send. Keys already held
             // stay held; a refused one is tried again at the next sub-step.
-            let pressing = want.difference(&self.keys).next().is_some();
-            let ok = !pressing || crate::door::fast_key_press_ok(enigo.location().ok());
-            let mut kept: HashSet<String> = self.keys.intersection(&want).cloned().collect();
-            for k in want.difference(&self.keys) {
-                if ok {
-                    let _ = enigo.key(key(k).unwrap(), Direction::Press);
-                    kept.insert(k.clone());
+            if !down.is_empty() && crate::door::fast_key_press_ok(enigo.location().ok()) {
+                for k in down {
+                    let _ = enigo.key(key(&k).unwrap(), Direction::Press);
+                    self.keys.insert(k);
                 }
             }
-            self.keys = kept;
             let want: HashSet<String> = buttons.iter().filter(|b| button(b).is_some()).cloned().collect();
             for b in self.buttons.difference(&want) {
                 let _ = enigo.button(button(b).unwrap(), Direction::Release);
@@ -1197,6 +1207,24 @@ mod tests {
             move_scale: serde_json::json!({ "default": 2.0 }),
             temperature: Some(0.0),
         }
+    }
+
+    /// Press and hold are told apart, and keys are held while others are pressed: holding W
+    /// through every sub-step sends one key-down and one key-up, a tap of space beside it goes
+    /// down and up without touching W, and shift stays down while A is tapped.
+    #[test]
+    fn held_keys_stay_down_while_others_are_pressed() {
+        let steps: [&[&str]; 8] = [&["w"], &["w", "space"], &["w"], &["shift", "w"], &["a", "shift", "w"], &["shift", "w"], &["w"], &[]];
+        let mut held = std::collections::HashSet::new();
+        let mut log = Vec::new();
+        for want in steps {
+            let want: std::collections::HashSet<String> = want.iter().map(|k| k.to_string()).collect();
+            let (up, down) = key_changes(&held, &want);
+            log.extend(up.iter().map(|k| format!("{k} up")));
+            log.extend(down.iter().map(|k| format!("{k} down")));
+            held = want;
+        }
+        assert_eq!(log, ["w down", "space down", "space up", "shift down", "a down", "a up", "shift up", "w up"]);
     }
 
     #[test]
