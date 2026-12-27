@@ -10,9 +10,7 @@
 //!   from what Projord's AI knows, saying it couldn't check the web.
 //!
 //! The service: projord-accounts repo, worker/search.js. The search companies behind it return
-//! web results, not written answers. It also searches Projord's reference library (offline
-//! reference works on Projord's server), whose pages come back among the web's; [`library`] asks
-//! the library alone, for a question that doesn't need the web.
+//! web results, not written answers.
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -21,9 +19,6 @@ use std::time::Duration;
 /// The search gets this long. Its companies answer in about a second; past this the question is
 /// answered without it rather than wait.
 const TIMEOUT: Duration = Duration::from_secs(8);
-/// The library alone gets this long: the service gives it 4 seconds, and a question that doesn't
-/// need the web is answered without it rather than wait.
-const LIBRARY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A page the search found, with the lines kept from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,8 +38,6 @@ pub struct Found {
     pub pages: Vec<Page>,
     /// Answered from Projord's cache (not counted).
     pub cached: bool,
-    /// From Projord's reference library alone ([`library`]), not a web search.
-    pub library: bool,
 }
 
 impl Found {
@@ -73,21 +66,11 @@ impl Found {
 /// ([`crate::projord::OutOfUsage`]), terms to agree to first, signed out, or the search couldn't
 /// be done (the caller then answers without it).
 pub fn search(question: &str) -> Result<Found> {
-    ask(json!({ "query": question.chars().take(400).collect::<String>() }), TIMEOUT)
-}
-
-/// Looks a question up in Projord's reference library alone, with no web search: for a question that
-/// doesn't need the web. Never refused for usage (the service sends no pages instead). Errors as
-/// [`search`]'s; the caller answers without it.
-pub fn library(question: &str) -> Result<Found> {
-    ask(json!({ "query": question.chars().take(400).collect::<String>(), "library_only": true }), LIBRARY_TIMEOUT)
-}
-
-fn ask(body: Value, timeout: Duration) -> Result<Found> {
     crate::agreement::require()?;
+    let body = json!({ "query": question.chars().take(400).collect::<String>() });
     let t = std::time::Instant::now();
     let r = crate::account::api(crate::account::Method::Post, "/api/search", Some(&body))
-        .timeout(timeout)
+        .timeout(TIMEOUT)
         .unreachable(|e| anyhow!("Projord's search didn't answer: {e}"))
         .reply()?
         .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again to search the web."))?;
@@ -133,7 +116,7 @@ fn read(v: &Value) -> Found {
         })
         .filter(|p| !p.lines.is_empty())
         .collect();
-    Found { pages, cached: v["cached"].as_bool().unwrap_or(false), library: v["provider"] == "library" }
+    Found { pages, cached: v["cached"].as_bool().unwrap_or(false) }
 }
 
 #[cfg(test)]
