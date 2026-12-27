@@ -129,7 +129,11 @@ const AUTOPLAY_DESC: &str = "(description not written yet)";
 fn autoplay_schema() -> Value {
     json!({
         "type": "object",
-        "properties": { "instruction": { "type": "string" }, "for_seconds": { "type": "number" } }
+        "properties": {
+            "instruction": { "type": "string" },
+            "for_seconds": { "type": "number" },
+            "until_done": { "type": "boolean", "description": "True when the user asked for one task with an end, such as sorting their chests: you may finish once it's done. Left out, play goes on until the user says stop." }
+        }
     })
 }
 
