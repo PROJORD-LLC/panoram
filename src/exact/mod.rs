@@ -10,6 +10,7 @@
 //! a follow-up such as "and in Tokyo?" is read here when it's complete with what was just
 //! answered ([`Memory`]), or goes to the AI with the conversation.
 
+pub mod algebra;
 pub mod battery;
 use crate::clock::timer;
 pub mod dates;

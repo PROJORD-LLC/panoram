@@ -44,6 +44,12 @@ anyhow = "1"
 # Pano's pronunciation (src/pronounce, forked from misaki-rs): reading numbers, the word-splitting
 # patterns with look-ahead, and Unicode normalisation of the text.
 num2words = "1"
+# Exact maths (src/exact/algebra): fractions of any size and complex numbers. MIT or Apache-2.0.
+num-bigint = "0.4"
+num-complex = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
 fancy-regex = "0.19"
 unicode-normalization = "0.1"
 thiserror = "2"

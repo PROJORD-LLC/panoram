@@ -1048,6 +1048,23 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
             },
+            crate::exact::algebra::tool::TOOL => match crate::exact::algebra::tool::run(&call.input) {
+                Ok(out) => {
+                    stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                    Ok(note(&out))
+                }
+                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+            },
+            crate::maths_reader::TOOL => {
+                ctx.ui.caption("Reading the maths");
+                match crate::maths_reader::run(&call.input, shot) {
+                    Ok(out) => {
+                        stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                        Ok(note(&out))
+                    }
+                    Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+                }
+            }
             crate::clock::tool::TOOL | crate::clock::tool::ALARM => {
                 let r = if call.action == crate::clock::tool::TOOL { crate::clock::tool::run(&call.input) } else { crate::clock::tool::run_alarm(&call.input, crate::exact::Now::now()) };
                 match r {

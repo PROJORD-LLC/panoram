@@ -108,6 +108,15 @@ Qwen3.5-0.8B
   Copyright 2026 Alibaba Cloud
   Licence text: [T4], [T5]
 
+pix2text-mfr-1.5
+  Used for: The model that reads maths off the screen as LaTeX, so Pano can calculate it.
+  By: BreezeDeus
+  Source: https://huggingface.co/breezedeus/pix2text-mfr-1.5
+  Licence: MIT
+  Copyright (c) 2022 BreezeDeus
+  Changes: PROJORD LLC stores its weights in half precision in Panoram's own format.
+  Licence text: [T6]
+
 misaki-rs
   Used for: The code that turns English text into the sounds Pano's voice says (src/pronounce is a
             fork of it).
@@ -124,7 +133,7 @@ misaki 0.9.4
   By: hexgrad
   Source: https://github.com/hexgrad/misaki
   Licence: Apache-2.0
-  Licence text: [T6]
+  Licence text: [T7]
 
 cutlet
   Used for: Japanese pronunciation: its kana table and rules, as adapted in misaki.
@@ -140,7 +149,7 @@ Convert-Numbers-to-Japanese
   Source: https://github.com/Greatdane/Convert-Numbers-to-Japanese
   Licence: MIT
   Copyright (c) 2018 David Wilson, https://github.com/Greatdane
-  Licence text: [T7]
+  Licence text: [T8]
 
 UniDic 3.1.0
   Used for: Japanese pronunciation: the dictionary ja.dic is built from.
@@ -150,7 +159,7 @@ UniDic 3.1.0
   Copyright (c) 2011-2021, The UniDic Consortium
   Changes: PROJORD LLC keeps 520,000 of its entries and groups its word-to-word costs (projord-ai
            training/pronounce/ja/build_data.py).
-  Licence text: [T8]
+  Licence text: [T9]
 
 jieba 0.42.1
   Used for: Mandarin pronunciation: its word list and model for splitting text into words.
@@ -158,7 +167,7 @@ jieba 0.42.1
   Source: https://github.com/fxsjy/jieba
   Licence: MIT
   Copyright (c) 2013 Sun Junyi
-  Licence text: [T7]
+  Licence text: [T8]
 
 pypinyin 0.56
   Used for: Mandarin pronunciation: its readings of characters and phrases.
@@ -166,7 +175,7 @@ pypinyin 0.56
   Source: https://github.com/mozillazg/python-pinyin
   Licence: MIT
   Copyright (c) 2016 mozillazg, 闲耘 <hotoo.cn@gmail.com>
-  Licence text: [T7]
+  Licence text: [T8]
 
 cn2an
   Used for: Mandarin pronunciation: how digits are read as Chinese numerals.
@@ -184,7 +193,7 @@ spaCy and en_core_web_sm
   Licence: MIT
   Copyright (C) 2016-2024 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
   Changes: PROJORD LLC ported the tagger to Rust and stores its weights at half precision.
-  Licence text: [T7]
+  Licence text: [T8]
 
 Unicode Character Database
   Used for: Which characters are digits and letters (src/pronounce/unicode_numeric_data.rs).
@@ -192,7 +201,7 @@ Unicode Character Database
   Source: https://www.unicode.org/ucd/
   Licence: Unicode-3.0
   Copyright © 1991-2023 Unicode, Inc.
-  Licence text: [T9]
+  Licence text: [T10]
 
 Open P2P (Pixels2Play)
   Used for: Game skills: projord-game, the model that plays games for you, is built on Open P2P or
@@ -201,7 +210,7 @@ Open P2P (Pixels2Play)
   Source: https://github.com/elefant-ai
   Licence: MIT
   Copyright (c) 2025 elefant-ai
-  Licence text: [T10]
+  Licence text: [T11]
 
 torchvision ResNet-18 (ImageNet weights)
   Used for: Game skills: the part that reads each picture of the game starts from torchvision's
@@ -213,7 +222,7 @@ torchvision ResNet-18 (ImageNet weights)
   Changes: PROJORD LLC trains the weights further on Training Program recordings and exports them
            into each skill file.
   Attribution: The starting weights were trained on ImageNet (https://www.image-net.org/).
-  Licence text: [T11]
+  Licence text: [T12]
 
 SVT-AV1
   Used for: Encodes recordings' video in AV1 (av1/, built from its source).
@@ -223,7 +232,7 @@ SVT-AV1
   Copyright (c) 2021, Alliance for Open Media
   Changes: PROJORD LLC changed how it locks between its steps on Windows, with its output unchanged
            (av1/patches).
-  Licence text: [T12], [T13]
+  Licence text: [T13], [T14]
 
 FAST corner detector
   Used for: Part of SVT-AV1: finds corners in a picture to follow how it moves.
@@ -231,7 +240,7 @@ FAST corner detector
   Source: https://github.com/edrosten/fast-C-src (in SVT-AV1 as third_party/fastfeat)
   Licence: BSD-3-Clause
   Copyright (c) 2006, 2008 Edward Rosten
-  Licence text: [T14]
+  Licence text: [T15]
 
 safestringlib
   Used for: Part of SVT-AV1 on macOS and Linux: bounds-checked string functions.
@@ -240,7 +249,7 @@ safestringlib
   Licence: MIT
   Copyright (c) 2014-2018 Intel Corporation
   Copyright (C) 2012, 2013 Cisco Systems
-  Licence text: [T15]
+  Licence text: [T16]
 
 Inter
   Used for: The typeface Pano's bubble is drawn in.
@@ -248,7 +257,7 @@ Inter
   Source: https://github.com/rsms/inter
   Licence: OFL-1.1
   Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
-  Licence text: [T16]
+  Licence text: [T17]
 
 
 ====================================================================================================
@@ -260,13 +269,13 @@ ab_glyph 0.2.33
   Licence: Apache-2.0
   Authors: Alex Butler <alexheretic@gmail.com>
   Source: https://github.com/alexheretic/ab-glyph
-  Licence text: [T17]
+  Licence text: [T18]
 
 ab_glyph_rasterizer 0.1.10
   Licence: Apache-2.0
   Authors: Alex Butler <alexheretic@gmail.com>
   Source: https://github.com/alexheretic/ab-glyph
-  Licence text: [T17]
+  Licence text: [T18]
 
 accesskit 0.25.2
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -279,31 +288,31 @@ adler2 2.0.1
   Licence: 0BSD OR MIT OR Apache-2.0 (used under MIT)
   Authors: Jonas Schievink <jonasschievink@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>
   Source: https://github.com/oyvindln/adler2
-  Licence text: [T18]
+  Licence text: [T19]
 
 aes 0.8.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018 Artyom Pavlov
   Source: https://github.com/RustCrypto/block-ciphers
-  Licence text: [T18]
+  Licence text: [T19]
 
 ahash 0.8.17
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018 Tom Kaitchuck
   Source: https://github.com/tkaitchuck/ahash
-  Licence text: [T18]
+  Licence text: [T19]
 
 aho-corasick 1.1.5
   Licence: Unlicense OR MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/aho-corasick
-  Licence text: [T7]
+  Licence text: [T8]
 
 allocator-api2 0.2.22
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Zakarum <zaq.dev@icloud.com>
   Source: https://github.com/zakarumych/allocator-api2
-  Licence text: [T18]
+  Licence text: [T19]
 
 alsa 0.11.0
   Licence: Apache-2.0/MIT (used under MIT)
@@ -323,7 +332,7 @@ anyhow 1.0.105
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/anyhow
-  Licence text: [T18]
+  Licence text: [T19]
 
 arboard 3.7.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -335,20 +344,20 @@ arrayvec 0.7.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
   Source: https://github.com/bluss/arrayvec
-  Licence text: [T18]
+  Licence text: [T19]
 
 as-raw-xcb-connection 1.0.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2019 as-raw-xcb-connection Contributers
   Source: https://github.com/psychon/as-raw-xcb-connection
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 ash 0.38.0+1.3.281
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 ASH
   Source: https://github.com/ash-rs/ash
-  Licence text: [T18]
+  Licence text: [T19]
 
 ashpd 0.14.3
   Licence: MIT
@@ -362,76 +371,76 @@ async-broadcast 0.7.2
   Copyright (c) 2020 Yoshua Wuyts
   Source: https://github.com/smol-rs/async-broadcast
   Used on: Linux
-  Licence text: [T7]
+  Licence text: [T8]
 
 async-channel 2.5.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/async-channel
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-executor 1.14.1
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/async-executor
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-io 2.6.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/async-io
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-lock 3.5.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/async-lock
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-process 2.6.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/async-process
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-recursion 1.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Robert Usher <266585+dcchut@users.noreply.github.com>
   Source: https://github.com/dcchut/async-recursion
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-signal 0.2.15
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/async-signal
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-task 4.8.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/async-task
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 async-trait 0.1.92
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/async-trait
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 atoi_simd 0.18.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2022 Dmitry Rodionov
   Source: https://github.com/RoDmitry/atoi_simd
-  Licence text: [T18]
+  Licence text: [T19]
 
 atomic-waker 1.1.2
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -439,13 +448,13 @@ atomic-waker 1.1.2
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/smol-rs/atomic-waker
   Used on: Linux
-  Licence text: [T18], [T19]
+  Licence text: [T19], [T20]
 
 aws-lc-rs 1.20.0
   Licence: ISC AND (Apache-2.0 OR ISC) (used under ISC)
   Copyright Amazon.com, Inc. or its affiliates.
   Source: https://github.com/aws/aws-lc-rs
-  Licence text: [T20]
+  Licence text: [T21]
 
 aws-lc-sys 0.48.0
   Licence: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR
@@ -463,73 +472,73 @@ aws-lc-sys 0.48.0
   Copyright 2008 Google Inc.
   Copyright (c) The Go Authors. All rights reserved.
   Source: https://github.com/aws/aws-lc-rs
-  Licence text: [T21]
+  Licence text: [T22]
 
 base64 0.13.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2015 Alice Maz
   Source: https://github.com/marshallpierce/rust-base64
-  Licence text: [T7]
+  Licence text: [T8]
 
 base64 0.22.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 Alice Maz
   Source: https://github.com/marshallpierce/rust-base64
-  Licence text: [T7]
+  Licence text: [T8]
 
 base64 0.23.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2025 Alice Maz, Marshall Pierce
   Source: https://github.com/marshallpierce/rust-base64
-  Licence text: [T7]
+  Licence text: [T8]
 
 bit-set 0.8.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2023 The Rust Project Developers
   Source: https://github.com/contain-rs/bit-set
-  Licence text: [T18]
+  Licence text: [T19]
 
 bit-set 0.10.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2026 The Rust Project Developers
   Source: https://github.com/contain-rs/bit-set
-  Licence text: [T18]
+  Licence text: [T19]
 
 bit-vec 0.8.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2023 The Rust Project Developers
   Source: https://github.com/contain-rs/bit-vec
-  Licence text: [T18]
+  Licence text: [T19]
 
 bit-vec 0.9.1
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2023 The Rust Project Developers
   Source: https://github.com/contain-rs/bit-vec
-  Licence text: [T18]
+  Licence text: [T19]
 
 bitflags 1.3.2
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/bitflags/bitflags
-  Licence text: [T18]
+  Licence text: [T19]
 
 bitflags 2.13.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/bitflags/bitflags
-  Licence text: [T18]
+  Licence text: [T19]
 
 block-buffer 0.10.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2019 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 block-padding 0.3.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2019 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 block2 0.5.1
   Licence: MIT
@@ -551,68 +560,68 @@ blocking 1.7.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/smol-rs/blocking
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 bumpalo 3.20.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Nick Fitzgerald
   Source: https://github.com/fitzgen/bumpalo
-  Licence text: [T18]
+  Licence text: [T19]
 
 bytemuck 1.25.2
   Licence: Zlib OR Apache-2.0 OR MIT (used under Zlib)
   Copyright (c) 2019 Daniel "Lokathor" Gee.
   Source: https://github.com/Lokathor/bytemuck
-  Licence text: [T22]
+  Licence text: [T23]
 
 bytemuck_derive 1.12.1
   Licence: Zlib OR Apache-2.0 OR MIT (used under Zlib)
   Copyright (c) 2019 Daniel "Lokathor" Gee.
   Source: https://github.com/Lokathor/bytemuck
-  Licence text: [T22]
+  Licence text: [T23]
 
 byteorder 1.5.1
   Licence: Unlicense OR MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/byteorder
-  Licence text: [T7]
+  Licence text: [T8]
 
 byteorder-lite 0.1.0
   Licence: Unlicense OR MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/image-rs/byteorder-lite
-  Licence text: [T7]
+  Licence text: [T8]
 
 bytes 1.12.2
   Licence: MIT
   Copyright (c) 2018 Carl Lerche
   Source: https://github.com/tokio-rs/bytes
-  Licence text: [T18]
+  Licence text: [T19]
 
 calamine 0.40.0
   Licence: MIT
   Copyright (c) 2016 Johann Tuffe
   Source: https://github.com/tafia/calamine
-  Licence text: [T7]
+  Licence text: [T8]
 
 calloop 0.13.0
   Licence: MIT
   Copyright (c) 2018 Victor Berger
   Source: https://github.com/Smithay/calloop
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 calloop-wayland-source 0.3.0
   Licence: MIT
   Copyright (c) 2023 Kirill Chibisov
   Source: https://github.com/smithay/calloop-wayland-source
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 candle-core 0.11.1
   Licence: MIT OR Apache-2.0 (used under Apache-2.0)
   Source: https://github.com/huggingface/candle
-  Licence text: [T6]
+  Licence text: [T7]
 
 candle-nn 0.11.1
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -637,7 +646,7 @@ cbc 0.1.2
   Copyright (c) 2018-2022 RustCrypto Developers
   Copyright (c) 2018 Artyom Pavlov
   Source: https://github.com/RustCrypto/block-modes
-  Licence text: [T18]
+  Licence text: [T19]
 
 cfb 0.10.0
   Licence: MIT
@@ -655,40 +664,40 @@ cfg-if 1.0.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 Alex Crichton
   Source: https://github.com/rust-lang/cfg-if
-  Licence text: [T18]
+  Licence text: [T19]
 
 cgl 0.3.2
   Licence: MIT / Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/cgl-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 chacha20 0.10.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019-2026 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/stream-ciphers
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 chrono 0.4.46
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014, Kang Seonghoon.
   Source: https://github.com/chronotope/chrono
-  Licence text: [T23]
+  Licence text: [T24]
 
 chrono-tz 0.10.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016-2024 Benjamin Sago & the chronotope maintainers
   Copyright 2016 Djzin
   Source: https://github.com/chronotope/chrono-tz
-  Licence text: [T24]
+  Licence text: [T25]
 
 cipher 0.4.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016-2020 RustCrypto Developers
   Source: https://github.com/RustCrypto/traits
-  Licence text: [T18]
+  Licence text: [T19]
 
 clipboard-win 5.5.0
   Licence: BSL-1.0
@@ -696,19 +705,19 @@ clipboard-win 5.5.0
   Source: https://github.com/DoumanAsh/clipboard-win
   Used on: Windows
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T25]
+  Licence text: [T26]
 
 codepage 0.1.3
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright Mozilla Foundation
   Source: https://github.com/hsivonen/codepage
-  Licence text: [T18]
+  Licence text: [T19]
 
 codespan-reporting 0.13.1
   Licence: Apache-2.0
   Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>
   Source: https://github.com/brendanzab/codespan
-  Licence text: [T6]
+  Licence text: [T7]
 
 color 0.3.3
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -727,20 +736,20 @@ concurrent-queue 2.5.0
            <dev@notgull.net>
   Source: https://github.com/smol-rs/concurrent-queue
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 constant_time_eq 0.6.2
   Licence: CC0-1.0 OR MIT-0 OR Apache-2.0 (used under MIT-0)
   Authors: Cesar Eduardo Barros <cesarb@cesarb.eti.br>
   Source: https://codeberg.org/cesarb/constant_time_eq
-  Licence text: [T26]
+  Licence text: [T27]
 
 cookie 0.18.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Sergio Benitez
   Copyright (c) 2014 Alex Crichton
   Source: https://github.com/SergioBenitez/cookie-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 cookie_store 0.22.1
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -760,80 +769,80 @@ core_detect 1.0.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2017-2020 The Rust Project Developers
   Source: https://github.com/thomcc/core_detect
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-foundation 0.9.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-foundation 0.10.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-foundation-sys 0.8.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-graphics 0.23.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-graphics 0.25.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-graphics-types 0.1.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 core-graphics-types 0.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/core-foundation-rs
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 coreaudio-rs 0.14.2
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2015
   Source: https://github.com/RustAudio/coreaudio-rs.git
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 cpal 0.18.2
   Licence: Apache-2.0
   Source: https://github.com/RustAudio/cpal
-  Licence text: [T6]
+  Licence text: [T7]
 
 cpufeatures 0.2.17
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020-2025 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 cpufeatures 0.3.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020-2026 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 crc32fast 1.5.6
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -846,55 +855,55 @@ crossbeam-channel 0.5.17
   Copyright (c) 2019 The Crossbeam Project Developers
   Copyright (c) 2009 The Go Authors. All rights reserved.
   Source: https://github.com/crossbeam-rs/crossbeam
-  Licence text: [T7], [T27]
+  Licence text: [T8], [T28]
 
 crossbeam-deque 0.8.8
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 The Crossbeam Project Developers
   Source: https://github.com/crossbeam-rs/crossbeam
-  Licence text: [T7]
+  Licence text: [T8]
 
 crossbeam-epoch 0.9.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 The Crossbeam Project Developers
   Source: https://github.com/crossbeam-rs/crossbeam
-  Licence text: [T7]
+  Licence text: [T8]
 
 crossbeam-utils 0.8.23
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 The Crossbeam Project Developers
   Source: https://github.com/crossbeam-rs/crossbeam
-  Licence text: [T7]
+  Licence text: [T8]
 
 crypto-common 0.1.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2021 RustCrypto Developers
   Source: https://github.com/RustCrypto/traits
-  Licence text: [T18]
+  Licence text: [T19]
 
 csv 1.4.0
   Licence: Unlicense/MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/rust-csv
-  Licence text: [T7]
+  Licence text: [T8]
 
 csv-core 0.1.13
   Licence: Unlicense/MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/rust-csv
-  Licence text: [T7]
+  Licence text: [T8]
 
 cursor-icon 1.2.0
   Licence: MIT OR Apache-2.0 OR Zlib (used under MIT)
   Copyright (c) 2023 Kirill Chibisov
   Source: https://github.com/rust-windowing/cursor-icon
-  Licence text: [T18]
+  Licence text: [T19]
 
 daachorse 3.0.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Koichi Akabe <vbkaisetsu@gmail.com>, Shunsuke Kanda <shnsk.knd@gmail.com>
   Source: https://github.com/daac-tools/daachorse
-  Licence text: [T18]
+  Licence text: [T19]
 
 darling 0.20.11
   Licence: MIT
@@ -918,7 +927,7 @@ dary_heap 0.3.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Han Mertens <hanmertens@outlook.com>
   Source: https://github.com/hanmertens/dary_heap
-  Licence text: [T18]
+  Licence text: [T19]
 
 dasp_sample 0.11.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -932,81 +941,81 @@ data-encoding 2.11.1
   Copyright (c) 2015-2020 Julien Cretin
   Copyright (c) 2017-2020 Google Inc.
   Source: https://github.com/ia0/data-encoding
-  Licence text: [T7]
+  Licence text: [T8]
 
 dbus 0.9.12
   Licence: Apache-2.0/MIT (used under MIT)
   Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
   Source: https://github.com/diwic/dbus-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 dbus-secret-service 4.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 secret-service Developers
   Source: https://github.com/open-source-cooperative/dbus-secret-service.git
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 debug_unsafe 0.1.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2025 Dmitry Rodionov
   Source: https://github.com/RoDmitry/debug_unsafe
-  Licence text: [T18]
+  Licence text: [T19]
 
 deranged 0.5.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2024 Jacob Pratt et al.
   Source: https://github.com/jhpratt/deranged
-  Licence text: [T18]
+  Licence text: [T19]
 
 derive_builder 0.20.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 rust-derive-builder contributors
   Source: https://github.com/colin-kiegel/rust-derive-builder
-  Licence text: [T7]
+  Licence text: [T8]
 
 derive_builder_core 0.20.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 rust-derive-builder contributors
   Source: https://github.com/colin-kiegel/rust-derive-builder
-  Licence text: [T7]
+  Licence text: [T8]
 
 derive_builder_macro 0.20.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 rust-derive-builder contributors
   Source: https://github.com/colin-kiegel/rust-derive-builder
-  Licence text: [T7]
+  Licence text: [T8]
 
 derive_more 2.1.1
   Licence: MIT
   Copyright (c) 2016 Jelte Fennema
   Source: https://github.com/JelteF/derive_more
-  Licence text: [T7]
+  Licence text: [T8]
 
 derive_more-impl 2.1.1
   Licence: MIT
   Copyright (c) 2016 Jelte Fennema
   Source: https://github.com/JelteF/derive_more
-  Licence text: [T7]
+  Licence text: [T8]
 
 digest 0.10.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Artyom Pavlov
   Source: https://github.com/RustCrypto/traits
-  Licence text: [T18]
+  Licence text: [T19]
 
 dirs 6.0.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2019 dirs-rs contributors
   Source: https://github.com/soc/dirs-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 dirs-sys 0.5.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2019 dirs-rs contributors
   Source: https://github.com/dirs-dev/dirs-sys-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 dispatch 0.2.0
   Licence: MIT
@@ -1028,14 +1037,14 @@ displaydoc 0.2.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Jane Lusby <jlusby@yaah.dev>
   Source: https://github.com/yaahc/displaydoc
-  Licence text: [T18]
+  Licence text: [T19]
 
 dlib 0.5.3
   Licence: MIT
   Copyright (c) 2015 Victor Berger
   Source: https://github.com/elinorbgr/dlib
   Used on: macOS, Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 doc-comment 0.3.4
   Licence: MIT
@@ -1047,14 +1056,14 @@ document-features 0.2.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>
   Source: https://github.com/slint-ui/document-features
-  Licence text: [T18]
+  Licence text: [T19]
 
 downcast-rs 1.2.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2020 Ashish Myles and contributors
   Source: https://github.com/marcianx/downcast-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 dpi 0.1.2
   Licence: Apache-2.0 AND MIT
@@ -1066,28 +1075,28 @@ dpi 0.1.2
   Copyright © 2008 Stephen L. Moshier or
   Copyright © 2017-2018 Arm Limited
   Source: https://github.com/rust-windowing/winit
-  Licence text: [T28], [T29]
+  Licence text: [T29], [T30]
 
 drm 0.14.1
   Licence: MIT
   Authors: Tyler Slabinski <tslabinski@slabity.net>, Victoria Brekenfeld <crates-io@drakulix.de>
   Source: https://github.com/Smithay/drm-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 drm 0.15.0
   Licence: MIT
   Authors: Tyler Slabinski <slabity@slabity.dev>, Victoria Brekenfeld <crates-io@drakulix.de>
   Source: https://github.com/Smithay/drm-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 drm-ffi 0.9.1
   Licence: MIT
   Authors: Tyler Slabinski <tslabinski@slabity.net>
   Source: https://github.com/Smithay/drm-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 drm-fourcc 2.2.0
   Licence: MIT
@@ -1102,14 +1111,14 @@ drm-sys 0.8.1
   Authors: Tyler Slabinski <tslabinski@slabity.net>
   Source: https://github.com/Smithay/drm-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 dunce 1.0.5
   Licence: CC0-1.0 OR MIT-0 OR Apache-2.0 (used under CC0-1.0)
   Authors: Kornel <kornel@geekhood.net>
   Source: https://gitlab.com/kornelski/dunce
   Used on: Windows
-  Licence text: [T30]
+  Licence text: [T31]
 
 dyn-stack 0.13.2
   Licence: MIT
@@ -1170,7 +1179,7 @@ either 1.19.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015
   Source: https://github.com/rayon-rs/either
-  Licence text: [T18]
+  Licence text: [T19]
 
 emath 0.38.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1184,14 +1193,14 @@ encoding_rs 0.8.44
   Copyright Mozilla Foundation
   Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
   Source: https://github.com/hsivonen/encoding_rs
-  Licence text: [T18], [T31]
+  Licence text: [T19], [T32]
 
 endi 1.1.1
   Licence: MIT
   Authors: Zeeshan Ali Khan <zeenix@gmail.com>
   Source: https://github.com/zeenix/endi
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 enigo 0.6.1
   Licence: MIT
@@ -1205,21 +1214,21 @@ enum-as-inner 0.6.1
   Copyright (c) 2017 Google LLC.
   Source: https://github.com/bluejekyll/enum-as-inner
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 enumflags2 0.7.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
   Source: https://github.com/meithecatte/enumflags2
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 enumflags2_derive 0.7.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Maik Klein
   Source: https://github.com/meithecatte/enumflags2
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 epaint 0.38.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1232,89 +1241,89 @@ equivalent 1.0.3
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2016--2023
   Source: https://github.com/indexmap-rs/equivalent
-  Licence text: [T18]
+  Licence text: [T19]
 
 errno 0.3.15
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 Chris Wong
   Source: https://github.com/lambda-fairy/rust-errno
   Used on: macOS, Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 error-code 3.4.0
   Licence: BSL-1.0
   Authors: Douman <douman@gmx.se>
   Source: https://github.com/DoumanAsh/error-code
   Used on: Windows
-  Licence text: [T25]
+  Licence text: [T26]
 
 esaxx-rs 0.1.10
   Licence: Apache-2.0
   Authors: Nicolas Patry <patry.nicolas@protonmail.com>
   Source: https://github.com/Narsil/esaxx-rs
-  Licence text: [T6]
+  Licence text: [T7]
 
 euclid 0.22.14
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2012-2013 Mozilla Foundation
   Source: https://github.com/servo/euclid
-  Licence text: [T18]
+  Licence text: [T19]
 
 event-listener 5.4.2
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/event-listener
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 event-listener-strategy 0.5.4
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/event-listener-strategy
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 extended 0.1.0
   Licence: MIT
   Copyright 2022 Dietrich Epp
   Source: https://github.com/depp/extended-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 fancy-regex 0.14.0
   Licence: MIT
   Copyright 2015 The Fancy Regex Authors.
   Source: https://github.com/fancy-regex/fancy-regex
-  Licence text: [T32]
+  Licence text: [T33]
 
 fancy-regex 0.17.0
   Licence: MIT
   Copyright 2015 The Fancy Regex Authors.
   Source: https://github.com/fancy-regex/fancy-regex
-  Licence text: [T32]
+  Licence text: [T33]
 
 fancy-regex 0.19.2
   Licence: MIT
   Copyright 2015 The Fancy Regex Authors.
   Source: https://github.com/fancy-regex/fancy-regex
-  Licence text: [T32]
+  Licence text: [T33]
 
 fast-float2 0.2.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Ivan Smirnov <i.s.smirnov@gmail.com>, Alex Huszagh <ahuszagh@gmail.com>
   Source: https://github.com/Alexhuszagh/fast-float-rust
-  Licence text: [T18]
+  Licence text: [T19]
 
 fastrand 2.5.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>
   Source: https://github.com/smol-rs/fastrand
-  Licence text: [T18]
+  Licence text: [T19]
 
 fax 0.2.7
   Licence: MIT
   Copyright © 2021 The pdf-rs contributers.
   Source: https://github.com/pdf-rs/fax
-  Licence text: [T33]
+  Licence text: [T34]
 
 fdeflate 0.3.7
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1326,26 +1335,26 @@ fearless_simd 1.3.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2018 Raph Levien
   Source: https://github.com/linebender/fearless_simd
-  Licence text: [T18]
+  Licence text: [T19]
 
 fearless_simd_macros 0.1.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2026 The Fearless SIMD authors
   Source: https://github.com/linebender/fearless_simd
-  Licence text: [T18]
+  Licence text: [T19]
 
 fixedbitset 0.5.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015-2017
   Source: https://github.com/petgraph/fixedbitset
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 flate2 1.1.11
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014-2026 Alex Crichton
   Source: https://github.com/rust-lang/flate2-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 float8 0.7.0
   Licence: MIT
@@ -1357,58 +1366,58 @@ flume 0.12.0
   Licence: Apache-2.0/MIT (used under MIT)
   Authors: Joshua Barretto <joshua.s.barretto@gmail.com>
   Source: https://github.com/zesterer/flume
-  Licence text: [T18]
+  Licence text: [T19]
 
 fnv 1.0.7
   Licence: Apache-2.0 / MIT (used under MIT)
   Copyright (c) 2017 Contributors
   Source: https://github.com/servo/rust-fnv
-  Licence text: [T18]
+  Licence text: [T19]
 
 foldhash 0.1.5
   Licence: Zlib
   Copyright (c) 2024 Orson Peters
   Source: https://github.com/orlp/foldhash
-  Licence text: [T22]
+  Licence text: [T23]
 
 foldhash 0.2.0
   Licence: Zlib
   Copyright (c) 2024 Orson Peters
   Source: https://github.com/orlp/foldhash
-  Licence text: [T22]
+  Licence text: [T23]
 
 font-types 0.12.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Fontations Developers
   Source: https://github.com/googlefonts/fontations
-  Licence text: [T18]
+  Licence text: [T19]
 
 foreign-types 0.5.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2017 The foreign-types Developers
   Source: https://github.com/sfackler/foreign-types
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 foreign-types-macros 0.2.4
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2017 The foreign-types Developers
   Source: https://github.com/sfackler/foreign-types
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 foreign-types-shared 0.3.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2017 The foreign-types Developers
   Source: https://github.com/sfackler/foreign-types
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 form_urlencoded 1.2.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2013-2016 The rust-url developers
   Source: https://github.com/servo/rust-url
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-channel 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1416,14 +1425,14 @@ futures-channel 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-core 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-io 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1431,7 +1440,7 @@ futures-io 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-lite 2.7.0
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -1439,7 +1448,7 @@ futures-lite 2.7.0
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/smol-rs/futures-lite
   Used on: Linux
-  Licence text: [T18], [T19]
+  Licence text: [T19], [T20]
 
 futures-macro 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1447,14 +1456,14 @@ futures-macro 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-sink 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-task 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1462,7 +1471,7 @@ futures-task 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 futures-util 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1470,7 +1479,7 @@ futures-util 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Source: https://github.com/rust-lang/futures-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 gbm 0.18.0
   Licence: MIT
@@ -1533,35 +1542,35 @@ generic-array 0.14.7
   Licence: MIT
   Copyright (c) 2015 Bartłomiej Kamiński
   Source: https://github.com/fizyk20/generic-array.git
-  Licence text: [T7]
+  Licence text: [T8]
 
 gethostname 1.1.0
   Licence: Apache-2.0
   Authors: Sebastian Wiesner <sebastian@swsnr.de>
   Source: https://codeberg.org/swsnr/gethostname.rs.git
   Used on: Linux
-  Licence text: [T6]
+  Licence text: [T7]
 
 getrandom 0.2.17
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2024 The rust-random Project Developers
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/getrandom
-  Licence text: [T18]
+  Licence text: [T19]
 
 getrandom 0.3.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2025 The rust-random Project Developers
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/getrandom
-  Licence text: [T18]
+  Licence text: [T19]
 
 getrandom 0.4.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2026 The rust-random Project Developers
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/getrandom
-  Licence text: [T18]
+  Licence text: [T19]
 
 gl 0.14.0
   Licence: Apache-2.0
@@ -1575,58 +1584,58 @@ glifo 0.5.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright 2025 the Vello Authors
   Source: https://github.com/linebender/vello
-  Licence text: [T18]
+  Licence text: [T19]
 
 glow 0.17.0
   Licence: MIT OR Apache-2.0 OR Zlib (used under MIT)
   Authors: Joshua Groves <josh@joshgroves.com>, Dzmitry Malyshau <kvarkus@gmail.com>
   Source: https://github.com/grovesNL/glow
-  Licence text: [T18]
+  Licence text: [T19]
 
 glutin 0.32.3
   Licence: Apache-2.0
   Copyright 2022 Kirill Chibisov
   Source: https://github.com/rust-windowing/glutin
-  Licence text: [T34]
+  Licence text: [T35]
 
 glutin_egl_sys 0.7.1
   Licence: Apache-2.0
   Copyright 2022 Kirill Chibisov
   Source: https://github.com/rust-windowing/glutin
   Used on: Windows, Linux
-  Licence text: [T34]
+  Licence text: [T35]
 
 glutin_glx_sys 0.6.1
   Licence: Apache-2.0
   Copyright 2022 Kirill Chibisov
   Source: https://github.com/rust-windowing/glutin
   Used on: Linux
-  Licence text: [T34]
+  Licence text: [T35]
 
 glutin_wgl_sys 0.6.1
   Licence: Apache-2.0
   Copyright 2022 Kirill Chibisov
   Source: https://github.com/rust-windowing/glutin
   Used on: Windows
-  Licence text: [T34]
+  Licence text: [T35]
 
 glutin-winit 0.5.0
   Licence: MIT
   Copyright © 2022 Kirill Chibisov
   Source: https://github.com/rust-windowing/glutin
-  Licence text: [T33]
+  Licence text: [T34]
 
 gpu-allocator 0.28.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2021 Traverse Research B.V.
   Source: https://github.com/Traverse-Research/gpu-allocator
-  Licence text: [T18]
+  Licence text: [T19]
 
 guillotiere 0.7.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2019 Nicolas Silva
   Source: https://github.com/nical/guillotiere
-  Licence text: [T7]
+  Licence text: [T8]
 
 half 2.7.1
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1639,32 +1648,32 @@ harfrust 0.15.0
   Copyright (c) HarfBuzz developers
   Copyright (c) 2020 Yevhenii Reizner
   Source: https://github.com/harfbuzz/harfrust
-  Licence text: [T7]
+  Licence text: [T8]
 
 hashbrown 0.15.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 Amanieu d'Antras
   Source: https://github.com/rust-lang/hashbrown
-  Licence text: [T18]
+  Licence text: [T19]
 
 hashbrown 0.16.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 Amanieu d'Antras
   Source: https://github.com/rust-lang/hashbrown
-  Licence text: [T18]
+  Licence text: [T19]
 
 hashbrown 0.17.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 Amanieu d'Antras
   Source: https://github.com/rust-lang/hashbrown
-  Licence text: [T18]
+  Licence text: [T19]
 
 heck 0.5.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 The Rust Project Developers
   Source: https://github.com/withoutboats/heck
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 hex 0.4.3
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1672,7 +1681,7 @@ hex 0.4.3
   Copyright (c) 2015-2020 The rust-hex Developers
   Source: https://github.com/KokaKiwi/rust-hex
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 hkdf 0.12.4
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1680,13 +1689,13 @@ hkdf 0.12.4
   Copyright (c) 2018-2021 RustCrypto Developers
   Source: https://github.com/RustCrypto/KDFs/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 hmac 0.12.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Artyom Pavlov
   Source: https://github.com/RustCrypto/MACs
-  Licence text: [T18]
+  Licence text: [T19]
 
 html_parser 0.7.0
   Licence: MIT
@@ -1698,61 +1707,61 @@ http 1.6.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 http-rs authors
   Source: https://github.com/hyperium/http
-  Licence text: [T18]
+  Licence text: [T19]
 
 httparse 1.10.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015-2025 Sean McArthur
   Source: https://github.com/seanmonstar/httparse
-  Licence text: [T18]
+  Licence text: [T19]
 
 iana-time-zone 0.1.65
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020 Andrew D. Straw
   Source: https://github.com/strawlab/iana-time-zone
-  Licence text: [T18]
+  Licence text: [T19]
 
 icu_collections 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_locale_core 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_normalizer 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_normalizer_data 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_properties 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_properties_data 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 icu_provider 2.4.0
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 ident_case 1.0.1
   Licence: MIT/Apache-2.0 (used under MIT)
@@ -1764,20 +1773,20 @@ idna 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2013-2025 The rust-url developers
   Source: https://github.com/servo/rust-url/
-  Licence text: [T18]
+  Licence text: [T19]
 
 idna_adapter 1.2.2
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) The rust-url developers
   Source: https://github.com/hsivonen/idna_adapter
-  Licence text: [T18]
+  Licence text: [T19]
 
 if-addrs 0.15.0
   Licence: MIT OR BSD-3-Clause (used under MIT)
   Copyright 2018 MaidSafe.net limited.
   Copyright 2020 messense
   Source: https://github.com/messense/if-addrs
-  Licence text: [T18]
+  Licence text: [T19]
 
 image 0.25.10
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1795,75 +1804,75 @@ indexmap 2.15.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2016--2017
   Source: https://github.com/indexmap-rs/indexmap
-  Licence text: [T18]
+  Licence text: [T19]
 
 inout 0.1.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2022 The RustCrypto Project Developers
   Copyright (c) 2022 Artyom Pavlov
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 itertools 0.14.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015
   Source: https://github.com/rust-itertools/itertools
-  Licence text: [T18]
+  Licence text: [T19]
 
 itertools 0.15.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015
   Source: https://github.com/rust-itertools/itertools
-  Licence text: [T18]
+  Licence text: [T19]
 
 itoa 1.0.19
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/itoa
-  Licence text: [T18]
+  Licence text: [T19]
 
 keyring 3.6.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 keyring Developers
   Source: https://github.com/hwchen/keyring-rs.git
-  Licence text: [T18]
+  Licence text: [T19]
 
 khronos-egl 6.0.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Authors: Timothée Haudebourg <author@haudebourg.net>, Sean Kerr <sean@metatomic.io>
   Source: https://github.com/timothee-haudebourg/khronos-egl
-  Licence text: [T18]
+  Licence text: [T19]
 
 kurbo 0.13.1
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2018 Raph Levien
   Source: https://github.com/linebender/kurbo
-  Licence text: [T18]
+  Licence text: [T19]
 
 lazy_static 1.5.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Marvin Löbel <loebel.marvin@gmail.com>
   Source: https://github.com/rust-lang-nursery/lazy-static.rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 libc 0.2.191
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) The Rust Project Developers
   Source: https://github.com/rust-lang/libc
-  Licence text: [T18]
+  Licence text: [T19]
 
 libdbus-sys 0.2.7
   Licence: Apache-2.0/MIT (used under MIT)
   Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
   Source: https://github.com/diwic/dbus-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 libloading 0.8.9
   Licence: ISC
   Copyright © 2015, Simonas Kazlauskas
   Source: https://github.com/nagisa/rust_libloading/
-  Licence text: [T36]
+  Licence text: [T37]
 
 libm 0.2.16
   Licence: MIT
@@ -1875,7 +1884,7 @@ libm 0.2.16
   Copyright © 2008 Stephen L. Moshier or
   Copyright © 2017-2018 Arm Limited
   Source: https://github.com/rust-lang/compiler-builtins
-  Licence text: [T37]
+  Licence text: [T38]
 
 libspa 0.10.1
   Licence: MIT
@@ -1901,7 +1910,7 @@ libwayshot-xcap 0.3.3
   Source: https://github.com/nashaofu/wayshot
   Used on: Linux
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T38]
+  Licence text: [T39]
 
 linebender_resource_handle 0.1.1
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -1913,52 +1922,52 @@ linux-raw-sys 0.4.15
   Authors: Dan Gohman <dev@sunfishcode.online>
   Source: https://github.com/sunfishcode/linux-raw-sys
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 linux-raw-sys 0.9.4
   Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used under MIT)
   Authors: Dan Gohman <dev@sunfishcode.online>
   Source: https://github.com/sunfishcode/linux-raw-sys
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 linux-raw-sys 0.12.1
   Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used under MIT)
   Authors: Dan Gohman <dev@sunfishcode.online>
   Source: https://github.com/sunfishcode/linux-raw-sys
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 litemap 0.8.3
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 litrs 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020 Project Developers
   Source: https://github.com/LukasKalbertodt/litrs
-  Licence text: [T18]
+  Licence text: [T19]
 
 lock_api 0.4.14
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 The Rust Project Developers
   Source: https://github.com/Amanieu/parking_lot
-  Licence text: [T18]
+  Licence text: [T19]
 
 log 0.4.35
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-lang/log
-  Licence text: [T18]
+  Licence text: [T19]
 
 mach2 0.6.0
   Licence: BSD-2-Clause OR MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
   Source: https://github.com/JohnTitor/mach2
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 macro_rules_attribute 0.2.3
   Licence: Apache-2.0 OR MIT OR Zlib (used under MIT)
@@ -1978,7 +1987,7 @@ md-5 0.10.6
   Copyright (c) 2009-2013 Mozilla Foundation
   Copyright (c) 2016 Artyom Pavlov
   Source: https://github.com/RustCrypto/hashes
-  Licence text: [T18]
+  Licence text: [T19]
 
 mdns-sd 0.23.1
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -1990,27 +1999,27 @@ memchr 2.8.4
   Licence: Unlicense OR MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/memchr
-  Licence text: [T7]
+  Licence text: [T8]
 
 memmap2 0.9.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020 Yevhenii Reizner
   Copyright (c) 2015 Dan Burkert
   Source: https://github.com/RazrFalcon/memmap2-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 memoffset 0.9.1
   Licence: MIT
   Copyright (c) 2017 Gilad Naaman
   Source: https://github.com/Gilnaa/memoffset
   Used on: macOS, Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 minimal-lexical 0.2.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Authors: Alex Huszagh <ahuszagh@gmail.com>
   Source: https://github.com/Alexhuszagh/minimal-lexical
-  Licence text: [T18]
+  Licence text: [T19]
 
 miniz_oxide 0.8.9
   Licence: MIT OR Zlib OR Apache-2.0 (used under MIT)
@@ -2034,31 +2043,31 @@ mio 1.2.6
   Licence: MIT
   Copyright (c) 2014 Carl Lerche and other MIO contributors
   Source: https://github.com/tokio-rs/mio
-  Licence text: [T18]
+  Licence text: [T19]
 
 monostate 0.1.18
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/monostate
-  Licence text: [T18]
+  Licence text: [T19]
 
 monostate-impl 0.1.18
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/monostate
-  Licence text: [T18]
+  Licence text: [T19]
 
 moxcms 0.8.2
   Licence: BSD-3-Clause OR Apache-2.0 (used under BSD-3-Clause)
   Copyright (c) Radzivon Bartoshyk. All rights reserved.
   Source: https://github.com/awxkee/moxcms.git
-  Licence text: [T31]
+  Licence text: [T32]
 
 multiversion_no_op 1.0.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright Mozilla Foundation
   Source: https://github.com/hsivonen/multiversion_no_op
-  Licence text: [T18]
+  Licence text: [T19]
 
 naga 30.0.2
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2077,46 +2086,46 @@ nix 0.29.0
   Copyright (c) 2015 Carl Lerche + nix-rust Authors
   Source: https://github.com/nix-rust/nix
   Used on: Linux
-  Licence text: [T7]
+  Licence text: [T8]
 
 nix 0.32.0
   Licence: MIT
   Copyright (c) 2015 Carl Lerche + nix-rust Authors
   Source: https://github.com/nix-rust/nix
   Used on: macOS
-  Licence text: [T7]
+  Licence text: [T8]
 
 nohash-hasher 0.2.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright 2018 Parity Technologies (UK) Ltd.
   Source: https://github.com/paritytech/nohash-hasher
-  Licence text: [T18]
+  Licence text: [T19]
 
 nom 7.1.3
   Licence: MIT
   Copyright (c) 2014-2019 Geoffroy Couprie
   Source: https://github.com/Geal/nom
-  Licence text: [T18]
+  Licence text: [T19]
 
 nom 8.0.0
   Licence: MIT
   Copyright (c) 2014-2019 Geoffroy Couprie
   Source: https://github.com/rust-bakery/nom
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num 0.4.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num_cpus 1.17.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015-2025 Sean McArthur
   Source: https://github.com/seanmonstar/num_cpus
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-bigfloat 1.7.2
   Licence: MIT
@@ -2128,47 +2137,44 @@ num-bigint 0.4.8
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-bigint
-  Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-complex 0.4.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-complex
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-conv 0.2.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Jacob Pratt
   Source: https://github.com/jhpratt/num-conv
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-integer 0.1.47
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-integer
-  Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-iter 0.1.46
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-iter
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-rational 0.4.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-rational
-  Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 num-traits 0.2.19
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-num/num-traits
-  Licence text: [T18]
+  Licence text: [T19]
 
 num2words 1.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2360,143 +2366,143 @@ once_cell 1.21.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
   Source: https://github.com/matklad/once_cell
-  Licence text: [T18]
+  Licence text: [T19]
 
 option-ext 0.2.0
   Licence: MPL-2.0
   Authors: Simon Ochsenreither <simon@ochsenreither.de>
   Source: https://github.com/soc/option-ext.git
-  Licence text: [T39]
+  Licence text: [T40]
 
 ordered-float 5.5.1
   Licence: MIT
   Copyright (c) 2015 Jonathan Reem
   Source: https://github.com/reem/rust-ordered-float
-  Licence text: [T18]
+  Licence text: [T19]
 
 ordered-stream 0.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Daniel De Graaf <code@danieldg.net>, Zeeshan Ali Khan <zeeshanak@gnome.org>
   Source: https://github.com/danieldg/ordered-stream
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 os_pipe 1.2.4
   Licence: MIT
   Authors: Jack O'Connor
   Source: https://github.com/oconnor663/os_pipe.rs
   Used on: Linux
-  Licence text: [T7]
+  Licence text: [T8]
 
 owned_ttf_parser 0.25.3
   Licence: Apache-2.0
   Authors: Alex Butler <alexheretic@gmail.com>
   Source: https://github.com/alexheretic/owned-ttf-parser
-  Licence text: [T17]
+  Licence text: [T18]
 
 parking 2.2.1
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>, The Rust Project Developers
   Source: https://github.com/smol-rs/parking
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 parking_lot 0.12.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 The Rust Project Developers
   Source: https://github.com/Amanieu/parking_lot
-  Licence text: [T18]
+  Licence text: [T19]
 
 parking_lot_core 0.9.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 The Rust Project Developers
   Source: https://github.com/Amanieu/parking_lot
-  Licence text: [T18]
+  Licence text: [T19]
 
 paste 1.0.15
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/paste
-  Licence text: [T18]
+  Licence text: [T19]
 
 pastey 0.2.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Aditya Kumar <git@adityais.dev>, David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/as1100k/pastey
-  Licence text: [T18]
+  Licence text: [T19]
 
 peniko 0.6.1
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2018 Raph Levien
   Source: https://github.com/linebender/peniko
-  Licence text: [T18]
+  Licence text: [T19]
 
 percent-encoding 2.3.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2013-2025 The rust-url developers
   Source: https://github.com/servo/rust-url/
-  Licence text: [T18]
+  Licence text: [T19]
 
 pest 2.9.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Dragoș Tiselice <dragostiselice@gmail.com>
   Source: https://github.com/pest-parser/pest
-  Licence text: [T18]
+  Licence text: [T19]
 
 pest_derive 2.9.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Dragoș Tiselice <dragostiselice@gmail.com>
   Source: https://github.com/pest-parser/pest
-  Licence text: [T18]
+  Licence text: [T19]
 
 pest_generator 2.9.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Dragoș Tiselice <dragostiselice@gmail.com>
   Source: https://github.com/pest-parser/pest
-  Licence text: [T18]
+  Licence text: [T19]
 
 pest_meta 2.9.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Dragoș Tiselice <dragostiselice@gmail.com>
   Source: https://github.com/pest-parser/pest
-  Licence text: [T18]
+  Licence text: [T19]
 
 pest_stack_guard 1.0.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Tomas Tauber <me@tomtau.be>
   Source: https://github.com/pest-parser/pest_stack_guard
-  Licence text: [T18]
+  Licence text: [T19]
 
 petgraph 0.8.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015
   Source: https://github.com/petgraph/petgraph
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 phf 0.12.1
   Licence: MIT
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
   Source: https://github.com/rust-phf/rust-phf
-  Licence text: [T7]
+  Licence text: [T8]
 
 phf_shared 0.12.1
   Licence: MIT
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
   Source: https://github.com/rust-phf/rust-phf
-  Licence text: [T7]
+  Licence text: [T8]
 
 pin-project-lite 0.2.19
   Licence: Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/taiki-e/pin-project-lite
-  Licence text: [T18]
+  Licence text: [T19]
 
 piper 0.2.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/piper
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 pipewire 0.10.1
   Licence: MIT
@@ -2520,63 +2526,63 @@ png 0.18.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 nwin
   Source: https://github.com/image-rs/image-png
-  Licence text: [T18]
+  Licence text: [T19]
 
 polling 3.12.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
   Source: https://github.com/smol-rs/polling
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 pollster 1.0.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2020-2021 Joshua Barretto
   Source: https://github.com/zesterer/pollster
-  Licence text: [T18]
+  Licence text: [T19]
 
 polycool 0.4.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018 Raph Levien
   Source: https://github.com/linebender/kurbo
-  Licence text: [T18]
+  Licence text: [T19]
 
 potential_utf 0.1.6
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 powerfmt 0.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2023 Jacob Pratt et al.
   Source: https://github.com/jhpratt/powerfmt
-  Licence text: [T18]
+  Licence text: [T19]
 
 ppv-lite86 0.2.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 The CryptoCorrosion Contributors
   Source: https://github.com/cryptocorrosion/cryptocorrosion
-  Licence text: [T18]
+  Licence text: [T19]
 
 presser 0.3.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Embark Studios
   Source: https://github.com/EmbarkStudios/presser
-  Licence text: [T18]
+  Licence text: [T19]
 
 proc-macro-crate 3.5.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Bastian Köcher <git@kchr.de>
   Source: https://github.com/bkchr/proc-macro-crate
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 proc-macro2 1.0.107
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
   Source: https://github.com/dtolnay/proc-macro2
-  Licence text: [T18]
+  Licence text: [T19]
 
 profiling 1.0.18
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2601,7 +2607,7 @@ psm 0.1.32
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright © 2018, Simonas Kazlauskas
   Source: https://github.com/rust-lang/stacker/
-  Licence text: [T18]
+  Licence text: [T19]
 
 pulp 0.22.3
   Licence: MIT
@@ -2620,38 +2626,38 @@ pxfm 0.2.2
   Licence: BSD-3-Clause OR Apache-2.0 (used under BSD-3-Clause)
   Copyright (c) Radzivon Bartoshyk. All rights reserved.
   Source: https://github.com/awxkee/pxfm
-  Licence text: [T31]
+  Licence text: [T32]
 
 quick-error 2.0.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2015 The quick-error Developers
   Source: http://github.com/tailhook/quick-error
-  Licence text: [T18]
+  Licence text: [T19]
 
 quick-xml 0.37.5
   Licence: MIT
   Copyright (c) 2016 Johann Tuffe
   Source: https://github.com/tafia/quick-xml
-  Licence text: [T7]
+  Licence text: [T8]
 
 quick-xml 0.41.0
   Licence: MIT
   Copyright (c) 2016 Johann Tuffe
   Source: https://github.com/tafia/quick-xml
   Used on: Linux
-  Licence text: [T7]
+  Licence text: [T8]
 
 quick-xml 0.42.0
   Licence: MIT
   Copyright (c) 2016 Johann Tuffe
   Source: https://github.com/tafia/quick-xml
-  Licence text: [T7]
+  Licence text: [T8]
 
 quote 1.0.47
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/quote
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand 0.8.8
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2659,14 +2665,14 @@ rand 0.8.8
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand 0.9.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand 0.10.5
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2674,7 +2680,7 @@ rand 0.10.5
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_chacha 0.3.1
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2682,14 +2688,14 @@ rand_chacha 0.3.1
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_chacha 0.9.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_core 0.6.4
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2697,26 +2703,26 @@ rand_core 0.6.4
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_core 0.9.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-random/rand
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_core 0.10.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018-2026 The Rand Project Developers
   Source: https://github.com/rust-random/rand_core
-  Licence text: [T18]
+  Licence text: [T19]
 
 rand_distr 0.5.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2018 Developers of the Rand project
   Source: https://github.com/rust-random/rand_distr
-  Licence text: [T18]
+  Licence text: [T19]
 
 range-alloc 0.1.5
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2729,7 +2735,7 @@ raw-cpuid 11.6.0
   Licence: MIT
   Copyright (c) 2015 Gerd Zellweger
   Source: https://github.com/gz/rust-cpuid
-  Licence text: [T7]
+  Licence text: [T8]
 
 raw-window-handle 0.6.2
   Licence: MIT OR Apache-2.0 OR Zlib (used under MIT)
@@ -2741,31 +2747,31 @@ raw-window-metal 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-windowing/raw-window-metal
   Used on: macOS
-  Licence text: [T18]
+  Licence text: [T19]
 
 rayon 1.12.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2010 The Rust Project Developers
   Source: https://github.com/rayon-rs/rayon
-  Licence text: [T18]
+  Licence text: [T19]
 
 rayon-cond 0.4.0
   Licence: Apache-2.0/MIT (used under MIT)
   Copyright (c) 2018 Josh Stone
   Source: https://github.com/cuviper/rayon-cond
-  Licence text: [T18]
+  Licence text: [T19]
 
 rayon-core 1.13.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2010 The Rust Project Developers
   Source: https://github.com/rayon-rs/rayon
-  Licence text: [T18]
+  Licence text: [T19]
 
 read-fonts 0.46.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Fontations Developers
   Source: https://github.com/googlefonts/fontations
-  Licence text: [T18]
+  Licence text: [T19]
 
 reborrow 0.5.5
   Licence: MIT
@@ -2777,25 +2783,25 @@ regex 1.13.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-lang/regex
-  Licence text: [T18]
+  Licence text: [T19]
 
 regex-automata 0.4.19
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-lang/regex
-  Licence text: [T18]
+  Licence text: [T19]
 
 regex-syntax 0.8.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/rust-lang/regex
-  Licence text: [T18]
+  Licence text: [T19]
 
 renderdoc-sys 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2022 Eyal Kalderon
   Source: https://github.com/ebkalderon/renderdoc-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 ring 0.17.14
   Licence: Apache-2.0 AND ISC
@@ -2803,150 +2809,150 @@ ring 0.17.14
   Copyright 2015 The Chromium Authors. All rights reserved.
   Copyright 2015-2025 Brian Smith.
   Source: https://github.com/briansmith/ring
-  Licence text: [T40], [T36]
+  Licence text: [T41], [T37]
 
 rustc-hash 1.1.0
   Licence: Apache-2.0/MIT (used under MIT)
   Authors: The Rust Project Developers
   Source: https://github.com/rust-lang-nursery/rustc-hash
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustc-hash 2.1.4
   Licence: Apache-2.0 OR MIT (used under MIT)
   Authors: The Rust Project Developers
   Source: https://github.com/rust-lang/rustc-hash
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustix 0.38.44
   Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used under MIT)
   Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
   Source: https://github.com/bytecodealliance/rustix
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustix 1.1.6
   Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used under MIT)
   Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
   Source: https://github.com/bytecodealliance/rustix
   Used on: macOS, Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustls 0.23.49
   Licence: Apache-2.0 OR ISC OR MIT (used under MIT)
   Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
   Source: https://github.com/rustls/rustls
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustls-pki-types 1.16.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
   Source: https://github.com/rustls/pki-types
-  Licence text: [T18]
+  Licence text: [T19]
 
 rustls-webpki 0.103.17
   Licence: ISC
   Copyright 2015 Brian Smith.
   Source: https://github.com/rustls/webpki
-  Licence text: [T41]
+  Licence text: [T42]
 
 rustversion 1.0.23
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/rustversion
-  Licence text: [T18]
+  Licence text: [T19]
 
 ryu 1.0.23
   Licence: Apache-2.0 OR BSL-1.0 (used under BSL-1.0)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/ryu
-  Licence text: [T25]
+  Licence text: [T26]
 
 safetensors 0.8.0
   Licence: Apache-2.0
   Source: https://github.com/huggingface/safetensors
-  Licence text: [T6]
+  Licence text: [T7]
 
 scoped-tls 1.0.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2014 Alex Crichton
   Source: https://github.com/alexcrichton/scoped-tls
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 scopeguard 1.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
   Source: https://github.com/bluss/scopeguard
-  Licence text: [T18]
+  Licence text: [T19]
 
 secret-service 4.0.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2016 secret-service Developers
   Source: https://github.com/hwchen/secret-service-rs.git
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 security-framework 3.7.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 Steven Fackler
   Source: https://github.com/kornelski/rust-security-framework
   Used on: macOS
-  Licence text: [T7]
+  Licence text: [T8]
 
 security-framework-sys 2.17.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 Steven Fackler
   Source: https://github.com/kornelski/rust-security-framework
   Used on: macOS
-  Licence text: [T7]
+  Licence text: [T8]
 
 self_cell 1.3.0
   Licence: Apache-2.0 OR GPL-2.0-only (used under Apache-2.0)
   Authors: Lukas Bergdoll <lukas.bergdoll@gmail.com>
   Source: https://github.com/Voultapher/self_cell
-  Licence text: [T6]
+  Licence text: [T7]
 
 seq-macro 0.3.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/seq-macro
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde 1.0.230
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/serde-rs/serde
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde_core 1.0.230
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/serde-rs/serde
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde_derive 1.0.230
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/serde-rs/serde
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde_json 1.0.157
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/serde-rs/json
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde_plain 1.0.2
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Source: https://github.com/mitsuhiko/serde-plain
-  Licence text: [T18]
+  Licence text: [T19]
 
 serde_repr 0.1.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/serde-repr
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 sha1 0.10.7
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2954,7 +2960,7 @@ sha1 0.10.7
   Copyright (c) 2009-2013 Mozilla Foundation
   Copyright (c) 2016 Artyom Pavlov
   Source: https://github.com/RustCrypto/hashes
-  Licence text: [T18]
+  Licence text: [T19]
 
 sha2 0.10.9
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -2962,14 +2968,14 @@ sha2 0.10.9
   Copyright (c) 2009-2013 Mozilla Foundation
   Copyright (c) 2016 Artyom Pavlov
   Source: https://github.com/RustCrypto/hashes
-  Licence text: [T18]
+  Licence text: [T19]
 
 signal-hook-registry 1.4.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 tokio-jsonrpc developers
   Source: https://github.com/vorner/signal-hook
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 simd-adler32 0.3.10
   Licence: MIT
@@ -2987,39 +2993,39 @@ siphasher 1.0.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Frank Denis <github@pureftpd.org>
   Source: https://github.com/jedisct1/rust-siphash
-  Licence text: [T18]
+  Licence text: [T19]
 
 skrifa 0.49.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Fontations Developers
   Source: https://github.com/googlefonts/fontations
-  Licence text: [T18]
+  Licence text: [T19]
 
 slab 0.4.12
   Licence: MIT
   Copyright (c) 2019 Carl Lerche
   Source: https://github.com/tokio-rs/slab
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 smallvec 1.16.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018 The Servo Project Developers
   Source: https://github.com/smallvec/smallvec
-  Licence text: [T18]
+  Licence text: [T19]
 
 smithay-client-toolkit 0.19.2
   Licence: MIT
   Copyright (c) 2018 Victor Berger
   Source: https://github.com/smithay/client-toolkit
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 smol_str 0.2.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
   Source: https://github.com/rust-analyzer/smol_str
-  Licence text: [T18]
+  Licence text: [T19]
 
 socket-pktinfo 0.4.3
   Licence: MIT
@@ -3031,7 +3037,7 @@ socket2 0.6.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 Alex Crichton
   Source: https://github.com/rust-lang/socket2
-  Licence text: [T18]
+  Licence text: [T19]
 
 sonora 0.3.0
   Licence: BSD-3-Clause
@@ -3039,13 +3045,13 @@ sonora 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 sonora-aec3 0.3.0
   Licence: BSD-3-Clause
   Source: https://github.com/dignifiedquire/sonora
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T31]
+  Licence text: [T32]
 
 sonora-agc2 0.3.0
   Licence: BSD-3-Clause
@@ -3053,7 +3059,7 @@ sonora-agc2 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 sonora-common-audio 0.3.0
   Licence: BSD-3-Clause
@@ -3061,7 +3067,7 @@ sonora-common-audio 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 sonora-fft 0.3.0
   Licence: BSD-3-Clause
@@ -3069,7 +3075,7 @@ sonora-fft 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 sonora-ns 0.3.0
   Licence: BSD-3-Clause
@@ -3077,7 +3083,7 @@ sonora-ns 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 sonora-simd 0.3.0
   Licence: BSD-3-Clause
@@ -3085,13 +3091,13 @@ sonora-simd 0.3.0
   Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.
   Copyright (c) 2026, dignifiedquire. All rights reserved.
   Source: https://github.com/dignifiedquire/sonora
-  Licence text: [T42]
+  Licence text: [T43]
 
 spin 0.9.9
   Licence: MIT
   Copyright (c) 2014 Mathijs van de Nes
   Source: https://github.com/mvdnes/spin-rs.git
-  Licence text: [T7]
+  Licence text: [T8]
 
 spirv 0.4.0+sdk-1.4.341.0
   Licence: Apache-2.0
@@ -3104,19 +3110,19 @@ spm_precompiled 0.1.4
   Licence: Apache-2.0
   Authors: Nicolas Patry <patry.nicolas@protonmail.com>
   Source: https://github.com/huggingface/spm_precompiled
-  Licence text: [T6]
+  Licence text: [T7]
 
 stable_deref_trait 1.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Robert Grosse
   Source: https://github.com/storyyeller/stable_deref_trait
-  Licence text: [T18]
+  Licence text: [T19]
 
 stacker 0.1.25
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 Alex Crichton
   Source: https://github.com/rust-lang/stacker
-  Licence text: [T18]
+  Licence text: [T19]
 
 static_assertions 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -3136,157 +3142,157 @@ strsim 0.11.1
   Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
   Copyright (c) 2018 Akash Kurdekar
   Source: https://github.com/rapidfuzz/strsim-rs
-  Licence text: [T7]
+  Licence text: [T8]
 
 subtle 2.6.1
   Licence: BSD-3-Clause
   Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
   Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
   Source: https://github.com/dalek-cryptography/subtle
-  Licence text: [T31]
+  Licence text: [T32]
 
 symphonia 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-bundle-flac 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-bundle-mp3 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-codec-pcm 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-codec-vorbis 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-core 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-format-ogg 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-format-riff 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>, dedobbin <dedobbindedobbin@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-metadata 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 symphonia-utils-xiph 0.5.5
   Licence: MPL-2.0
   Authors: Philip Deljanov <philip.deljanov@gmail.com>
   Source: https://github.com/pdeljanov/Symphonia
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T39]
+  Licence text: [T40]
 
 syn 2.0.119
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/syn
-  Licence text: [T18]
+  Licence text: [T19]
 
 syn 3.0.10
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/syn
-  Licence text: [T18]
+  Licence text: [T19]
 
 synstructure 0.14.0
   Licence: MIT
   Copyright 2016 Nika Layzell
   Source: https://github.com/mystor/synstructure
-  Licence text: [T18]
+  Licence text: [T19]
 
 sysctl 0.6.0
   Licence: MIT
   Copyright (c) 2017 Johannes Lundberg
   Source: https://github.com/johalun/sysctl-rs
   Used on: macOS
-  Licence text: [T7]
+  Licence text: [T8]
 
 tempfile 3.27.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 Steven Allen
   Source: https://github.com/Stebalien/tempfile
-  Licence text: [T18]
+  Licence text: [T19]
 
 termcolor 1.4.1
   Licence: Unlicense OR MIT (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/termcolor
-  Licence text: [T7]
+  Licence text: [T8]
 
 thin-vec 0.2.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Aria Beingessner <a.beingessner@gmail.com>
   Source: https://github.com/mozilla/thin-vec
-  Licence text: [T18]
+  Licence text: [T19]
 
 thiserror 1.0.69
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/thiserror
-  Licence text: [T18]
+  Licence text: [T19]
 
 thiserror 2.0.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/thiserror
-  Licence text: [T18]
+  Licence text: [T19]
 
 thiserror-impl 1.0.69
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/thiserror
-  Licence text: [T18]
+  Licence text: [T19]
 
 thiserror-impl 2.0.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/thiserror
-  Licence text: [T18]
+  Licence text: [T19]
 
 thousands 0.2.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2018 Jesse A. Tov
   Source: https://github.com/tov/thousands-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 tiff 0.11.3
   Licence: MIT
@@ -3298,82 +3304,82 @@ time 0.3.55
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Jacob Pratt et al.
   Source: https://github.com/time-rs/time
-  Licence text: [T18]
+  Licence text: [T19]
 
 time-core 0.1.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Jacob Pratt et al.
   Source: https://github.com/time-rs/time
-  Licence text: [T18]
+  Licence text: [T19]
 
 time-macros 0.2.32
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Jacob Pratt et al.
   Source: https://github.com/time-rs/time
-  Licence text: [T18]
+  Licence text: [T19]
 
 tinystr 0.8.5
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 tinyvec 1.13.3
   Licence: Zlib OR Apache-2.0 OR MIT (used under MIT)
   Authors: Lokathor <zefria@gmail.com>
   Source: https://github.com/Lokathor/tinyvec
-  Licence text: [T18]
+  Licence text: [T19]
 
 tokenizers 0.22.2
   Licence: Apache-2.0
   Authors: Anthony MOI <m.anthony.moi@gmail.com>, Nicolas Patry <patry.nicolas@protonmail.com>
   Source: https://github.com/huggingface/tokenizers
-  Licence text: [T6]
+  Licence text: [T7]
 
 tokenizers 0.23.2
   Licence: Apache-2.0
   Authors: Anthony MOI <m.anthony.moi@gmail.com>, Nicolas Patry <patry.nicolas@protonmail.com>
   Source: https://github.com/huggingface/tokenizers
-  Licence text: [T6]
+  Licence text: [T7]
 
 toml_datetime 1.1.3+spec-1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Individual contributors
   Source: https://github.com/toml-rs/toml
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 toml_edit 0.25.21+spec-1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Individual contributors
   Source: https://github.com/toml-rs/toml
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 toml_parser 1.1.7+spec-1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Individual contributors
   Source: https://github.com/toml-rs/toml
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 tracing 0.1.45
   Licence: MIT
   Copyright (c) 2019 Tokio Contributors
   Source: https://github.com/tokio-rs/tracing
-  Licence text: [T18]
+  Licence text: [T19]
 
 tracing-attributes 0.1.32
   Licence: MIT
   Copyright (c) 2019 Tokio Contributors
   Source: https://github.com/tokio-rs/tracing
-  Licence text: [T18]
+  Licence text: [T19]
 
 tracing-core 0.1.37
   Licence: MIT
   Copyright (c) 2019 Tokio Contributors
   Source: https://github.com/tokio-rs/tracing
-  Licence text: [T18]
+  Licence text: [T19]
 
 tree_magic_mini 3.2.2
   Licence: MIT
@@ -3386,39 +3392,39 @@ ttf-parser 0.25.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2018 Yevhenii Reizner
   Source: https://github.com/harfbuzz/ttf-parser
-  Licence text: [T18]
+  Licence text: [T19]
 
 tungstenite 0.27.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2017 Alexey Galakhov
   Copyright (c) 2016 Jason Housley
   Source: https://github.com/snapview/tungstenite-rs
-  Licence text: [T18]
+  Licence text: [T19]
 
 type-map 0.5.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2022 Jacob Brown
   Copyright (c) 2017-NOW Actix Team
   Source: https://github.com/kardeiz/type-map
-  Licence text: [T43]
+  Licence text: [T44]
 
 typed-path 0.13.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Chip Senkbeil <chip@senkbeil.org>
   Source: https://github.com/chipsenkbeil/typed-path
-  Licence text: [T18]
+  Licence text: [T19]
 
 typenum 1.20.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2014 Paho Lurie-Gregg
   Source: https://github.com/paholg/typenum
-  Licence text: [T7]
+  Licence text: [T8]
 
 ucd-trie 0.1.8
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 Andrew Gallant
   Source: https://github.com/BurntSushi/ucd-generate
-  Licence text: [T7]
+  Licence text: [T8]
 
 uiautomation 0.26.0
   Licence: Apache-2.0
@@ -3446,64 +3452,64 @@ unicode_categories 0.1.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 The unicode-categories Developers
   Source: https://github.com/swgillespie/unicode-categories
-  Licence text: [T18]
+  Licence text: [T19]
 
 unicode-general-category 1.1.0
   Licence: Apache-2.0
   Authors: YesLogic Pty. Ltd. <info@yeslogic.com>
   Source: https://github.com/yeslogic/unicode-general-category
-  Licence text: [T28]
+  Licence text: [T29]
 
 unicode-ident 1.0.27
   Licence: (MIT OR Apache-2.0) AND Unicode-3.0 (used under MIT AND Unicode-3.0)
   Copyright © 1991-2023 Unicode, Inc.
   Source: https://github.com/dtolnay/unicode-ident
-  Licence text: [T18], [T9]
+  Licence text: [T19], [T10]
 
 unicode-normalization 0.1.26
   Licence: (MIT OR Apache-2.0) AND Unicode-3.0 (used under MIT AND Unicode-3.0)
   Copyright (c) 2015 The Rust Project Developers
   Copyright © 1991-2023 Unicode, Inc.
   Source: https://github.com/unicode-rs/unicode-normalization
-  Licence text: [T18], [T9]
+  Licence text: [T19], [T10]
 
 unicode-normalization-alignments 0.1.12
   Licence: MIT/Apache-2.0 (used under MIT)
   Copyright (c) 2015 The Rust Project Developers
   Source: https://github.com/n1t0/unicode-normalization
-  Licence text: [T18]
+  Licence text: [T19]
 
 unicode-properties 0.1.5
   Licence: (MIT OR Apache-2.0) AND Unicode-3.0 (used under MIT AND Unicode-3.0)
   Copyright (c) 2015 The Rust Project Developers
   Copyright © 1991-2026 Unicode, Inc.
   Source: https://github.com/unicode-rs/unicode-properties
-  Licence text: [T18], [T9]
+  Licence text: [T19], [T10]
 
 unicode-segmentation 1.14.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 The Rust Project Developers
   Source: https://github.com/unicode-rs/unicode-segmentation
-  Licence text: [T18]
+  Licence text: [T19]
 
 unicode-width 0.2.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 The Rust Project Developers
   Source: https://github.com/unicode-rs/unicode-width
-  Licence text: [T18]
+  Licence text: [T19]
 
 unicode-xid 0.2.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2015 The Rust Project Developers
   Source: https://github.com/unicode-rs/unicode-xid
-  Licence text: [T18]
+  Licence text: [T19]
 
 untrusted 0.9.0
   Licence: ISC
   Authors: Brian Smith <brian@briansmith.org>
   Source: https://github.com/briansmith/untrusted
   The crate carries no copy of its licence; the standard text is used.
-  Licence text: [T44]
+  Licence text: [T45]
 
 ureq 3.6.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -3515,56 +3521,56 @@ ureq-proto 0.7.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2022 Martin Algesten
   Source: https://github.com/algesten/ureq-proto
-  Licence text: [T18]
+  Licence text: [T19]
 
 url 2.5.9
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2013-2025 The rust-url developers
   Source: https://github.com/servo/rust-url
-  Licence text: [T18]
+  Licence text: [T19]
 
 utf_types 1.0.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright Mozilla Foundation
   Source: https://github.com/hsivonen/utf_types
-  Licence text: [T18]
+  Licence text: [T19]
 
 utf-8 0.7.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Simon Sapin <simon.sapin@exyr.org>
   Source: https://github.com/SimonSapin/rust-utf8
-  Licence text: [T18]
+  Licence text: [T19]
 
 utf8_iter 1.1.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright Mozilla Foundation
   Source: https://github.com/hsivonen/utf8_iter
-  Licence text: [T18]
+  Licence text: [T19]
 
 utf8-zero 0.8.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Authors: Simon Sapin <simon.sapin@exyr.org>, Martin Algesten <martin@algesten.se>
   Source: https://github.com/algesten/utf8-zero
-  Licence text: [T18]
+  Licence text: [T19]
 
 uuid 1.29.3
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2014 The Rust Project Developers
   Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
   Source: https://github.com/uuid-rs/uuid
-  Licence text: [T18]
+  Licence text: [T19]
 
 vello_common 0.4.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright 2020 the Vello Authors
   Source: https://github.com/linebender/vello
-  Licence text: [T18]
+  Licence text: [T19]
 
 vello_cpu 0.4.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright 2020 the Vello Authors
   Source: https://github.com/linebender/vello
-  Licence text: [T18]
+  Licence text: [T19]
 
 wasmi 2.0.6
   Licence: MIT/Apache-2.0 (used under MIT)
@@ -3606,70 +3612,70 @@ wayland-backend 0.3.17
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-client 0.31.15
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-csd-frame 0.3.0
   Licence: MIT
   Copyright (c) 2023 Kirill Chibisov
   Source: https://github.com/rust-windowing/wayland-csd-frame
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-cursor 0.31.14
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-protocols 0.32.13
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-protocols-plasma 0.3.12
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-protocols-wlr 0.3.12
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-scanner 0.31.11
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-server 0.31.14
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wayland-sys 0.31.11
   Licence: MIT
   Copyright (c) 2015 Elinor Berger
   Source: https://github.com/smithay/wayland-rs
   Used on: macOS, Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 web-time 1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -3680,7 +3686,7 @@ web-time 1.1.0
 webpki-roots 1.0.12
   Licence: CDLA-Permissive-2.0
   Source: https://github.com/rustls/webpki-roots
-  Licence text: [T45]
+  Licence text: [T46]
 
 webview2-com 0.39.1
   Licence: MIT
@@ -3707,7 +3713,7 @@ weezl 0.1.12
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) HeroicKatora 2020
   Source: https://github.com/image-rs/weezl
-  Licence text: [T7]
+  Licence text: [T8]
 
 wgpu 30.0.2
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -3764,326 +3770,326 @@ winapi-util 0.1.11
   Copyright (c) 2017 Andrew Gallant
   Source: https://github.com/BurntSushi/winapi-util
   Used on: Windows
-  Licence text: [T7]
+  Licence text: [T8]
 
 windows 0.61.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows 0.62.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows_x86_64_msvc 0.52.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows_x86_64_msvc 0.53.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-collections 0.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-collections 0.3.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-collections 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-core 0.61.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-core 0.62.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-core 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-future 0.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-future 0.3.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-future 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-implement 0.60.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-implement 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-interface 0.59.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-interface 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-link 0.1.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-link 0.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-link 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-numerics 0.2.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-numerics 0.3.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-numerics 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-reference 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-result 0.3.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-result 0.4.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-result 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-strings 0.4.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-strings 0.5.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-strings 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-sys 0.52.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-sys 0.60.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-sys 0.61.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-sys 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-targets 0.52.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-targets 0.53.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-threading 0.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-threading 0.2.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-threading 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-time 0.101.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 windows-version 0.1.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) Microsoft Corporation.
   Source: https://github.com/microsoft/windows-rs
   Used on: Windows
-  Licence text: [T46]
+  Licence text: [T47]
 
 winit 0.30.13
   Licence: Apache-2.0
   Authors: The winit contributors, Pierre Krieger <pierre.krieger1708@gmail.com>
   Source: https://github.com/rust-windowing/winit
-  Licence text: [T28]
+  Licence text: [T29]
 
 winnow 1.0.5
   Licence: MIT
   Source: https://github.com/winnow-rs/winnow
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 wl-clipboard-rs 0.9.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright (c) 2019 Ivan Molodetskikh
   Source: https://github.com/YaLTeR/wl-clipboard-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 writeable 0.6.4
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 wry 0.58.2
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -4098,21 +4104,21 @@ x11-dl 2.21.0
            <contact@altf2.dev>
   Source: https://github.com/AltF02/x11-rs.git
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 x11rb 0.13.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2019 x11rb Contributers
   Source: https://github.com/psychon/x11rb
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 x11rb-protocol 0.13.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Copyright 2019 x11rb Contributers
   Source: https://github.com/psychon/x11rb
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 xcap 0.10.1
   Licence: Apache-2.0
@@ -4126,7 +4132,7 @@ xcb 1.7.1
   Copyright (c) 2016-2023 Rémi Thebault <@rtbo> and many others
   Source: https://github.com/rust-x-bindings/rust-xcb
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 xcursor 0.3.12
   Licence: MIT
@@ -4140,195 +4146,195 @@ xdg-home 1.3.0
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   Source: https://github.com/zeenix/xdg-home
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 xkbcommon 0.9.0
   Licence: MIT
   Copyright (c) 2016 Remi Thebault <remi.thebault@gmail.com>
   Source: https://github.com/rust-x-bindings/xkbcommon-rs
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 xkbcommon-dl 0.4.2
   Licence: MIT
   Copyright (c) 2023 Kirill Chibisov
   Source: https://github.com/rust-windowing/xkbcommon-dl
   Used on: Linux
-  Licence text: [T7]
+  Licence text: [T8]
 
 xkeysym 0.2.1
   Licence: MIT OR Apache-2.0 OR Zlib (used under MIT)
   Copyright (c) 2022-2023 John Nunley
   Source: https://github.com/notgull/xkeysym
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 yoke 0.8.4
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 yoke-derive 0.8.4
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zbus 4.4.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus 5.19.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus 6.6.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_macros 4.4.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_macros 5.19.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_macros 6.6.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_names 3.0.0
   Licence: MIT
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_names 4.3.5
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zbus_utils 6.2.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zcheapstr 1.4.0
   Licence: MIT
   Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
   Source: https://github.com/z-galaxy/zcheapstr/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zerocopy 0.8.66
   Licence: BSD-2-Clause OR Apache-2.0 OR MIT (used under MIT)
   Copyright 2023 The Fuchsia Authors
   Source: https://github.com/google/zerocopy
-  Licence text: [T18]
+  Licence text: [T19]
 
 zerocopy-derive 0.8.66
   Licence: BSD-2-Clause OR Apache-2.0 OR MIT (used under MIT)
   Copyright 2023 The Fuchsia Authors
   Source: https://github.com/google/zerocopy
-  Licence text: [T18]
+  Licence text: [T19]
 
 zerofrom 0.1.8
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zerofrom-derive 0.1.8
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zeroize 1.9.2
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2018-2026 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 zeroize_derive 1.5.0
   Licence: Apache-2.0 OR MIT (used under MIT)
   Copyright (c) 2019-2026 The RustCrypto Project Developers
   Source: https://github.com/RustCrypto/utils
-  Licence text: [T18]
+  Licence text: [T19]
 
 zerotrie 0.2.5
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zerovec 0.11.9
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zerovec-derive 0.11.7
   Licence: Unicode-3.0
   Copyright © 2020-2024 Unicode, Inc.
   Source: https://github.com/unicode-org/icu4x
-  Licence text: [T35]
+  Licence text: [T36]
 
 zip 2.6.1
   Licence: MIT
   Copyright (c) 2014 Mathijs van de Nes
   Source: https://github.com/zip-rs/zip2.git
-  Licence text: [T47]
+  Licence text: [T48]
 
 zip 9.9.0
   Licence: MIT
   Copyright (c) 2014 Mathijs van de Nes
   Source: https://github.com/zip-rs/zip2
-  Licence text: [T7]
+  Licence text: [T8]
 
 zlib-rs 0.6.9
   Licence: Zlib
   (C) 2024 Trifecta Tech Foundation
   Source: https://github.com/trifectatechfoundation/zlib-rs
-  Licence text: [T22]
+  Licence text: [T23]
 
 zmij 1.0.23
   Licence: MIT
   Authors: David Tolnay <dtolnay@gmail.com>
   Source: https://github.com/dtolnay/zmij
-  Licence text: [T18]
+  Licence text: [T19]
 
 zocket 0.2.1
   Licence: MIT
   Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
   Source: https://github.com/z-galaxy/zocket
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zopfli 0.8.4
   Licence: Apache-2.0
@@ -4342,7 +4348,7 @@ zruntime 0.2.5
   Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
   Source: https://github.com/z-galaxy/zruntime
   Used on: Linux
-  Licence text: [T48]
+  Licence text: [T49]
 
 zune-core 0.5.4
   Licence: MIT OR Apache-2.0 OR Zlib (used under MIT)
@@ -4361,42 +4367,42 @@ zvariant 4.2.0
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zvariant 5.15.1
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zvariant_derive 4.2.0
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zvariant_derive 5.15.1
   Licence: MIT
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zvariant_utils 2.1.0
   Licence: MIT
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
   Source: https://github.com/dbus2/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 zvariant_utils 4.2.0
   Licence: MIT
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
   Source: https://github.com/z-galaxy/zbus/
   Used on: Linux
-  Licence text: [T18]
+  Licence text: [T19]
 
 
 ====================================================================================================
@@ -4885,6 +4891,33 @@ and in LICENSE beside this file.
 
 ----- [T6] ----------------------------------------------------------------------------------------
 
+Pano's maths reader is pix2text-mfr-1.5 by BreezeDeus
+(https://huggingface.co/breezedeus/pix2text-mfr-1.5), its weights stored at half precision
+under new names by Projord LLC. The original licence follows.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- [T7] ----------------------------------------------------------------------------------------
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -5088,7 +5121,7 @@ and in LICENSE beside this file.
    limitations under the License.
 
 
------ [T7] ----------------------------------------------------------------------------------------
+----- [T8] ----------------------------------------------------------------------------------------
 
 The MIT License (MIT)
 
@@ -5111,7 +5144,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
------ [T8] ----------------------------------------------------------------------------------------
+----- [T9] ----------------------------------------------------------------------------------------
 
 All rights reserved.
 
@@ -5144,7 +5177,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T9] ----------------------------------------------------------------------------------------
+----- [T10] ----------------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
 
@@ -5185,7 +5218,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 
------ [T10] ----------------------------------------------------------------------------------------
+----- [T11] ----------------------------------------------------------------------------------------
 
 projord-game is built on Open P2P (Pixels2Play) by Elefant AI, released under the MIT License
 below. Projord LLC changed it: its weights are trained further on Projord's recordings, repacked
@@ -5212,7 +5245,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
------ [T11] ----------------------------------------------------------------------------------------
+----- [T12] ----------------------------------------------------------------------------------------
 
 BSD 3-Clause License
 
@@ -5244,7 +5277,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T12] ----------------------------------------------------------------------------------------
+----- [T13] ----------------------------------------------------------------------------------------
 
 BSD 3-Clause Clear License
 The Clear BSD License
@@ -5278,7 +5311,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T13] ----------------------------------------------------------------------------------------
+----- [T14] ----------------------------------------------------------------------------------------
 
 **Alliance for Open Media Patent License 1.0**
 
@@ -5389,7 +5422,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
       License was issued.
 
 
------ [T14] ----------------------------------------------------------------------------------------
+----- [T15] ----------------------------------------------------------------------------------------
 
 All rights reserved.
 
@@ -5421,7 +5454,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T15] ----------------------------------------------------------------------------------------
+----- [T16] ----------------------------------------------------------------------------------------
 
 MIT License
 
@@ -5469,7 +5502,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 
------ [T16] ----------------------------------------------------------------------------------------
+----- [T17] ----------------------------------------------------------------------------------------
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -5563,7 +5596,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
------ [T17] ----------------------------------------------------------------------------------------
+----- [T18] ----------------------------------------------------------------------------------------
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5743,7 +5776,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    END OF TERMS AND CONDITIONS
 
 
------ [T18] ----------------------------------------------------------------------------------------
+----- [T19] ----------------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5770,7 +5803,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
------ [T19] ----------------------------------------------------------------------------------------
+----- [T20] ----------------------------------------------------------------------------------------
 
 ===============================================================================
 
@@ -5813,7 +5846,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
------ [T20] ----------------------------------------------------------------------------------------
+----- [T21] ----------------------------------------------------------------------------------------
 
 SPDX-License-Identifier: ISC AND (Apache-2.0 OR ISC)
 
@@ -6013,7 +6046,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
------ [T21] ----------------------------------------------------------------------------------------
+----- [T22] ----------------------------------------------------------------------------------------
 
 AWS Libcrypto (AWS-LC)
 
@@ -6318,7 +6351,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
------ [T22] ----------------------------------------------------------------------------------------
+----- [T23] ----------------------------------------------------------------------------------------
 
 This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
 
@@ -6331,7 +6364,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 
------ [T23] ----------------------------------------------------------------------------------------
+----- [T24] ----------------------------------------------------------------------------------------
 
 Rust-chrono is dual-licensed under The MIT License [1] and
 Apache 2.0 License [2]. Copyright (c) 2014--2026, Kang Seonghoon and
@@ -6570,7 +6603,7 @@ limitations under the License.
 ~~~~
 
 
------ [T24] ----------------------------------------------------------------------------------------
+----- [T25] ----------------------------------------------------------------------------------------
 
 Chrono-TZ is dual-licensed under the MIT License and Apache 2.0 Licence.
 The licenses do not apply to files in the tzdb folder which are in the
@@ -6798,7 +6831,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
------ [T25] ----------------------------------------------------------------------------------------
+----- [T26] ----------------------------------------------------------------------------------------
 
 Boost Software License - Version 1.0 - August 17th, 2003
 
@@ -6809,7 +6842,7 @@ The copyright notices in the Software and this entire statement, including the a
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
------ [T26] ----------------------------------------------------------------------------------------
+----- [T27] ----------------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -6827,7 +6860,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
------ [T27] ----------------------------------------------------------------------------------------
+----- [T28] ----------------------------------------------------------------------------------------
 
 ===============================================================================
 
@@ -7421,7 +7454,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
------ [T28] ----------------------------------------------------------------------------------------
+----- [T29] ----------------------------------------------------------------------------------------
 
 Apache License
                            Version 2.0, January 2004
@@ -7626,7 +7659,7 @@ Apache License
    limitations under the License.
 
 
------ [T29] ----------------------------------------------------------------------------------------
+----- [T30] ----------------------------------------------------------------------------------------
 
 rust-lang/libm as a whole is available for use under the MIT license:
 
@@ -7672,7 +7705,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 
 
------ [T30] ----------------------------------------------------------------------------------------
+----- [T31] ----------------------------------------------------------------------------------------
 
 Creative Commons Legal Code
 
@@ -7797,7 +7830,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 
------ [T31] ----------------------------------------------------------------------------------------
+----- [T32] ----------------------------------------------------------------------------------------
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
@@ -7825,7 +7858,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T32] ----------------------------------------------------------------------------------------
+----- [T33] ----------------------------------------------------------------------------------------
 
 The MIT License
 
@@ -7848,7 +7881,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
------ [T33] ----------------------------------------------------------------------------------------
+----- [T34] ----------------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -7857,7 +7890,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
------ [T34] ----------------------------------------------------------------------------------------
+----- [T35] ----------------------------------------------------------------------------------------
 
 Apache License
                            Version 2.0, January 2004
@@ -8060,7 +8093,7 @@ Apache License
    limitations under the License.
 
 
------ [T35] ----------------------------------------------------------------------------------------
+----- [T36] ----------------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
 
@@ -8108,7 +8141,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 
------ [T36] ----------------------------------------------------------------------------------------
+----- [T37] ----------------------------------------------------------------------------------------
 
 Permission to use, copy, modify, and/or distribute this software for any purpose with or without
 fee is hereby granted, provided that the above copyright notice and this permission notice appear
@@ -8122,7 +8155,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 
 
------ [T37] ----------------------------------------------------------------------------------------
+----- [T38] ----------------------------------------------------------------------------------------
 
 rust-lang/libm as a whole is available for use under the MIT license:
 
@@ -8375,7 +8408,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 
 
------ [T38] ----------------------------------------------------------------------------------------
+----- [T39] ----------------------------------------------------------------------------------------
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
 
@@ -8386,7 +8419,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T39] ----------------------------------------------------------------------------------------
+----- [T40] ----------------------------------------------------------------------------------------
 
 Mozilla Public License Version 2.0
 ==================================
@@ -8763,7 +8796,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 
------ [T40] ----------------------------------------------------------------------------------------
+----- [T41] ----------------------------------------------------------------------------------------
 
                                  Apache License
                            Version 2.0, January 2004
@@ -9032,7 +9065,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T41] ----------------------------------------------------------------------------------------
+----- [T42] ----------------------------------------------------------------------------------------
 
 Except as otherwise noted, this project is licensed under the following
 (ISC-style) terms:
@@ -9053,7 +9086,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
 
------ [T42] ----------------------------------------------------------------------------------------
+----- [T43] ----------------------------------------------------------------------------------------
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -9084,86 +9117,86 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
------ [T43] ----------------------------------------------------------------------------------------
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
 ----- [T44] ----------------------------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+----- [T45] ----------------------------------------------------------------------------------------
 
 ISC License
 
@@ -9172,7 +9205,7 @@ Permission to use, copy, modify, and/or distribute this software for any purpose
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
------ [T45] ----------------------------------------------------------------------------------------
+----- [T46] ----------------------------------------------------------------------------------------
 
 # Community Data License Agreement - Permissive - Version 2.0
 
@@ -9237,7 +9270,7 @@ of Data, including for example machine learning models and models'
 insights.
 
 
------ [T46] ----------------------------------------------------------------------------------------
+----- [T47] ----------------------------------------------------------------------------------------
 
     MIT License
 
@@ -9260,7 +9293,7 @@ insights.
     SOFTWARE
 
 
------ [T47] ----------------------------------------------------------------------------------------
+----- [T48] ----------------------------------------------------------------------------------------
 
 The MIT License (MIT)
 
@@ -9286,7 +9319,7 @@ Some files in the "tests/data" subdirectory of this repository are under other
 licences; see files named LICENSE.*.txt for details.
 
 
------ [T48] ----------------------------------------------------------------------------------------
+----- [T49] ----------------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

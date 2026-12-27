@@ -43,6 +43,8 @@
     {"id": "s-click-cell", "level": "simple", "say": "click on cell C3", "windows": "sheet", "steps": [{"screen": "sheet", "expect": [[{"click": "cell-C3"}]]}]},
     {"id": "s-retry", "level": "simple", "say": "click retry", "windows": "photos", "steps": [{"screen": "error", "expect": [[{"click": "err-retry"}], [{"key": ["enter"]}]]}]},
     {"id": "q-capital", "level": "simple", "kind": "question", "say": "Pano, what's the capital of Australia?", "web": false, "answer_has": ["Canberra"]},
+    {"id": "s-sum-heard-as-a-phone", "level": "simple", "say": "Pano, what's OnePlus 2", "windows": "desktop", "steps": [{"screen": "desktop", "expect": [[{"tool": "calculate", "input_has": ["1+2", "1 + 2", "1+ 2", "1 +2"]}]]}]},
+    {"id": "s-one-plus-two", "level": "simple", "say": "Pano, what's one plus two", "windows": "desktop", "steps": [{"screen": "desktop", "expect": [[{"tool": "calculate", "input_has": ["1+2", "1 + 2", "1+ 2", "1 +2"]}]]}]},
     {"id": "q-percent", "level": "simple", "kind": "question", "say": "hey Pano, what's 15% of 80", "web": false, "answer_has": ["12"]},
     {"id": "q-ounces", "level": "simple", "kind": "question", "say": "Pano, how many ounces are in a pound?", "web": false, "answer_has": ["16", "sixteen"]},
     {"id": "q-hugging", "level": "simple", "kind": "question", "say": "Pano, what is hugging fish?", "web": false, "answer_has": ["Hugging Face"]},

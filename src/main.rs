@@ -83,6 +83,7 @@ mod keys;
 mod link;
 mod llm;
 mod lanes;
+mod maths_reader;
 mod lessons;
 mod location;
 mod lock;

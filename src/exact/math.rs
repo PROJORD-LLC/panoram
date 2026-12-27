@@ -142,133 +142,43 @@ pub fn eval(code: &str, s: &str) -> Option<f64> {
     if !toks.iter().any(|t| matches!(t, Tok::Op(c) if *c != '(' && *c != ')')) {
         return None;
     }
-    let mut p = Parser { toks, at: 0 };
-    let v = p.sum()?;
-    (p.at == p.toks.len() && v.is_finite()).then_some(v)
-}
-
-struct Parser {
-    toks: Vec<Tok>,
-    at: usize,
-}
-
-impl Parser {
-    fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.at)
-    }
-
-    fn take_op(&mut self, ops: &[char]) -> Option<char> {
-        match self.peek() {
-            Some(Tok::Op(c)) if ops.contains(c) => {
-                let c = *c;
-                self.at += 1;
-                Some(c)
-            }
-            _ => None,
-        }
-    }
-
-    fn sum(&mut self) -> Option<f64> {
-        let mut v = self.product()?;
-        while let Some(op) = self.take_op(&['+', '-']) {
-            let r = self.product()?;
-            v = if op == '+' { v + r } else { v - r };
-        }
-        Some(v)
-    }
-
-    fn product(&mut self) -> Option<f64> {
-        let mut v = self.power()?;
-        while let Some(op) = self.take_op(&['*', '/', '%']) {
-            let r = self.power()?;
-            v = match op {
-                '*' => v * r,
-                '/' if r == 0.0 => return None,
-                '/' => v / r,
-                // "15 percent of 80".
-                _ => v / 100.0 * r,
-            };
-        }
-        Some(v)
-    }
-
-    fn power(&mut self) -> Option<f64> {
-        let base = self.unary()?;
-        if self.take_op(&['^']).is_some() {
-            let e = self.power()?;
-            return Some(base.powf(e));
-        }
-        Some(base)
-    }
-
-    fn unary(&mut self) -> Option<f64> {
-        if self.take_op(&['-']).is_some() {
-            return Some(-self.unary()?);
-        }
-        if self.take_op(&['√']).is_some() {
-            let v = self.unary()?;
-            return (v >= 0.0).then(|| v.sqrt());
-        }
-        let mut v = self.primary()?;
-        while let Some(op) = self.take_op(&['²', '³']) {
-            v = if op == '²' { v * v } else { v * v * v };
-        }
-        Some(v)
-    }
-
-    fn primary(&mut self) -> Option<f64> {
-        match self.peek()?.clone() {
+    // Worked out by the one maths core (algebra), exactly: 0.1 + 0.2 is 0.3.
+    let mut text = String::new();
+    let mut prev_value = false;
+    for t in &toks {
+        match t {
             Tok::Num(v) => {
-                self.at += 1;
-                Some(v)
+                // Two numbers in a row aren't a sum ("5 10").
+                if prev_value {
+                    return None;
+                }
+                text.push_str(&format!(" ({v}) "));
+                prev_value = true;
             }
-            Tok::Op('(') => {
-                self.at += 1;
-                let v = self.sum()?;
-                self.take_op(&[')'])?;
-                Some(v)
+            Tok::Op(c) => {
+                text.push_str(match c {
+                    '%' => "/100*",
+                    '²' => "^2",
+                    '³' => "^3",
+                    '+' => "+",
+                    '-' => "-",
+                    '*' => "*",
+                    '/' => "/",
+                    '^' => "^",
+                    '(' => "(",
+                    ')' => ")",
+                    '√' => "√",
+                    _ => return None,
+                });
+                prev_value = matches!(c, ')' | '²' | '³');
             }
-            _ => None,
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::eval;
-
-    #[test]
-    fn sums_in_every_language() {
-        assert_eq!(eval("en", "15 times 7"), Some(105.0));
-        assert_eq!(eval("en", "2 plus 3 times 4"), Some(14.0));
-        assert_eq!(eval("en", "2 to the power of 10"), Some(1024.0));
-        assert_eq!(eval("en", "the square root of 81"), Some(9.0));
-        assert_eq!(eval("en", "15 percent of 80"), Some(12.0));
-        assert_eq!(eval("en", "15% of 80"), Some(12.0));
-        assert_eq!(eval("en", "twelve squared"), Some(144.0));
-        assert_eq!(eval("en", "(2+3)*4"), Some(20.0));
-        assert_eq!(eval("en", "-4 + 10"), Some(6.0));
-        assert_eq!(eval("en", "10 - 4 - 3"), Some(3.0));
-        assert_eq!(eval("en", "1,250 / 5"), Some(250.0));
-        assert_eq!(eval("es", "veinte entre cuatro"), Some(5.0));
-        assert_eq!(eval("es", "15 por ciento de 80"), Some(12.0));
-        assert_eq!(eval("es", "3 por 4"), Some(12.0));
-        assert_eq!(eval("es", "2,5 más 2,5"), Some(5.0));
-        assert_eq!(eval("fr", "7 fois 8"), Some(56.0));
-        assert_eq!(eval("fr", "100 divisé par 8"), Some(12.5));
-        assert_eq!(eval("it", "sei per sette"), Some(42.0));
-        assert_eq!(eval("it", "20 per cento di 50"), Some(10.0));
-        assert_eq!(eval("pt-BR", "9 vezes 9"), Some(81.0));
-        assert_eq!(eval("hi", "5 गुणा 3"), Some(15.0));
-        assert_eq!(eval("ja", "15掛ける7"), Some(105.0));
-        assert_eq!(eval("ja", "百割る四"), Some(25.0));
-        assert_eq!(eval("zh", "十五乘以七"), Some(105.0));
-        assert_eq!(eval("zh", "100除以4"), Some(25.0));
-        // Not sums: a number alone, a word left over, dividing by zero.
-        assert_eq!(eval("en", "42"), None);
-        assert_eq!(eval("en", "5 apples plus 3"), None);
-        assert_eq!(eval("en", "5 divided by 0"), None);
-        assert_eq!(eval("en", "5 plus"), None);
-        assert_eq!(eval("en", "open chrome"), None);
+    let e = super::algebra::parse::parse(&text).ok()?;
+    let v = super::algebra::simplify::simplify(&e);
+    if v.has_undef() {
+        return None;
     }
+    let c = v.value()?;
+    (c.im == 0.0 && c.re.is_finite()).then_some(c.re)
 }

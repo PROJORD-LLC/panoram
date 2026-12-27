@@ -83,6 +83,16 @@
       "texts": ["notices/texts/qwen-LICENSE", "src/router_model/NOTICE"]
     },
     {
+      "name": "pix2text-mfr-1.5",
+      "what": "The model that reads maths off the screen as LaTeX, so Pano can calculate it.",
+      "ships": ["https://builds.projord.com/models/maths-reader-1"],
+      "by": "BreezeDeus",
+      "source": "https://huggingface.co/breezedeus/pix2text-mfr-1.5",
+      "licence": "MIT",
+      "changes": "PROJORD LLC stores its weights in half precision in Panoram's own format.",
+      "texts": ["src/LICENSE-maths-reader"]
+    },
+    {
       "name": "misaki-rs",
       "what": "The code that turns English text into the sounds Pano's voice says (src/pronounce is a fork of it).",
       "ships": [],

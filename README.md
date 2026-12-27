@@ -243,4 +243,9 @@ Pano's router model (`src/router_model`, downloaded as `models/router-small`) is
 under the Apache License 2.0 (see [src/router_model/LICENSE](src/router_model/LICENSE)), changed by
 PROJORD: trained further, its vocabulary trimmed and its weights packed (see
 [src/router_model/NOTICE](src/router_model/NOTICE)). The download carries both files beside the model.
+Pano's maths reader (`src/maths_reader`, downloaded as `models/maths-reader-1` the first time it's
+needed) is [pix2text-mfr-1.5](https://huggingface.co/breezedeus/pix2text-mfr-1.5) by BreezeDeus (MIT,
+see [src/LICENSE-maths-reader](src/LICENSE-maths-reader)), its weights stored at half precision
+under new names by PROJORD (`projord-ai/training/maths_reader/export.py`); the download carries the
+licence beside the model.
 Its original work and authors are credited in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
