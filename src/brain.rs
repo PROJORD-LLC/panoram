@@ -125,7 +125,7 @@ fn keep_going_schema() -> Value {
 
 /// The owner wrote this (Dec 27, 2026). The open model's description (descriptions/autoplay.json)
 /// replaces it once one is in use.
-const AUTOPLAY_DESC: &str = "Plays a video game in real time until told to stop, allowing other tasks to continue in tandem.";
+const AUTOPLAY_DESC: &str = "Plays a video game in real time until the task finishes or until told to stop, allowing other tasks to continue in tandem.";
 
 fn autoplay_schema() -> Value {
     json!({
