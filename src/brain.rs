@@ -492,6 +492,31 @@ fn prune_images_to(messages: &mut [Value], keep_images: usize, prune_above: usiz
     }
 }
 
+/// The largest request Projord's relay takes, in bytes (projord-accounts worker/ai-relay.js
+/// `MAX_BODY_BYTES`); bigger ones are refused with HTTP 413. Panoram can't ask the relay for it,
+/// so the number is kept here; change both together.
+const RELAY_MAX_BODY: usize = 8 * 1024 * 1024;
+
+/// Takes the oldest screenshots out of `body`'s messages until the whole request is at most
+/// `limit` bytes, keeping the newest one. Counting screenshots alone let ten steps of a busy game
+/// screen reach 8 MB, and the relay refused the request (Dec 27, 2026). Returns how many it took.
+fn fit_body(body: &mut Value, limit: usize) -> usize {
+    let mut taken = 0;
+    while serde_json::to_vec(body).map_or(0, |v| v.len()) > limit {
+        let Some(messages) = body["messages"].as_array_mut() else { break };
+        let images = messages.iter().filter_map(|m| m["content"].as_array()).flatten().filter(|p| p["type"] == "image_url").count();
+        if images <= 1 {
+            break;
+        }
+        let oldest = messages.iter_mut().filter_map(|m| m["content"].as_array_mut()).flatten().find(|p| p["type"] == "image_url");
+        if let Some(p) = oldest {
+            *p = json!({ "type": "text", "text": OLDER_SCREENSHOT });
+            taken += 1;
+        }
+    }
+    taken
+}
+
 /// What a pruned screenshot becomes, and the words around a tool's images (Chat Completions).
 pub(crate) const OLDER_SCREENSHOT: &str = "(an older screenshot, removed to save space)";
 pub(crate) const TOOL_OK: &str = "OK";
@@ -692,6 +717,12 @@ impl Chat {
         llm::projord_hint(&mut body);
         if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
             body["temperature"] = json!(t);
+        }
+        // Under the relay's size limit: the oldest screenshots go first, and stay gone.
+        if fit_body(&mut body, RELAY_MAX_BODY) > 0 {
+            if let Some(m) = body["messages"].as_array() {
+                self.messages = m.clone();
+            }
         }
         save_request(&body);
         let v = llm::post_ai(&self.s, &body)?;
@@ -957,5 +988,24 @@ mod tests {
         let mut m: Vec<Value> = (0..=lean.prune_above).map(shot).collect();
         prune_images_to(&mut m, lean.keep_images, lean.prune_above);
         assert_eq!(images_left(&m), lean.keep_images);
+    }
+
+    /// A request over the relay's limit loses its oldest screenshots until it fits, never the
+    /// newest; one under it is left alone.
+    #[test]
+    fn a_request_is_kept_under_the_relays_limit() {
+        let big = "A".repeat(1000);
+        let shot = |i: usize| json!({ "role": "user", "content": [{ "type": "text", "text": format!("step {i}") }, image_part(&big)] });
+        let mut body = json!({ "messages": (0..5).map(shot).collect::<Vec<_>>() });
+        let size = serde_json::to_vec(&body).unwrap().len();
+        assert_eq!(fit_body(&mut body, size), 0, "at the limit: nothing taken");
+        let taken = fit_body(&mut body, size - 2500);
+        assert_eq!(taken, 3);
+        assert!(serde_json::to_vec(&body).unwrap().len() <= size - 2500);
+        let m = body["messages"].as_array().unwrap().clone();
+        assert_eq!(m[4]["content"][1]["type"], "image_url", "the newest kept");
+        assert_eq!(m[0]["content"][1]["type"], "text");
+        assert_eq!(fit_body(&mut body, 10), 1, "down to the newest, and no further");
+        assert_eq!(images_left(body["messages"].as_array().unwrap()), 1);
     }
 }
