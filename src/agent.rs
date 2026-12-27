@@ -291,6 +291,10 @@ fn ongoing_nudge() -> String {
     crate::descriptions::message("ongoing_nudge").unwrap_or_else(|| ONGOING_NUDGE_LINE.to_string())
 }
 
+/// Longest autoplay waits for projord-game's first download (up to 210 MB) before it carries on
+/// without it: the download keeps going, and the next autoplay plays once it's in.
+const GAME_FETCH_WAIT: Duration = Duration::from_secs(600);
+
 /// Replies in a row without an action that an ongoing task takes before it ends: each nudge is an
 /// AI request, so one that keeps answering without acting isn't asked forever.
 const ONGOING_IDLE_REPLIES: u32 = 3;
@@ -975,6 +979,14 @@ fn execute_batch(
             failed = true;
             outs.push(ToolOut { text: format!("Not done: {busy}"), images: vec![], is_error: true });
             continue;
+        }
+        // autoplay's first call fetches projord-game: it waits for the download, shown as every
+        // download is, then plays (owner, Dec 27, 2026: Pano said it was playing while the model
+        // was still downloading). A stop ends the wait.
+        if call.action == "autoplay" && crate::game::model().is_none() && crate::model_update::want_game() {
+            ctx.ui.caption("Downloading");
+            let cancel = &ctx.cancel;
+            crate::model_update::GAME_FETCHED.wait_timeout_until(GAME_FETCH_WAIT, || !crate::model_update::game_fetching() || cancel.load(Ordering::Relaxed));
         }
         let out = match call.action.as_str() {
             // projord-game plays the game in front inside this step and hands back on an event,

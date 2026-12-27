@@ -190,6 +190,7 @@ pub fn wake() {
     CHANGED.notify_all();
     crate::door::wake();
     crate::stop_signs::wake();
+    crate::model_update::GAME_FETCHED.notify();
 }
 
 /// Hands words to lane `id`, read at its next step. False when there's no such lane.

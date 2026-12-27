@@ -556,6 +556,15 @@ pub fn refuse(kind: &Kind, why: &anyhow::Error) {
 }
 
 static CHECKING: AtomicBool = AtomicBool::new(false);
+
+/// Notified when projord-game's download ends, and when a task is stopped (lanes.rs `wake`), so
+/// autoplay waiting for its first download wakes at once.
+pub static GAME_FETCHED: crate::waits::Signal = crate::waits::Signal::new();
+
+/// Whether projord-game is downloading now ([`want_game`] started it).
+pub fn game_fetching() -> bool {
+    CHECKING.load(Ordering::SeqCst)
+}
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Checks every model's manifest in the background, on the events app updates use: `first` at
@@ -632,6 +641,9 @@ pub fn want_game() -> bool {
     }
     let started = std::thread::Builder::new().name("game model download".into()).spawn(|| {
         crate::player::lowest_priority();
+        // Someone asked for it and waits: the orb shows the download, as every download does
+        // (fetch.rs, orb.rs `transfer`).
+        let _shown = crate::orb::transfer();
         let s = store();
         for kind in [&PROJORD_GAME, &PROJORD_GAME_FILLER] {
             if let Err(e) = s.check(kind, &Server::new(), MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
@@ -640,6 +652,7 @@ pub fn want_game() -> bool {
             s.tidy(kind);
         }
         CHECKING.store(false, Ordering::SeqCst);
+        GAME_FETCHED.notify();
     });
     if started.is_err() {
         CHECKING.store(false, Ordering::SeqCst);
