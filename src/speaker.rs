@@ -37,6 +37,9 @@ struct State {
     hold_at: Option<u64>,
     /// Allowed places to stop (ends of syllables and words), as sample indices, in order.
     marks: VecDeque<u64>,
+    /// Stopped for good: what's still pushed for the same reply is dropped, not played, until the
+    /// next one starts ([`Control::start`]). A sentence being made as the stop came played after it.
+    closed: bool,
 }
 
 impl State {
@@ -107,6 +110,7 @@ impl Speaker {
             stop_at: None,
             hold_at: None,
             marks: VecDeque::new(),
+            closed: false,
         }));
         let played = Arc::new(AtomicU64::new(0));
         let last_call = Arc::new(Mutex::new(Instant::now()));
@@ -201,9 +205,21 @@ fn open_stream(ctl: &Control, lost: &crate::audio_devices::Lost) -> Result<cpal:
 
 impl Control {
 
-    /// Queues samples, with the places it may stop at (absolute indices from [`Speaker::end`]).
-    pub fn push(&self, samples: &[f32], marks: &[u64]) {
+    /// A new reply (or sound) starts: what it pushes plays, even after the last one was stopped.
+    pub fn start(&self) {
         if let Ok(mut s) = self.state.lock() {
+            s.closed = false;
+        }
+    }
+
+    /// Queues samples, with the places it may stop at (absolute indices from [`Speaker::end`]).
+    /// False, and nothing queued, once what's playing was stopped for good ([`Control::stop`],
+    /// [`Control::drop_held`]): the rest of that reply is never heard.
+    pub fn push(&self, samples: &[f32], marks: &[u64]) -> bool {
+        if let Ok(mut s) = self.state.lock() {
+            if s.closed {
+                return false;
+            }
             // Nothing queued: start right away rather than where the last sound ended long ago.
             if (s.pos as u64) + 1 >= s.end() && s.hold_at.is_none() {
                 s.pos = s.end() as f64;
@@ -215,7 +231,9 @@ impl Control {
             }
             s.buf.extend(samples.iter().copied());
             s.marks.extend(marks.iter().copied());
+            return true;
         }
+        false
     }
 
     /// The sample playing now: where the voice was stopped, once it's stopped (spoken.rs).
@@ -246,6 +264,7 @@ impl Control {
             let at = s.pos as u64 + STOP_FADE as u64;
             let at = s.hold_at.take().map_or(at, |h| h.min(at));
             s.stop_at = Some(s.stop_at.map_or(at, |a| a.min(at)));
+            s.closed = true;
         }
     }
 
@@ -280,6 +299,7 @@ impl Control {
         if let Ok(mut s) = self.state.lock() {
             if let Some(h) = s.hold_at.take() {
                 s.stop_at = Some(s.stop_at.map_or(h, |a| a.min(h)));
+                s.closed = true;
             }
         }
     }
@@ -296,5 +316,96 @@ impl Control {
         (from..from + n)
             .map(|i| if i >= s.start as i64 && i < s.end() as i64 { s.buf[(i - s.start as i64) as usize] } else { 0.0 })
             .collect()
+    }
+}
+
+#[cfg(test)]
+impl Control {
+    /// A voice with no speakers: [`Control::pull`] plays it.
+    pub(crate) fn for_test() -> Control {
+        let state = State { buf: VecDeque::new(), start: 0, pos: 0.0, fade: Fade::new(1.0), stop_at: None, hold_at: None, marks: VecDeque::new(), closed: false };
+        Control { state: Arc::new(Mutex::new(state)), played: Arc::default(), last_call: Arc::new(Mutex::new(Instant::now())) }
+    }
+
+    /// The next `n` samples the speakers would play, at 24 kHz.
+    pub(crate) fn pull(&self, n: usize) -> Vec<f32> {
+        let mut s = self.state.lock().unwrap();
+        let out = (0..n)
+            .map(|_| {
+                let v = s.next();
+                if (s.pos as u64) + 1 < s.end() && !s.holding() {
+                    s.pos += 1.0;
+                }
+                v
+            })
+            .collect();
+        self.played.store(s.pos as u64, Ordering::Relaxed);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loud(n: usize) -> Vec<f32> {
+        vec![0.5; n]
+    }
+
+    fn heard(x: &[f32]) -> bool {
+        x.iter().any(|v| v.abs() > 0.01)
+    }
+
+    /// The owner's log, Dec 26, 2026: talked over, Pano went quiet, and a sentence still being made
+    /// as the words dropped it was pushed after the stop and played. Once dropped, the rest of that
+    /// reply stays unheard; the next reply plays.
+    #[test]
+    fn a_dropped_reply_stays_stopped() {
+        let c = Control::for_test();
+        assert!(c.push(&loud(RATE), &[2_400, 4_800]));
+        assert!(heard(&c.pull(1_000)));
+        c.hold_at_mark(STOP_FADE as u64);
+        c.pull(4_000);
+        assert!(c.held());
+        // A sentence made while held waits behind the hold.
+        assert!(c.push(&loud(RATE), &[]));
+        assert!(!heard(&c.pull(2_000)), "held: quiet");
+        // Words: it's dropped.
+        c.drop_held();
+        assert!(!heard(&c.pull(2_000)));
+        // The sentence that was being made as it was dropped comes in after.
+        assert!(!c.push(&loud(RATE), &[]), "taken after the stop");
+        assert!(!heard(&c.pull(RATE)), "played after the stop");
+        assert!(!c.playing());
+        // The next reply plays.
+        c.start();
+        assert!(c.push(&loud(RATE), &[]));
+        assert!(heard(&c.pull(2_000)));
+    }
+
+    /// A short sound that wasn't words: it carries on from where it went quiet, with what was made
+    /// meanwhile.
+    #[test]
+    fn a_held_reply_carries_on() {
+        let c = Control::for_test();
+        c.push(&loud(RATE), &[2_400]);
+        c.pull(1_000);
+        c.hold_at_mark(STOP_FADE as u64);
+        c.pull(3_000);
+        assert!(c.push(&loud(RATE), &[]));
+        c.carry_on();
+        assert!(heard(&c.pull(4_000)));
+    }
+
+    /// Stopped at once (a newer answer, Esc): the rest of that reply isn't pushed either.
+    #[test]
+    fn a_stopped_reply_takes_no_more() {
+        let c = Control::for_test();
+        c.push(&loud(RATE), &[]);
+        c.pull(1_000);
+        c.stop();
+        c.pull(1_000);
+        assert!(!c.push(&loud(RATE), &[]));
+        assert!(!heard(&c.pull(2_000)));
     }
 }

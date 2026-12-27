@@ -51,6 +51,33 @@ fn spoke_until() -> std::time::Instant {
 /// Quiet frames (1.2 s) after which Pano, held for a sound that was never written out (too
 /// short), carries on.
 const HELD_QUIET_FRAMES: usize = 40;
+
+/// Pano went quiet for a sound over it (interrupt.rs) and waits to know whether it was words.
+/// It carries on by itself only after a sound that never became something to write out: too short
+/// to open an utterance, or dropped as too short. While an utterance is still open (the person
+/// paused mid-sentence and the turn hasn't ended), the quiet doesn't count: its transcript decides
+/// (`settle`). Counting that quiet made Pano carry on with its sentence over the owner's words
+/// (Dec 26, 2026, 20:20:13).
+#[derive(Default)]
+struct HeldWait {
+    quiet: usize,
+}
+
+impl HeldWait {
+    /// One frame while held: true when Pano should carry on.
+    fn frame(&mut self, voiced: bool, under_way: bool) -> bool {
+        if voiced || under_way {
+            self.quiet = 0;
+            return false;
+        }
+        self.quiet += 1;
+        self.quiet >= HELD_QUIET_FRAMES
+    }
+
+    fn reset(&mut self) {
+        self.quiet = 0;
+    }
+}
 const MIN_UTTERANCE_MS: usize = 400;
 pub(crate) const MAX_UTTERANCE_S: usize = 20;
 /// With the voice print on, whose voice it is is worked out from the first this-much of a longer
@@ -439,8 +466,8 @@ fn run(
             ui.log(format!("Not words ({what}): Pano carries on"));
         }
     };
-    let mut held_quiet = 0usize;
-    let on_frame = |rms: f32, voiced: bool, pitched: bool| {
+    let mut held_wait = HeldWait::default();
+    let on_frame = |rms: f32, voiced: bool, pitched: bool, under_way: bool| {
         if !echo.speaking() {
             // Faded down for a sound when a piece of speech ended: the next one plays at full
             // volume, not at the faded level (it sounded as if Pano stopped).
@@ -454,15 +481,12 @@ fn run(
         }
         let Some(ctl) = echo.control() else { return };
         // Held for a sound too short to be written out: once it's quiet, Pano carries on.
-        if ctl.held() {
-            held_quiet = if voiced { 0 } else { held_quiet + 1 };
-            if held_quiet >= HELD_QUIET_FRAMES {
-                settle(false, "a short sound");
-            }
+        if ctl.held() && held_wait.frame(voiced, under_way) {
+            settle(false, "a short sound");
         }
         if carried_on.take() {
             watch.reset();
-            held_quiet = 0;
+            held_wait.reset();
         }
         // Reading the terms: it carries on at full volume whatever is said (interrupt.rs `hold`).
         if crate::interrupt::held() {
@@ -482,7 +506,7 @@ fn run(
                 if !ctl.held() {
                     echo.cut();
                 }
-                held_quiet = 0;
+                held_wait.reset();
                 talked_over_at.set(Some(now));
                 let from = watch.onset.map(|o| o.elapsed() + left).unwrap_or(left);
                 ui.log(format!("Interrupted: Pano stops ({:.0} ms from your first sound to silence)", from.as_secs_f32() * 1000.0));
@@ -765,7 +789,7 @@ pub(crate) fn vad_loop(
     voice: &VoiceMeter,
     judge: &mut crate::turn_wait::Judge,
     wake: impl Fn(bool),
-    mut on_frame: impl FnMut(f32, bool, bool),
+    mut on_frame: impl FnMut(f32, bool, bool, bool),
     mut on_early: impl FnMut(&[f32]),
     mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
@@ -840,7 +864,8 @@ pub(crate) fn vad_loop(
             // sound (a ring's echo is pitched too, and mustn't count).
             let clear = rms > ECHO_MARGIN * crate::aec::echo_left();
             voice.set(meter::level_from_rms(rms, noise), pitch, talking && (voiced || in_speech), voiced && has_pitch && clear);
-            on_frame(rms, voiced, has_pitch);
+            // The last argument: an utterance is open (being said, or waiting for its turn to end).
+            on_frame(rms, voiced, has_pitch, in_speech || held);
 
             if !in_speech {
                 // By loudness alone: a loud game that isn't speech mustn't raise the floor a
@@ -1016,7 +1041,7 @@ mod tests {
         let mut opened = 0;
         let running = std::sync::atomic::AtomicBool::new(true);
         let mut judge = crate::turn_wait::Judge::new(false, 16_000, |_| None, || crate::turn_wait::Kind::Talk);
-        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _| talking.set(talking.get() || meter.read().active), |_| {}, |_, _| {
+        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _, _| talking.set(talking.get() || meter.read().active), |_| {}, |_, _| {
             opened += 1;
             true
         });
@@ -1051,7 +1076,7 @@ mod tests {
         let running = std::sync::atomic::AtomicBool::new(true);
         let mut judge = crate::turn_wait::Judge::new(false, 16_000, chance, || crate::turn_wait::Kind::Talk);
         let mut closed = 0;
-        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _| {}, |_| {}, |_, _| {
+        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _, _| {}, |_| {}, |_, _| {
             closed += 1;
             true
         });
@@ -1076,6 +1101,58 @@ mod tests {
         // Unfinished while only the first is in, finished once both are.
         let first = speech.len();
         assert_eq!(closes_with(&twice, move |s: &[f32]| Some(if s.len() < first + 16 * 700 { 0.05 } else { 0.99 })), 1);
+    }
+
+    /// The owner's log, Dec 26, 2026, 20:20:13: talked over, Pano went quiet, and 2.1 s later
+    /// "Not words (a short sound): Pano carries on" while the owner's words were still an open
+    /// turn (no transcript yet). Here: "Pano, open Chrome.", then a pause the turn judge waits out
+    /// (the sound says they haven't finished). Counting all quiet, Pano would have carried on
+    /// before the words were handed over; counting only quiet with no utterance open, it waits
+    /// for their transcript.
+    #[test]
+    fn held_waits_for_the_words_of_an_open_turn() {
+        crate::turn_wait::reset_for_test();
+        let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
+        let n = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
+        let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let speech = pcm[..n - 16_000].to_vec();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for f in speech.chunks(480) {
+            tx.send(f.to_vec()).unwrap();
+        }
+        // Ten seconds of quiet after the words: the judge closes the turn somewhere in it.
+        tx.send(vec![0.0; 160_000]).unwrap();
+        drop(tx);
+        let meter = crate::meter::VoiceMeter::new();
+        let running = std::sync::atomic::AtomicBool::new(true);
+        let said = speech.len();
+        let mut judge = crate::turn_wait::Judge::new(false, 16_000, move |s: &[f32]| Some(if s.len() < said + 16 * 1_800 { 0.0 } else { 0.99 }), || crate::turn_wait::Kind::Busy);
+        let handed = std::cell::Cell::new(false);
+        let (old_early, new_early) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        let (mut old, mut new) = (super::HeldWait::default(), super::HeldWait::default());
+        super::vad_loop(
+            &rx,
+            16_000,
+            &running,
+            &meter,
+            &mut judge,
+            |_| {},
+            |_, voiced, _, under_way| {
+                if handed.get() {
+                    return;
+                }
+                old_early.set(old.frame(voiced, false) || old_early.get());
+                new_early.set(new.frame(voiced, under_way) || new_early.get());
+            },
+            |_| {},
+            |_, _| {
+                handed.set(true);
+                true
+            },
+        );
+        assert!(handed.get(), "the words were handed over");
+        assert!(old_early.get(), "the pause was too short to show it: counting all quiet didn't carry on early");
+        assert!(!new_early.get(), "carried on over words still being heard");
     }
 
     /// A voice has a pitch for most of a word; hiss and a sharp click don't.

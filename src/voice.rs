@@ -18,6 +18,8 @@ pub struct Echo {
     hush: AtomicBool,
     /// Someone talked over Pano: it's finishing its syllable (interrupt.rs), and says no more.
     cut: AtomicBool,
+    /// Talked over with words: what was waiting to be said after the reply goes too.
+    drop_waiting: AtomicBool,
     said: Mutex<VecDeque<(Instant, String)>>,
     /// When Panoram last stopped speaking.
     quiet_since: Mutex<Option<Instant>>,
@@ -95,9 +97,13 @@ impl Echo {
     }
 
     /// Someone talked over Pano and the speakers already know where to stop: make no more of
-    /// this reply.
+    /// this reply, and say nothing that was waiting behind it (other tasks' replies and lines,
+    /// the rest of a reply in pieces). Only lines that must be heard ([`ALWAYS`]: a question
+    /// asked for a yes, the terms) still come. What Pano says next is the main model's answer to
+    /// the words, with the whole conversation: it may pick up where it left off (Dec 26, 2026).
     pub fn cut(&self) {
         self.cut.store(true, Ordering::Relaxed);
+        self.drop_waiting.store(true, Ordering::Relaxed);
     }
 
     /// Whether what's playing was stopped (interrupted or hushed).
@@ -557,6 +563,24 @@ pub trait ReplyStream {
     fn end(&mut self);
 }
 
+/// Drops every line waiting for the voice (on the channel and taken off it early), except those
+/// that must be heard ([`ALWAYS`]): someone talked over Pano with words. Returns how many went.
+fn drop_waiting(rx: &crossbeam_channel::Receiver<String>, queue: &mut VecDeque<String>) -> usize {
+    newer_waiting(rx, queue);
+    let before = queue.len();
+    queue.retain(|m| {
+        let (text, caption) = untag(m);
+        let keep = text.trim_start_matches([LANE, REPLY, PART]).starts_with(ALWAYS);
+        if !keep {
+            if let Some(id) = caption {
+                crate::spoken::replaced(id);
+            }
+        }
+        keep
+    });
+    before - queue.len()
+}
+
 /// A [`ReplyStream`] into the voice thread.
 #[allow(dead_code)]
 pub struct Streamed {
@@ -702,10 +726,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 let voice = voice();
                 echo.hush.store(false, Ordering::Relaxed);
                 echo.cut.store(false, Ordering::Relaxed);
+                echo.drop_waiting.store(false, Ordering::Relaxed);
                 echo.speaking.store(true, Ordering::Relaxed);
                 SPEAKING_NOW.store(true, Ordering::Relaxed);
                 SPEECH.notify();
                 let ctl = &sp.ctl;
+                ctl.start();
                 // Full loudness, in case the last reply ended while it was faded down.
                 ctl.fade_to(1.0, 1.0);
                 let stopping = || echo.hush.load(Ordering::Relaxed) || echo.cut.load(Ordering::Relaxed) || !running.load(Ordering::Relaxed);
@@ -784,7 +810,10 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                                     }
                                     let base = ctl.end();
                                     let marks: Vec<u64> = s.marks.iter().map(|&m| base + m as u64).collect();
-                                    ctl.push(&s.samples, &marks);
+                                    // Stopped while this was being made: it's never heard.
+                                    if !ctl.push(&s.samples, &marks) {
+                                        break;
+                                    }
                                     if let Some(id) = caption {
                                         crate::spoken::played(id, piece.split_whitespace().count(), base, base + s.samples.len() as u64);
                                     }
@@ -803,7 +832,9 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                                 }
                                 Ok(Said::Old(samples)) => {
                                     let base = ctl.end();
-                                    ctl.push(&samples, &[]);
+                                    if !ctl.push(&samples, &[]) {
+                                        break;
+                                    }
                                     if let Some(id) = caption {
                                         crate::spoken::played(id, piece.split_whitespace().count(), base, base + samples.len() as u64);
                                     }
@@ -873,6 +904,13 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 if !running.load(Ordering::Relaxed) {
                     ctl.stop();
                 }
+                // Talked over with words: what waited behind this reply goes with it.
+                if echo.drop_waiting.swap(false, Ordering::Relaxed) {
+                    let n = drop_waiting(&rx, &mut queue);
+                    if n > 0 {
+                        crate::logs::append("voice", &format!("dropped {n} line{} waiting behind the reply you talked over", if n == 1 { "" } else { "s" }));
+                    }
+                }
                 // Heard to here: all of it, or as far as it got before it was stopped.
                 if let Some(id) = caption {
                     let stopped = replaced || echo.cut_or_hushed() || !running.load(Ordering::Relaxed);
@@ -908,9 +946,9 @@ pub fn play(echo: &Echo, samples: &[f32], words: &str) -> bool {
     echo.cut.store(false, Ordering::Relaxed);
     echo.speaking.store(true, Ordering::Relaxed);
     SPEECH.notify();
+    ctl.start();
     ctl.fade_to(1.0, 1.0);
-    ctl.push(samples, &[]);
-    true
+    ctl.push(samples, &[])
 }
 
 #[cfg(test)]
@@ -977,6 +1015,30 @@ mod tests {
 #[cfg(test)]
 mod stream_tests {
     use super::complete_sentences;
+
+    /// The owner's log, Dec 26, 2026, 20:19:56: talked over while saying one task's reply, Pano
+    /// stopped, then said another task's reply that had waited behind it ("You are playing
+    /// Minecraft, but I cannot watch..."). Words over Pano drop what waited, from every task;
+    /// a question waiting for a spoken yes (and the terms) still comes.
+    #[test]
+    fn talked_over_drops_what_waited_behind() {
+        use super::{drop_waiting, reply, Echo, ALWAYS, LANE};
+        use std::collections::VecDeque;
+        use std::sync::atomic::Ordering;
+        let (tx, rx) = crossbeam_channel::unbounded::<String>();
+        let mut queue = VecDeque::new();
+        queue.push_back(format!("{LANE}You are playing Minecraft, but I cannot watch exactly what you are doing."));
+        tx.send(format!("{LANE}Opening Chrome.")).unwrap();
+        tx.send(reply("An older answer.")).unwrap();
+        let door = format!("{LANE}{ALWAYS}Send the email to Sam now?");
+        tx.send(door.clone()).unwrap();
+        assert_eq!(drop_waiting(&rx, &mut queue), 3);
+        assert_eq!(Vec::from(queue), vec![door]);
+        // Words over Pano are what asks for it.
+        let echo = Echo::default();
+        echo.cut();
+        assert!(echo.drop_waiting.load(Ordering::Relaxed) && echo.cut_or_hushed());
+    }
 
     /// "How's it going?" asked twice while the first was still being answered: the second answer
     /// replaces the first, whether the first is waiting or already playing, so one is heard.
