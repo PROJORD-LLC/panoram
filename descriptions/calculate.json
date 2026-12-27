@@ -23,5 +23,49 @@
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "45c778ccbd0cbfc6ca68db0a3919cff4bccc53a6e44a8e7a43030df7fb447588"
+  "fact_instruction_sha256": "45c778ccbd0cbfc6ca68db0a3919cff4bccc53a6e44a8e7a43030df7fb447588",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-calculate-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What specific algebraic commands can Pano execute, and what happens if an unknown command is provided?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can handle a few algebraic commands, but I don't know exactly which specific ones are available. If you give me an unknown command, I will tell you I'm not sure what that is. For full details on my "
+          },
+          {
+            "right": true,
+            "answer": "Pano can set, list, or stop you with a command. If you give an unknown one, it cannot execute that action."
+          },
+          {
+            "right": true,
+            "answer": "I can execute commands to set, list, or stop algebraic calculations, but if you give an unknown command, it will return an error message."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What specific algebraic commands can Pano execute, and what happens if an unknown command is provided?",
+        "answer_has": [
+          "set",
+          "list",
+          "stop"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

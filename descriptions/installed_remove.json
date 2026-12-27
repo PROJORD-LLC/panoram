@@ -21,10 +21,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "The tool locates a specified item within the system, requests user confirmation for its deletion, and then executes the removal process while providing feedback on success or failure.",
+  "fact": "The tool securely deletes a specified installed item after confirming its identity and verifying that the user explicitly approves the removal action.",
   "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "fbad781d36c8489baf92735fa354a32129679fbad4d7f20483a9dcca85612598"
+  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707"
 }
