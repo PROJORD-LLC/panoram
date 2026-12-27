@@ -267,8 +267,6 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         (crate::flights::TOOL, crate::flights::UNWRITTEN.into(), crate::flights::schema()),
         // Weather through Projord (weather.rs): its description is the open model's.
         (crate::weather::TOOL, crate::weather::UNWRITTEN.into(), crate::weather::schema()),
-        // Pano's tone, kept for the person (tone.rs): its description is the open model's.
-        (crate::tone::TOOL, crate::tone::UNWRITTEN.into(), crate::tone::schema()),
         // Clock's timers and alarms (clock/tool.rs), kept as direct tools for speed; Clock is also
         // listed among the built-in connectors. Their descriptions are the open model's.
         (crate::clock::tool::TOOL, crate::clock::tool::UNWRITTEN.into(), crate::clock::tool::schema()),

@@ -45,7 +45,9 @@ use crate::lock;
 /// took and failed (what usage data recorded, merged into the Training Program, Dec 23, 2026).
 /// 3: the tone in effect, the moment, a tone set, and the member's reaction to the reply.
 /// 4: the signals (Training Terms version [`super::SIGNALS_TERMS`] and later).
-pub const VERSION: u32 = 4;
+/// 5: no tone tag and no tone set (Pano's tone is learned from reactions, tone.rs); no
+/// `tone_changed` reaction.
+pub const VERSION: u32 = 5;
 /// Sentences kept a day.
 pub const MAX_DAY: u32 = 1000;
 /// Most sentences in one conversation recording.
@@ -152,16 +154,10 @@ pub struct Said {
     /// The sentence after, which corrects this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrected_by: Option<u64>,
-    /// The tone tag kept when this was said (tone.rs); None: Pano's default.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tone: Option<String>,
     /// The moment given to the main model with its reply (tone.rs `Moment`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moment: Option<String>,
-    /// This sentence changed the tone: the tag kept ("default" for Pano's default).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tone_set: Option<String>,
-    /// What the member did right after Pano's reply ([`Reaction`]).
+    /// What the member did right after Pano's reply (tone.rs `Reaction`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<String>,
     /// What Panoram knew about the sound beyond the words; only for members who agreed to
@@ -316,6 +312,10 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     let routed = ROUTED.lock().ok().and_then(|mut r| r.take()).filter(|r| r.at.elapsed() < Duration::from_secs(30));
     let heard = HEARD.lock().ok().and_then(|mut h| h.take());
     let signals = SIGNALS.lock().ok().and_then(|mut g| g.take()).filter(|(at, _)| at.elapsed() < Duration::from_secs(30)).map(|(_, s)| s);
+    let speaking = crate::voice::speaking_now();
+    // Pano learns the person's tone from how they react to its replies, whether or not they're in
+    // the Training Program (tone.rs).
+    crate::tone::heard(text, speaking);
     let front = keeping()?;
     let _ = detail;
     let busy = crate::actor::running_task().is_some();
@@ -325,7 +325,6 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     // for one about a name or the voice print the Training Terms keep only that it was said.
     s.signals = signals.filter(|_| super::signals_agreed() && s.hidden.is_none());
     s.at = Some(Instant::now());
-    let speaking = crate::voice::speaking_now();
     let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(prev) = list.last_mut() {
         let soon = prev.at.is_some_and(|a| a.elapsed() < CORRECTION);
@@ -351,33 +350,6 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     Some(id)
 }
 
-/// What the member did right after a reply, decided by code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reaction {
-    /// The next sentence was only laughter.
-    Laughed,
-    /// Spoke while Pano was still saying the reply.
-    CutOff,
-    /// Said it again or corrected it (`corrected_by`).
-    ReAsked,
-    /// The next sentence changed the tone.
-    ToneChanged,
-    /// The reply asked something and no answer came within [`NO_ANSWER`].
-    Ignored,
-}
-
-impl Reaction {
-    pub fn tag(self) -> &'static str {
-        match self {
-            Reaction::Laughed => "laughed",
-            Reaction::CutOff => "cut_off",
-            Reaction::ReAsked => "re_asked",
-            Reaction::ToneChanged => "tone_changed",
-            Reaction::Ignored => "ignored",
-        }
-    }
-}
-
 /// Notes on `prev` what the sentence `now` said right after its reply shows. `speaking`: Pano's
 /// voice was still going when `now` was heard. The first reaction found stays.
 fn react(prev: &mut Said, now: &str, speaking: bool) {
@@ -385,11 +357,11 @@ fn react(prev: &mut Said, now: &str, speaking: bool) {
         return;
     }
     let r = if prev.corrected_by.is_some() {
-        Some(Reaction::ReAsked)
+        Some(crate::tone::Reaction::ReAsked)
     } else if speaking {
-        Some(Reaction::CutOff)
+        Some(crate::tone::Reaction::CutOff)
     } else if is_laughter(now) {
-        Some(Reaction::Laughed)
+        Some(crate::tone::Reaction::Laughed)
     } else {
         None
     };
@@ -413,24 +385,6 @@ pub fn is_laughter(words: &str) -> bool {
     !tokens.is_empty() && tokens.iter().all(|w| laugh(*w)) && (beats >= 2 || tokens.iter().any(|w| named(*w)))
 }
 
-/// The main model changed the tone while handling sentence `id`: kept with it, and the reply
-/// just before, when it came within [`CORRECTION`], counts as `tone_changed`.
-pub fn tone_set(id: Option<u64>, tag: &str) {
-    let Some(id) = id else { return };
-    if let Ok(mut list) = SAID.lock() {
-        let Some(at) = list.iter().position(|s| s.id == id) else { return };
-        list[at].tone_set = Some(tag.to_string());
-        DIRTY.store(true, Ordering::Relaxed);
-        if at > 0 {
-            let near = list[at - 1].at.zip(list[at].at).is_some_and(|(a, b)| b.saturating_duration_since(a) < CORRECTION);
-            let prev = &mut list[at - 1];
-            if near && prev.replied && prev.reaction.is_none() {
-                prev.reaction = Some(Reaction::ToneChanged.tag().to_string());
-            }
-        }
-    }
-}
-
 /// Replies that asked something and got no answer within [`NO_ANSWER`] become `ignored`.
 fn mark_ignored(list: &mut [Said]) {
     for i in 0..list.len() {
@@ -442,7 +396,7 @@ fn mark_ignored(list: &mut [Said]) {
         let Some(at) = s.at else { continue };
         let answered = next_at.is_some_and(|n| n.saturating_duration_since(at) < NO_ANSWER);
         if !answered && (next_at.is_some() || at.elapsed() >= NO_ANSWER) {
-            s.reaction = Some(Reaction::Ignored.tag().to_string());
+            s.reaction = Some(crate::tone::Reaction::Ignored.tag().to_string());
         }
     }
 }
@@ -556,9 +510,7 @@ fn make(text: &str, heard: Option<(String, String)>, route: &str, routed: Option
         reply: None,
         corrects: None,
         corrected_by: None,
-        tone: crate::tone::current_tag(),
         moment: None,
-        tone_set: None,
         reaction: None,
         signals: None,
         asked: false,
@@ -601,7 +553,7 @@ fn corrects(prev: &Said, now: &str, correcting: bool) -> bool {
 }
 
 /// The share of the shorter sentence's words that are in the other.
-fn overlap(a: &str, b: &str) -> f64 {
+pub(crate) fn overlap(a: &str, b: &str) -> f64 {
     let words = |s: &str| -> Vec<String> {
         s.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| w.len() > 1).map(str::to_string).collect()
     };

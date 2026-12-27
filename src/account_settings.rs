@@ -36,7 +36,8 @@ pub fn sync_soon() {
 const SYNC_EVERY: Duration = Duration::from_secs(300);
 
 /// The settings kept in the account (pa-launch worker/settings.js `SETTINGS`, each `{ value }`).
-pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name"];
+/// `tone` is the profile Pano learned (tone.rs): changed only by Panoram, merged when it comes in.
+pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name", "tone"];
 
 /// Setting → value, as JSON.
 pub type Values = BTreeMap<String, Value>;
@@ -101,6 +102,7 @@ pub fn local(cfg: &crate::config::Config) -> Values {
     v.insert("voice".into(), json!(cfg.voice));
     v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
     v.insert("pano_name".into(), json!(crate::name::custom().unwrap_or_default()));
+    v.insert("tone".into(), crate::tone::value());
     v
 }
 
@@ -141,10 +143,16 @@ pub fn step(local: impl FnOnce() -> Values) -> Vec<(String, Value)> {
     with(|s| {
         let incoming = std::mem::take(&mut s.incoming);
         let skip: Vec<String> = incoming.iter().map(|(k, _)| k.clone()).collect();
+        let before = s.kept.seen.clone();
         if observe(&mut s.kept, &local, &skip, crate::now::millis()) {
             save(&s.kept);
-            SOON.store(true, Ordering::SeqCst);
-            crate::account::SYNC.notify();
+            // The learned tone changes after most replies: it goes with the regular sync, so the
+            // account's limit on changes an hour is never reached. A change the person made goes
+            // up soon.
+            if s.kept.seen.iter().any(|(k, v)| k != "tone" && before.get(k) != Some(v)) {
+                SOON.store(true, Ordering::SeqCst);
+                crate::account::SYNC.notify();
+            }
         }
         incoming
     })

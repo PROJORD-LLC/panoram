@@ -1018,6 +1018,7 @@ fn controller(
                 // Said to Pano, not a task: answer, and leave whatever is running alone.
                 crate::tester::said::decided(&raw, "chat", None);
                 let said_id = crate::tester::said::last();
+                let tone_turn = crate::tone::turn();
                 fragments.clear();
                 settle(&ui, &tasks);
                 // They spoke again while this was worked out (asked again, or something else):
@@ -1027,6 +1028,7 @@ fn controller(
                     continue;
                 }
                 crate::tester::said::reply(said_id, &reply, router_by.as_deref());
+                crate::tone::replied(tone_turn, &reply, router_by.as_deref());
                 ui.message(reply.clone());
                 transcript.pano(&reply);
                 let _ = speak.send(voice::reply(reply));
@@ -1038,6 +1040,7 @@ fn controller(
                 // Answered in the background like a chat reply: a running task carries on.
                 crate::tester::said::decided(&raw, "question", None);
                 let said_id = crate::tester::said::last();
+                let tone_turn = crate::tone::turn();
                 fragments.clear();
                 settle(&ui, &tasks);
                 // What was said just before, so a follow-up ("what type?") is about it.
@@ -1067,6 +1070,7 @@ fn controller(
                             // Only the answer shown goes into the conversation.
                             said.pano(&a);
                             crate::tester::said::reply(said_id, &a, None);
+                            crate::tone::replied(tone_turn, &a, None);
                             let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
@@ -1154,6 +1158,7 @@ fn controller(
                 let asked_for = request.clone();
                 crate::tester::said::decided(&raw, route, Some(&request));
                 let said_id = crate::tester::said::last();
+                let tone_turn = crate::tone::turn();
                 // Asked to play something (in their words or the router's): the bar's player shows it once
                 // it starts (media.rs).
                 crate::media::show_when_it_plays(&format!("{raw} {asked_for}"));
@@ -1245,6 +1250,7 @@ fn controller(
                         if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
                             said.pano(&report.summary);
                             crate::tester::said::task_reply(said_id, &report.summary);
+                            crate::tone::replied(tone_turn, &report.summary, None);
                         }
                         // Stopped by the person (voice, Esc, a click or a key) or replaced by a newer
                         // request: closed, in the conversation too.

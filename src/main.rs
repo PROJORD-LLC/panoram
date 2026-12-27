@@ -1089,6 +1089,8 @@ impl App {
                 self.cfg.save();
             }
             ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
+            // Merged with the profile learned here (tone.rs).
+            ("tone", v) => tone::apply(v),
             ("pano_name", Value::String(n)) if n.is_empty() => name::set(None),
             ("pano_name", Value::String(n)) => {
                 if let Some(n) = name::clean(n) {
