@@ -1,11 +1,14 @@
 # Commit rules on every push and pull request (scripts/commit-rules.py): short subjects, no
-# attribution, a Legal-check line when the files behind the legal pages change, and only Gate's
-# publish step changing the open model's sentences or CHECKED_TOOLS.
+# attribution, and only Gate's publish step changing the open model's sentences or CHECKED_TOOLS.
+# Legal-check lines come in two tiers: a push needs one when it changes cloud/ (servers go live when
+# deployed); a release tag needs one when anything behind the legal pages changed since the last tag
+# (app behaviour reaches people only with a release, and so do its legal pages).
 name: rules
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -25,6 +28,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          if [ "${{ github.ref_type }}" = tag ]; then
+            prev=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+            python scripts/commit-rules.py --legal-only --range "${prev:+$prev..}HEAD" --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'
+            exit $?
+          fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD~1; fi
-          python scripts/commit-rules.py --range "$BASE..HEAD" --facts \
-            --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'
+          python scripts/commit-rules.py --range "$BASE..HEAD" --facts --legal '^cloud/'

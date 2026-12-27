@@ -28,10 +28,20 @@ done
 # open model's sentences, and names that stay private (listed in the private docs repo) stay out.
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
 names="$main/docs/private-names.txt"
+# Legal-check lines, two tiers: a push needs one for cloud/ (live when deployed); a release tag needs
+# one when anything behind the legal pages changed since the last tag (docs/CLAUDE.md, "Two tiers").
 if ! printf '%s\n' "$refs" | "$py" "$top/scripts/commit-rules.py" --pre-push --facts --forbid-file "$names" \
-    --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'; then
+    --legal '^cloud/'; then
   echo "Push refused by the commit rules above." >&2
   exit 1
+fi
+if [ -n "$release" ]; then
+  prev=$(git describe --tags --abbrev=0 --match 'v*' "$pushed^" 2>/dev/null || true)
+  if ! "$py" "$top/scripts/commit-rules.py" --legal-only --range "${prev:+$prev..}$pushed" \
+      --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'; then
+    echo "Release refused: run the release legal check first (docs/CLAUDE.md, \"Release prep\")." >&2
+    exit 1
+  fi
 fi
 
 # Private names in any commit the push sends (scripts/private-history.py): a branch from before
@@ -47,8 +57,9 @@ if ! (cd "$top" && "$py" scripts/private-names.py "$names" "$main/docs/private-n
 fi
 
 # projord.com's posts about Panoram stay true (scripts/posts-check.sh).
-if ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/posts-check.sh" --sha "$pushed" ${release:+--release}; then
-  echo "Push refused: projord.com's posts first." >&2
+# Posts describe the released version, so they're checked when a release is tagged, not on every push.
+if [ -n "$release" ] && ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/posts-check.sh" --sha "$pushed" --release; then
+  echo "Release refused: projord.com's posts first." >&2
   exit 1
 fi
 

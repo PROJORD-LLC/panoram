@@ -5,7 +5,7 @@ remembering them. The same file runs in projord-ai and Panoram, set by its argum
 - no attribution lines (Co-Authored-By Claude, "Generated with Claude");
 - a push whose commits touch the files that can make Panoram's legal pages wrong (--legal, a regex
   on paths) carries a `Legal-check:` line in one of its commits: the pages and versions changed, or
-  "none" and why;
+  "none" and why (--legal-only checks just that, for a release's range since the last tag);
 - (--facts) a commit changing the open model's sentences (descriptions/, the look and sound facts)
   or CHECKED_TOOLS carries `Written-by: Gate's open model`, which only Gate's publish step writes;
 - (--forbid WORD, or --forbid-file with one per line) no commit message names WORD (in a public
@@ -54,7 +54,7 @@ def touches_checked_tools(sha: str) -> bool:
     return any(l[:1] in "+-" and "CHECKED_TOOLS" in l and not l.startswith(("+++", "---")) for l in diff.splitlines())
 
 
-def problems(shas: list[str], legal: str | None, facts: bool, forbid: list[str]) -> list[str]:
+def problems(shas: list[str], legal: str | None, facts: bool, forbid: list[str], legal_only: bool = False) -> list[str]:
     bad, legal_hit, legal_ok = [], [], False
     legal_re = re.compile(legal) if legal else None
     for sha in shas:
@@ -62,6 +62,13 @@ def problems(shas: list[str], legal: str | None, facts: bool, forbid: list[str])
         subject = msg.splitlines()[0] if msg.strip() else ""
         short = f"{sha[:7]} \"{subject[:60]}\""
         bare = re.sub(r"\s*\[platform-test\].*$", "", subject)  # Panoram's test marker isn't prose
+        changed = files(sha)
+        if legal_re and any(legal_re.search(f) for f in changed):
+            legal_hit.append(short)
+        if LEGAL_LINE.search(msg):
+            legal_ok = True
+        if legal_only:
+            continue  # a release's range: each commit's own rules were checked when it was pushed
         if len(bare) > SUBJECT_MAX:
             bad.append(f"{short}: the subject is {len(bare)} characters; keep it to {SUBJECT_MAX} and put detail in the body")
         if ATTRIBUTION.search(msg):
@@ -69,11 +76,6 @@ def problems(shas: list[str], legal: str | None, facts: bool, forbid: list[str])
         for w in forbid:
             if re.search(re.escape(w), msg, re.I):
                 bad.append(f"{short}: names a word on the private names list; this repo is public")
-        changed = files(sha)
-        if legal_re and any(legal_re.search(f) for f in changed):
-            legal_hit.append(short)
-        if LEGAL_LINE.search(msg):
-            legal_ok = True
         if facts and (any(FACTS.search(f) for f in changed) or ("src/about.rs" in changed and touches_checked_tools(sha))):
             if WRITTEN_BY not in msg:
                 bad.append(f"{short}: changes the open model's sentences or CHECKED_TOOLS; only Gate's publish step does "
@@ -106,6 +108,7 @@ def main() -> int:
     ap.add_argument("--range")
     ap.add_argument("--legal", help="regex on changed paths that need a Legal-check line")
     ap.add_argument("--facts", action="store_true")
+    ap.add_argument("--legal-only", action="store_true", help="check only the Legal-check line (a release's range)")
     ap.add_argument("--forbid", action="append", default=[])
     ap.add_argument("--forbid-file")
     a = ap.parse_args()
@@ -117,7 +120,7 @@ def main() -> int:
             pass  # the private list isn't on this computer
     ranges = pre_push_ranges(sys.stdin) if a.pre_push else [a.range] if a.range else []
     shas = list(dict.fromkeys(s for r in ranges for s in commits(r)))
-    bad = problems(shas, a.legal, a.facts, a.forbid)
+    bad = problems(shas, a.legal, a.facts, a.forbid, a.legal_only)
     if bad:
         print("Commit rules failed:\n" + "\n".join(f"- {b}" for b in bad), file=sys.stderr)
         print("\nFix the commits (git commit --amend for the last one), then push again.", file=sys.stderr)
