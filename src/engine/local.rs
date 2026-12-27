@@ -735,6 +735,13 @@ fn reopen(l: &mut Local, s: &Said) -> Option<Flow> {
         return None;
     }
     let yes = crate::screen_guard::answer(s.raw)?;
+    // A no answers the offer only when it leads ("No thanks.", "Don't."). "I'm not asking you to
+    // do anything, I'm asking if I'm in the training program" is something else: the offer is
+    // let go and what they said goes on as usual.
+    if !yes && !crate::truth::leads_with_no(s.raw) {
+        crate::truth::take_offer();
+        return None;
+    }
     l.ui.user(s.raw.to_string());
     let wins = crate::truth::take_offer();
     let said = if yes { crate::truth::reopen(&wins) } else { "Okay, I'll leave them closed.".to_string() };

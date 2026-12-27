@@ -81,19 +81,22 @@ enum Claim {
 }
 
 fn claims(reply: &str) -> Vec<Claim> {
-    let r = reply.to_lowercase();
+    let r = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'").replace(['*', '_'], "");
     let has = |p: &str| regex::Regex::new(p).map(|re| re.is_match(&r)).unwrap_or(false);
-    // Past tense, said of itself: "I moved", "I've closed", "Done! I've moved…", "is now minimized".
+    // Past tense, said of itself: "I moved", "I've closed", "Done! I've moved…", a sentence that
+    // starts with the verb ("Closed the tab."), or "is now minimized". The same verb said of
+    // something else isn't a claim: "the task started 21 minutes ago", "the error you entered".
+    const SELF: &str = r"(?:\bi(?:'ve| have)?\s+|(?:^|[.!?:]\s+))(?:(?:also|just|now|already|then)\s+)*";
     let mut out = vec![];
-    for (c, p) in [
-        (Claim::Moved, r"\b(?:moved|dragged|repositioned|relocated|snapped)\b"),
-        (Claim::Closed, r"\b(?:i(?:'ve| have)? closed|closed (?:it|the|that|this|your)|i quit)\b"),
-        (Claim::Minimized, r"\bminimi[sz]ed\b"),
-        (Claim::Maximized, r"\b(?:maximi[sz]ed|resized)\b"),
-        (Claim::Typed, r"\b(?:typed|entered|wrote|written)\b"),
-        (Claim::Opened, r"\b(?:opened|launched|started|switched to|brought up)\b"),
+    for (c, verbs, states) in [
+        (Claim::Moved, "moved|dragged|repositioned|relocated|snapped", "moved"),
+        (Claim::Closed, "closed|quit", "closed"),
+        (Claim::Minimized, "minimi[sz]ed", "minimi[sz]ed"),
+        (Claim::Maximized, "maximi[sz]ed|resized", "maximi[sz]ed|resized"),
+        (Claim::Typed, "typed|entered|wrote", "typed|entered|written"),
+        (Claim::Opened, "opened|launched|started|switched to|brought up", "open|opened"),
     ] {
-        if has(p) {
+        if has(&format!(r"{SELF}(?:{verbs})\b|\b(?:is|are)\s+now\s+(?:{states})\b")) {
             out.push(c);
         }
     }
@@ -225,7 +228,9 @@ fn mentions(reply: &str, name: &str) -> bool {
 /// Also says which windows to offer to open again.
 pub fn honest(reply: &str, r: &Record) -> Option<(String, Vec<Win>)> {
     let wrong: Vec<Claim> = claims(reply).into_iter().filter(|c| !backed(*c, r)).collect();
-    let closed: Vec<&Win> = r.closed();
+    // Windows that closed while Pano never touched the mouse or keyboard closed by someone else's
+    // hand (a launcher closing as its game starts): not Pano's to report or offer back.
+    let closed: Vec<&Win> = if r.input() { r.closed() } else { vec![] };
     let unsaid: Vec<String> = names(&closed).into_iter().filter(|n| !mentions(reply, n)).collect();
     if wrong.is_empty() && unsaid.is_empty() {
         return None;
@@ -280,6 +285,14 @@ pub fn offer(wins: Vec<Win>) {
 /// Whether an offer to open windows again is waiting for an answer.
 pub fn offer_waiting() -> bool {
     OFFER.lock().ok().is_some_and(|o| o.as_ref().is_some_and(|(at, _)| at.elapsed() < OFFER_FOR))
+}
+
+/// Whether what was said starts with a no ("No thanks.", "Nope", "Don't open them"), so it
+/// answers the offer rather than saying something else that has a "not" in it.
+pub fn leads_with_no(said: &str) -> bool {
+    let text = crate::lang::canonical(said);
+    let first = text.split(|c: char| c.is_whitespace() || c == ',').find(|w| !w.trim_matches(|c: char| !c.is_alphanumeric()).is_empty());
+    first.is_some_and(|w| crate::screen_guard::answer(w) == Some(false))
 }
 
 /// The windows offered, taking the offer down.
@@ -390,6 +403,42 @@ mod tests {
         let page = Record { done: vec![Done::Tool("open_page".into())], before: vec![], after: vec![], ended: Instant::now() };
         assert_eq!(honest("I opened the full article.", &page), None);
         assert_eq!(steps(&page.done), "opened a page in the browser");
+    }
+
+    /// The owner's log (Dec 26): asked "Am I in the training?", three true answers were replaced
+    /// by "Sorry, I didn't actually open anything" because they said the task "started 21 minutes
+    /// ago", and the Minecraft Launcher closing as the game started was offered back.
+    #[test]
+    fn plain_answers_stand() {
+        let launcher_closed = Record {
+            done: vec![],
+            before: vec![win(1, "Minecraft", "Minecraft Launcher", false), win(2, "chrome", "Projord Gate", false)],
+            after: vec![win(2, "chrome", "Projord Gate", false)],
+            ended: Instant::now(),
+        };
+        for reply in [
+            "I understand. You want confirmation that you\u{2019}re in the training session. Yes, the \u{201c}Panoram skill models\u{201d} task is showing a green \u{201c}Training\u{201d} status. It started 21 minutes ago and is processing base dataset videos from Hugging Face.",
+            "You **are** in your training program. Your \"Panoram skill models\" task shows green Training status (the task started 21 minutes ago and has 3 items waiting in the queue).",
+            "Yes, you are in training. It\u{2019}s currently reading 15 base dataset videos, started about 21 minutes ago, and has 3 items in its queue.",
+            "The error you entered earlier was written to the log.",
+        ] {
+            assert_eq!(honest(reply, &launcher_closed), None, "{reply}");
+        }
+        // Said of itself, it's still a claim: in the curly-quote form models write, and as "is now".
+        assert!(honest("I\u{2019}ve opened the dashboard for you.", &launcher_closed).is_some());
+        assert!(honest("Done! Chrome is now minimized.", &launcher_closed).is_some());
+        assert!(honest("Opened it.", &launcher_closed).is_some());
+    }
+
+    /// The offer's no leads; a sentence that only has a "not" in it is something else.
+    #[test]
+    fn a_no_to_the_offer_leads() {
+        for said in ["No.", "No thanks.", "Nope", "Don't open them.", "Not now.", "Never mind"] {
+            assert!(leads_with_no(said), "{said}");
+        }
+        for said in ["I'm not asking you to do anything on the screen. I'm simply asking if I'm in the training program.", "I never asked you to do anything on the screen.", "Yes please."] {
+            assert!(!leads_with_no(said), "{said}");
+        }
     }
 
     #[test]
