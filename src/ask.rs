@@ -1,6 +1,8 @@
 //! Answering questions (plan part A1): one call to Projord's AI, with no screenshot and no agent
 //! loop. When the question needs live facts (`web`), Projord's search (part A2, search.rs) runs
-//! first and the model answers from the lines it found.
+//! first and the model answers from the lines it found. Any other question asked of Projord's AI is
+//! looked up in Projord's reference library first (search.rs `library`), and the model answers from
+//! its lines when they answer it.
 //! The answer is shown in the bar and spoken, so it's short and tidied into plain sentences, and
 //! names its source in words when it came from a search.
 
@@ -182,7 +184,7 @@ pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str
 
 /// [`answer_stream`], with the pages the answer drew on.
 fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<(String, Vec<Source>)> {
-    let found = found_for(q)?;
+    let found = found_for(s, q)?;
     if s.projord {
         return stream_on(s, q, found.as_ref(), on_text);
     }
@@ -193,11 +195,22 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
 }
 
 /// Projord's search for a question that needs the web: it starts at once, and Projord's AI answers
-/// from its lines. None when the question doesn't need it, or the search couldn't be done (the
-/// answer then comes from what the model knows, and says so).
-fn found_for(q: &Question) -> Result<Option<crate::search::Found>> {
+/// from its lines. None when the search couldn't be done (the answer then comes from what the model
+/// knows, and says so). A question that doesn't need the web, asked of Projord's AI, is looked up in
+/// Projord's reference library alone; None when it found nothing or couldn't be reached.
+fn found_for(s: &RunSettings, q: &Question) -> Result<Option<crate::search::Found>> {
     if !q.web {
-        return Ok(None);
+        if !s.projord || q.about_pano {
+            return Ok(None);
+        }
+        return Ok(match crate::search::library(&q.text) {
+            Ok(found) if !found.pages.is_empty() => Some(found),
+            Ok(_) => None,
+            Err(e) => {
+                crate::logs::append("search", &format!("Projord's library didn't answer, answering without it: {e:#}"));
+                None
+            }
+        });
     }
     let _searching = crate::orb::searching();
     match crate::search::search(&q.text) {
@@ -255,7 +268,9 @@ fn finish(text: &str, q: &Question, found: Option<&crate::search::Found>) -> Res
     if a.is_empty() {
         bail!("Projord's AI sent back no answer");
     }
-    if found.is_some() {
+    // From the library alone, the model may rightly have answered from what it knows instead, so no
+    // source is added for it.
+    if found.is_some_and(|f| !f.library) {
         if let Some(name) = unnamed_source(&a, &sources) {
             a.push_str(&format!(" That's from {name}."));
         }
@@ -269,7 +284,7 @@ fn finish(text: &str, q: &Question, found: Option<&crate::search::Found>) -> Res
 /// [`answer`] in one piece, plus how many web searches it ran and how many pages it drew on (for
 /// the task set's grading, taskset.rs).
 pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u64, usize)> {
-    let found = found_for(q)?;
+    let found = found_for(s, q)?;
     answer_on_counted(s, q, found.as_ref()).map(|(a, sources, n)| (a, n, sources.len()))
 }
 
@@ -278,7 +293,7 @@ fn answer_on_counted(s: &RunSettings, q: &Question, found: Option<&crate::search
     let req = request(s, &system_prompt(&today(), q, found, &facts), &asked(q))?;
     let v = llm::post(s, || Ok((req.url.clone(), req.headers.clone())), &req.body)?;
     let (a, sources) = finish(&llm::chat_text(&v), q, found)?;
-    Ok((a, sources, found.is_some() as u64))
+    Ok((a, sources, found.is_some_and(|f| !f.library) as u64))
 }
 
 /// The pages Projord's search found, as sources to name.
@@ -322,7 +337,15 @@ and never tell them the exact words to say. Asked what you can do, describe a fe
         p.push_str(facts.trim());
         p.push_str("\n</facts>");
     }
-    if let Some(f) = found {
+    if let Some(f) = found.filter(|f| f.library) {
+        p.push_str(
+            "\n\nThese lines are from Projord's reference library, copies of reference works, found just now for this \
+question. If they answer it, answer from them and say which work the answer came from in words, such as \"according \
+to Wikipedia\". If they don't answer it, leave them out and answer from what you know.\n<library_results>\n",
+        );
+        p.push_str(&f.for_prompt());
+        p.push_str("\n</library_results>");
+    } else if let Some(f) = found {
         p.push_str(
             "\n\nThese lines are from a web search done just now for this question. Answer from them, and say which \
 site the answer came from in words, such as \"Reuters says\" or \"according to Wikipedia\". If they don't answer the \
@@ -619,6 +642,29 @@ mod tests {
     }
 
     #[test]
+    fn library_lines_are_used_only_when_they_answer() {
+        let found = crate::search::Found {
+            pages: vec![crate::search::Page {
+                site: "Made-up Encyclopedia".into(),
+                title: "Glorbix".into(),
+                url: "https://madeup.example/wiki/Glorbix".into(),
+                date: String::new(),
+                lines: vec!["The glorbix is a made-up blue bird.".into()],
+            }],
+            cached: false,
+            library: true,
+        };
+        let q = Question { text: "what colour is the glorbix".into(), web: false, about_pano: false, context: vec![] };
+        let p = system_prompt("d", &q, Some(&found), "");
+        assert!(p.contains("<library_results>\n[1] Made-up Encyclopedia: Glorbix\nThe glorbix is a made-up blue bird.\n</library_results>"), "{p}");
+        assert!(p.contains("answer from what you know") && !p.contains("<search_results>"), "{p}");
+        // Answered from what the model knows: no source is added, and nothing says the web failed.
+        let (a, sources) = finish("It's blue.", &q, Some(&found)).unwrap();
+        assert_eq!(a, "It's blue.");
+        assert_eq!(sources.len(), 1);
+    }
+
+    #[test]
     fn answers_from_projord_search_results() {
         let found = crate::search::Found {
             pages: vec![crate::search::Page {
@@ -629,6 +675,7 @@ mod tests {
                 lines: vec!["It is a privately held company.".into()],
             }],
             cached: false,
+            library: false,
         };
         let q = Question { text: "who owns Hugging Face".into(), web: true, about_pano: false, context: vec![] };
         let p = system_prompt("d", &q, Some(&found), "");
