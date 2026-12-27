@@ -8,7 +8,7 @@
 //! ends, stops or closes, or the person closes it (media.rs).
 
 use super::{image_px, panel, rounded, text_px, At, Fitted, Kind, Widget};
-use crate::bar_style::{look, BLOCK_W, CORNER, GAP, HALF, LIGHT, LINE, MIN_TEXT_W, PAD, PIC, TEXT_PX, TRACK, VIDEO_MAX_H};
+use crate::bar_style::{look, BLOCK_W, CORNER, GAP, HALF, LINE, MIN_TEXT_W, PAD, PIC, TEXT_PX, TRACK, VIDEO_MAX_H};
 use crate::ease::mix;
 use crate::overlay::{layout, over, TextBlock};
 
@@ -169,19 +169,15 @@ fn video_px(f: &Fitted, x: f32, y: f32, bw: f32, bh: f32, d: f32, c: &mut [f32; 
     over(c, a, col, edge * k);
 }
 
-/// The cover when there's none: a rounded square in Pano's blue with a soft light, and two notes'
-/// worth of shape (a circle and its stem) in white.
+/// The cover when there's none: the flat grey stand-in tile, as a site with no icon has
+/// (icons.rs), and a note in a lighter grey.
 fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let edge = (rounded(x, y, size, size, CORNER * d) + 0.5).clamp(0.0, 1.0);
     if edge <= 0.0 {
         return;
     }
-    let [c0, col, c2] = look().orb("pro");
-    let u = ((x + y) / (2.0 * size)).clamp(0.0, 1.0);
-    let mut bg = mix(mix(c0, col, 0.35 + 0.5 * u), c2, 0.25 * (1.0 - u));
-    let hl = ((x - size * 0.3).hypot(y - size * 0.25) / (size * 0.5)).min(1.0);
-    bg = mix(bg, LIGHT, (1.0 - hl).powi(2) * 0.35);
-    over(c, a, bg, edge * k);
+    let tile = look().tile;
+    over(c, a, tile, edge * k);
     // A note: a round head and a stem.
     let (hx, hy, hr) = (size * 0.42, size * 0.66, size * 0.12);
     let head = (hr - (x - hx).hypot((y - hy) * 1.25) + 0.5).clamp(0.0, 1.0);
@@ -190,7 +186,7 @@ fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f3
     let flag = if y > size * 0.26 && y < size * 0.36 && x > sx && x < sx + size * 0.16 - (y - size * 0.26) * 0.6 { 1.0 } else { 0.0 };
     let m = head.max(stem).max(flag);
     if m > 0.0 {
-        over(c, a, LIGHT, m * 0.92 * edge * k);
+        over(c, a, mix(tile, look().text, 0.6), m * edge * k);
     }
 }
 
