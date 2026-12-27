@@ -26,6 +26,11 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     (&["timer", "alarm"], "(sentence not written yet)"),
     // For the open model to write (`python -m steer write fact play_sound`); marked until then.
     (&["play_sound"], "(sentence not written yet)"),
+    // For the open model to write (`python -m steer write fact weather`); marked until then.
+    (&["weather"], "(sentence not written yet)"),
+    // For the open model to write (`python -m steer write fact task_stop task_tell task_wait`);
+    // marked until then.
+    (&["task_stop", "task_tell", "task_wait"], "(sentence not written yet)"),
     // For the open model to write (`python -m steer write fact installed_list installed_remove`);
     // marked until then.
     (&["installed_list", "installed_remove"], "(sentence not written yet)"),
