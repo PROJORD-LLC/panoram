@@ -4,10 +4,13 @@
 //! the connection's approximate city) and asks MET Norway, answering in one shape.
 //!
 //! - **Where** comes from the request's words: the model passes the place it heard ("in Paris",
-//!   "Springfield, Missouri"), and nothing for "the weather" or "in my area".
+//!   "Springfield, Missouri"), and nothing for "the weather" or "in my area". With nothing, this
+//!   computer's own location goes instead, when its system gives it (location.rs), rounded to
+//!   about a kilometre; else Projord uses the connection's approximate city.
 //! - **Free on every plan**: nothing is counted toward usage. Needs a Projord sign-in, which every
 //!   copy has once it's agreed.
-//! - Only the place named (or nothing) leaves the computer, and only to Projord. MET Norway gets
+//! - Only the place named (or the computer's rounded position, or nothing) leaves the computer,
+//!   and only to Projord. MET Norway gets
 //!   the place's coordinates from Projord, rounded to about a kilometre, nothing about the person.
 //! - **Units**: the forecast comes in °C and metres a second; temperatures are shown and given to
 //!   the model in this computer's units (°F where the country uses them).
@@ -85,6 +88,8 @@ pub struct Place {
     pub time_zone: String,
     /// No place was named: this is the connection's approximate city.
     pub from_connection: bool,
+    /// No place was named: this is where the computer's location setting says it is.
+    pub from_computer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -153,6 +158,7 @@ pub fn read(v: &Value) -> Forecast {
             country_code: s(&p["country_code"]),
             time_zone: s(&p["time_zone"]),
             from_connection: p["from_connection"].as_bool().unwrap_or(false),
+            from_computer: p["from_computer"].as_bool().unwrap_or(false),
         },
         now: Now {
             at: time(&n["at"]),
@@ -222,8 +228,11 @@ pub fn for_model(w: &Forecast, fahrenheit: bool) -> String {
         let other = !fahrenheit;
         format!("{} ({}{})", unit(c, fahrenheit), degrees(c, other), if other { "F" } else { "C" })
     };
-    let mut out = format!("Weather for {}", place_words(&w.place));
-    if w.place.from_connection {
+    let words = place_words(&w.place);
+    let mut out = format!("Weather for {}", if words.is_empty() { "this computer's location" } else { &words });
+    if w.place.from_computer {
+        out.push_str(" (no place was named: this is where this computer is, from its own location setting)");
+    } else if w.place.from_connection {
         out.push_str(" (no place was named: this is the approximate city of this computer's internet connection, so name it when answering)");
     }
     out.push_str(&format!(". Times are local there ({}).\n", w.place.time_zone));
@@ -273,19 +282,23 @@ fn message_of(body: &str) -> String {
         .unwrap_or_else(|| body.chars().take(200).collect())
 }
 
-/// The request body: the place, trimmed, when one was named.
-pub fn request_body(args: &Value) -> Value {
+/// The request body: the place, trimmed, when one was named; with none, where this computer
+/// is (`here`, already rounded to about a kilometre), when its system gave it.
+pub fn request_body(args: &Value, here: impl FnOnce() -> Option<crate::location::Here>) -> Value {
     match args["place"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => json!({ "place": p.chars().take(80).collect::<String>() }),
-        None => json!({}),
+        None => match here() {
+            Some(h) => json!({ "lat": h.lat, "lon": h.lon }),
+            None => json!({}),
+        },
     }
 }
 
 /// Looks the weather up through Projord. Errors: signed out, terms to agree to first, the place
 /// not found, or the lookup couldn't be done.
 pub fn look_up(args: &Value) -> Result<Forecast> {
-    let body = request_body(args);
     crate::agreement::require()?;
+    let body = request_body(args, crate::location::here);
     let t = std::time::Instant::now();
     let answer = crate::account::api(crate::account::Method::Post, "/api/weather", Some(&body))
         .timeout(TIMEOUT)
@@ -375,9 +388,24 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_place_is_sent() {
-        assert_eq!(request_body(&json!({ "place": "  Paris, Texas " })), json!({ "place": "Paris, Texas" }));
-        assert_eq!(request_body(&json!({ "place": "" })), json!({}));
-        assert_eq!(request_body(&json!({ "other": "x" })), json!({}));
+        let nowhere = || None;
+        let oshkosh = || Some(crate::location::Here { lat: 44.02, lon: -88.54 });
+        assert_eq!(request_body(&json!({ "place": "  Paris, Texas " }), nowhere), json!({ "place": "Paris, Texas" }));
+        assert_eq!(request_body(&json!({ "place": "" }), nowhere), json!({}));
+        assert_eq!(request_body(&json!({ "other": "x" }), nowhere), json!({}));
+        // No place named: where the computer is, when its system says; a named place wins.
+        assert_eq!(request_body(&json!({}), oshkosh), json!({ "lat": 44.02, "lon": -88.54 }));
+        assert_eq!(request_body(&json!({ "place": "Paris" }), oshkosh), json!({ "place": "Paris" }));
+    }
+
+    #[test]
+    fn the_model_hears_where_an_unnamed_place_came_from() {
+        let mut w = sample();
+        w.place.from_connection = false;
+        w.place.from_computer = true;
+        assert!(for_model(&w, true).starts_with("Weather for Chicago, Illinois, United States (no place was named: this is where this computer is"));
+        w.place = Place { from_computer: true, time_zone: "America/Chicago".into(), ..Default::default() };
+        assert!(for_model(&w, true).starts_with("Weather for this computer's location (no place was named"), "{}", for_model(&w, true));
     }
 
     #[test]

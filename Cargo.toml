@@ -119,7 +119,7 @@ uiautomation = { version = "0.26.0", features = ["event"] }
 # Also: Windows' own decoders for clips' AAC, H.264 and HEVC (Media Foundation, with
 # StructuredStorage and Variant for its position and length values), in clip/os_windows.rs.
 # Also: Windows' notice that the default speakers or microphone changed (audio_devices.rs).
-windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Control", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Graphics_Imaging", "Media_Control", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 # What `windows::core::implement` builds on, to take that notice as a COM object. The version
 # `windows` already brings in.
 windows-core = "0.62"

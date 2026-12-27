@@ -84,6 +84,7 @@ mod link;
 mod llm;
 mod lanes;
 mod lessons;
+mod location;
 mod lock;
 mod logs;
 mod looks;
