@@ -195,6 +195,9 @@ enum Mode {
 pub struct Client {
     url: String,
     token: Option<String>,
+    /// Headers the connector's declared settings ask for (settings.rs `Passed`), sent with every
+    /// request. Never the authorization header, which is the sign-in's.
+    headers: Vec<(String, String)>,
     mode: Mode,
     next: u64,
     /// The service's own icon (an https or data: address), from its handshake or its tools.
@@ -229,7 +232,13 @@ fn icon_of(v: &Value) -> Option<String> {
 
 impl Client {
     pub fn new(url: &str, token: Option<String>) -> Client {
-        Client { url: url.to_string(), token, mode: Mode::Unknown, next: 1, icon: None }
+        Client { url: url.to_string(), token, headers: vec![], mode: Mode::Unknown, next: 1, icon: None }
+    }
+
+    /// Sends these headers with every request (a connector's declared settings).
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Client {
+        self.headers = headers.into_iter().filter(|(n, _)| !n.eq_ignore_ascii_case("authorization")).collect();
+        self
     }
 
     pub fn set_token(&mut self, token: Option<String>) {
@@ -354,6 +363,9 @@ impl Client {
         }
         if let Some(s) = session {
             req = req.header("mcp-session-id", s);
+        }
+        for (n, v) in &self.headers {
+            req = req.header(n.as_str(), v.as_str());
         }
         if let Some(t) = &self.token {
             req = req.header("authorization", format!("Bearer {t}"));

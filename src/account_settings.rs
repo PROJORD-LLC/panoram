@@ -25,6 +25,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// Reads the account at once (a setting Pano changed there with its `change_setting` tool,
+/// connectors/settings.rs), so the change takes effect here without waiting for the next check.
+pub fn sync_soon() {
+    SOON.store(true, Ordering::SeqCst);
+    crate::account::SYNC.notify();
+}
+
 /// How often the account is read while Panoram runs.
 const SYNC_EVERY: Duration = Duration::from_secs(300);
 

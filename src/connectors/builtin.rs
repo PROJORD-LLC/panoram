@@ -1,4 +1,5 @@
 //! Projord's own connector, the first one: Projord's plans, the person's usage and credit packs,
+//! and the settings kept in the person's Projord account for Panoram and connectors (settings.rs),
 //! with the same tools-and-widgets shape as any other connector. Answers come from
 //! accounts.projord.com live (projord.rs), and each shows in the list widget in the bar: a plan with its
 //! orb, the usage with Pano's orb and its ring, a pack with its stack of tokens.
@@ -38,6 +39,24 @@ pub fn tools() -> Vec<Tool> {
                 "plan": { "type": "string", "enum": ["plus", "pro", "max", "enterprise"] },
                 "period": { "type": "string", "enum": ["month", "year"] },
                 "pack_dollars": { "type": "integer", "description": "For a credit pack instead: its price in dollars" }
+            }}),
+            false,
+        ),
+        t(
+            "settings",
+            "The settings kept in the user's Projord account for Panoram or a connector, with their values. Without a connector, which ones have settings. Secret settings show only whether they're set. Needs a Projord sign-in.",
+            json!({ "type": "object", "properties": {
+                "connector": { "type": "string", "description": "The id of Panoram (panoram) or a connector" }
+            }}),
+            true,
+        ),
+        t(
+            "change_setting",
+            "Change one of those settings in the user's Projord account, when the user asks; every computer signed in to it follows. Secret settings, such as API keys, can't be changed here: only the user sets them on accounts.projord.com. Needs a Projord sign-in.",
+            json!({ "type": "object", "required": ["connector", "key", "value"], "properties": {
+                "connector": { "type": "string" },
+                "key": { "type": "string" },
+                "value": { "description": "true or false, one of the choices, or text, as the settings tool lists it" }
             }}),
             false,
         ),
@@ -189,6 +208,13 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
             let p = projord::fetch_plans()?;
             stash(pack_items(&p));
             ok(projord::packs_line(&p))
+        }
+        // Settings kept in the account (settings.rs): read and changed there, never on this computer alone.
+        "settings" => ok(super::settings::list(args["connector"].as_str())?),
+        "change_setting" => {
+            let connector = args["connector"].as_str().ok_or_else(|| anyhow!("Say which connector, by its id."))?;
+            let key = args["key"].as_str().ok_or_else(|| anyhow!("Say which setting, by its key."))?;
+            ok(super::settings::change(connector, key, &args["value"])?)
         }
         "usage" => {
             let u = projord::fetch_usage()?;

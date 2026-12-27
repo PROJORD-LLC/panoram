@@ -28,6 +28,7 @@ pub mod mcp;
 pub mod metronome;
 pub mod oauth;
 pub mod registry;
+pub mod settings;
 pub mod sounds;
 
 use crate::ui_state::UiHandle;
@@ -56,7 +57,7 @@ pub struct Known {
 /// the browser with a registration Panoram can do by itself (no hand-made app needed), and offers
 /// PKCE. Brand rules: each name is shown in plain text only, no logo.
 pub const CHECKED: &[Known] = &[
-    Known { id: "projord", name: "Projord", url: "", about: "Projord's plans, your usage and credit packs", heard: &["projord", "pro jord", "progord"], ask_always: &[] },
+    Known { id: "projord", name: "Projord", url: "", about: "Projord's plans, your usage and credit packs, and the settings kept in your Projord account", heard: &["projord", "pro jord", "progord"], ask_always: &[] },
     // Built in too: devices on this network (home/).
     Known { id: crate::home::ID, name: "Home", url: "", about: "devices on this network, such as lights, plugs, speakers and TVs", heard: &["home", "smart home", "home devices"], ask_always: &[] },
     // Built in too: flight status (flights.rs). Its tool stays a direct one for speed; this entry
@@ -827,9 +828,11 @@ fn forget_tools(id: &str) {
     }
 }
 
-/// A connected remote service's client, signed in (the token refreshed when it has run out).
+/// A connected remote service's client, signed in (the token refreshed when it has run out), with
+/// the settings its declaration passes (settings.rs).
 fn client(s: &Saved, force: bool) -> Result<mcp::Client> {
-    Ok(mcp::Client::new(&s.url, oauth::access(&s.id, force)?))
+    let p = settings::passed(&s.id, &s.url);
+    Ok(mcp::Client::new(&p.url, oauth::access(&s.id, force)?).with_headers(p.headers))
 }
 
 /// The sign-in ran out and can't be renewed: the person needs to connect again.

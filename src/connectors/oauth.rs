@@ -340,7 +340,8 @@ pub fn pkce() -> (String, String) {
     (verifier, challenge)
 }
 
-fn encode(s: &str) -> String {
+/// Percent-encodes everything but RFC 3986's unreserved characters (settings.rs uses it too).
+pub(super) fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
