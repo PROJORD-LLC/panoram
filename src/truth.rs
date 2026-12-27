@@ -21,6 +21,8 @@ pub enum Done {
     /// A click: how many presses, where (screenshot pixels), and the screenshot's size.
     Click { count: u8, at: Option<(i64, i64)>, size: (u32, u32) },
     Drag,
+    /// The pointer moved, with no press.
+    Pointer,
     Scroll,
     Type,
     /// Keys pressed, as people write them ("Alt+F4").
@@ -107,12 +109,15 @@ fn claims(reply: &str) -> Vec<Claim> {
 fn backed(c: Claim, r: &Record) -> bool {
     let any = |f: &dyn Fn(&Done) -> bool| r.done.iter().any(f);
     match c {
-        Claim::Moved => r.moved() || any(&|d| matches!(d, Done::Drag)),
+        Claim::Moved => r.moved() || any(&|d| matches!(d, Done::Drag | Done::Pointer) || matches!(d, Done::Tool(t) if t == MOVED_SELF || t == "play")),
         Claim::Closed => !r.closed().is_empty() || r.keys(&["Alt+F4", "Ctrl+W", "Win+W", "Ctrl+F4", "Ctrl+Shift+W", "Ctrl+Q"]),
         Claim::Minimized => !r.minimized().is_empty(),
         Claim::Maximized => r.moved(),
         Claim::Typed => any(&|d| matches!(d, Done::Type)),
-        Claim::Opened => r.opened() || r.input() || any(&|d| matches!(d, Done::Tool(t) if t == "open_page")),
+        // A tool that ran started something of Pano's own (the game player, ongoing mode, a
+        // connector): "I've started playing Minecraft for you" after the player ran was replaced
+        // with "I didn't actually open anything" (Dec 26, 2026).
+        Claim::Opened => r.opened() || r.input() || any(&|d| matches!(d, Done::Tool(_))),
     }
 }
 
@@ -187,11 +192,13 @@ pub fn steps(done: &[Done]) -> String {
                 continue;
             }
             Done::Drag => parts.push("dragged something".into()),
+            Done::Pointer => parts.push("moved the pointer".into()),
             Done::Scroll => parts.push("scrolled".into()),
             Done::Type => parts.push("typed some text".into()),
             Done::Key(k) => parts.push(format!("pressed {k}")),
             Done::Focus(t) => parts.push(format!("switched to {t}")),
             Done::Tool(t) if t == "open_page" => parts.push("opened a page in the browser".into()),
+            Done::Tool(t) if t == MOVED_SELF => parts.push("moved myself".into()),
             Done::Tool(t) => parts.push(format!("used {}", t.replace('_', " "))),
         }
         i += 1;
@@ -256,6 +263,20 @@ pub fn honest(reply: &str, r: &Record) -> Option<(String, Vec<Win>)> {
         out.push_str(if names(&offer.iter().collect::<Vec<_>>()).len() == 1 { " Should I open it again?" } else { " Should I open them again?" });
     }
     Some((out.trim().to_string(), offer))
+}
+
+/// How Pano moving itself on the screen (the bar, by voice) is named among a task's steps.
+pub const MOVED_SELF: &str = "moved_itself";
+static SELF_MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Pano moved itself on the screen (engine.rs, engine/local.rs: "move to the top").
+pub fn moved_self() {
+    SELF_MOVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times Pano has moved itself since it started: a task notes it when it begins.
+pub fn self_moves() -> u64 {
+    SELF_MOVES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 // ───────────────────────────── The last task, and the offer ─────────────────────────────
@@ -370,6 +391,37 @@ mod tests {
             before: vec![win(1, "Code", "panoram - Visual Studio Code", false), win(2, "chrome", "Projord account - Google Chrome", false), win(3, "explorer", "public", false)],
             after: vec![win(3, "explorer", "public", false)],
             ended: Instant::now(),
+        }
+    }
+
+    /// Pano's own moves and the tools it starts count as done (Dec 26, 2026): the pointer moved,
+    /// the game player started, ongoing mode switched on.
+    #[test]
+    fn pano_s_own_moves_and_tools_back_its_words() {
+        let rec = |done: Vec<Done>| Record { done, before: vec![], after: vec![], ended: Instant::now() };
+        assert_eq!(honest("I\u{2019}ve moved the pointer to the bottom right.", &rec(vec![Done::Pointer])).map(|r| r.0), None);
+        assert_eq!(
+            honest("I've started playing Minecraft for you, I am pressing W to move forward.", &rec(vec![Done::Tool("play".into())])).map(|r| r.0),
+            None
+        );
+        assert_eq!(
+            honest("I've switched to ongoing mode and will keep playing Minecraft for you.", &rec(vec![Done::Tool("keep_going".into())])).map(|r| r.0),
+            None
+        );
+        // Nothing done at all still isn't backed.
+        assert!(honest("Moved the pointer to the bottom-right corner.", &rec(vec![])).is_some());
+    }
+
+    /// Facts read off the screen aren't claims to have done anything: "the task started 21 minutes
+    /// ago" was taken as Pano saying it opened something (Dec 26, 2026).
+    #[test]
+    fn what_the_screen_says_isnt_a_claim() {
+        let rec = Record { done: vec![], before: vec![], after: vec![], ended: Instant::now() };
+        for reply in [
+            "I understand. You want confirmation that you\u{2019}re in the training session. Yes, the \u{201c}Panoram skill models\u{201d} task is showing a green \u{201c}Training\u{201d} status, which means it\u{2019}s currently active in your training run. It started 21 minutes ago and is processing base dataset videos from Hugging Face.",
+            "You **are** in your training program. Your \"Panoram skill models\" task shows green Training status on your Projord Gate dashboard in Chrome (the task started 21 minutes ago and has 3 items waiting in the queue).",
+        ] {
+            assert_eq!(honest(reply, &rec).map(|r| r.0), None, "{reply}");
         }
     }
 

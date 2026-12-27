@@ -70,7 +70,10 @@ static CONFIRMED: AtomicBool = AtomicBool::new(false);
 static AGREED_HERE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_confirmed(on: bool) {
-    CONFIRMED.store(on, Ordering::SeqCst);
+    let was = CONFIRMED.swap(on, Ordering::SeqCst);
+    if on && !was {
+        crate::tester::agreement_confirmed();
+    }
 }
 
 /// Projord confirmed the agreement: only then may anything else go to Projord (gate.rs).

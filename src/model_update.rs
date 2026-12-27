@@ -701,8 +701,10 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
         }
         "router" => {
             let r = crate::router_model::Runner::load(&dir.join("model.gguf"))?;
-            let read = r.setup(None, "My name is Sam.", &["name", "nothing"])?;
-            format!("read setup's name step: {read:?}")
+            let user = crate::router::prompt_with(&[], &[], "Open Chrome.", None, None, &[], None);
+            let st = r.prompt(&crate::router::gate_system(), &user)?;
+            let (label, p) = r.best_label(&st, &["command", "ignore", "stop"])?;
+            format!("routed \"Open Chrome.\": {label} ({:.0}%)", p * 100.0)
         }
         "setup" => {
             let bytes = std::fs::read(dir.join("setup.bin"))?;

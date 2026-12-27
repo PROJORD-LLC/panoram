@@ -38,7 +38,7 @@ const SYNC_EVERY: Duration = Duration::from_secs(300);
 /// The settings kept in the account (pa-launch worker/settings.js `SETTINGS`, each `{ value }`).
 /// Pano's learned tone is kept in the account too, but as one profile every computer adds to
 /// (tone.rs `send`, `from_account`), with the same checks.
-pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name"];
+pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name", "home_place"];
 
 /// Setting → value, as JSON.
 pub type Values = BTreeMap<String, Value>;
@@ -103,6 +103,7 @@ pub fn local(cfg: &crate::config::Config) -> Values {
     v.insert("voice".into(), json!(cfg.voice));
     v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
     v.insert("pano_name".into(), json!(crate::name::custom().unwrap_or_default()));
+    v.insert("home_place".into(), json!(crate::profile::home_place().unwrap_or_default()));
     v
 }
 
@@ -222,6 +223,11 @@ fn call(method: crate::account::Method, path: &str, body: Option<Value>) -> anyh
 
 /// Sends the changes made here, one setting at a time, and what Pano learned of its tone
 /// (tone.rs), then reads all of the account's.
+/// The account refused a setting it doesn't keep (worker/settings.js `key_unknown`).
+fn not_kept(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with("key_unknown")
+}
+
 fn sync() -> anyhow::Result<()> {
     use crate::account::Method;
     let Some(user) = crate::account::signed_in() else { return Ok(()) };
@@ -235,8 +241,13 @@ fn sync() -> anyhow::Result<()> {
     });
     let mut sent = BTreeMap::new();
     for (key, p) in pending {
-        if call(Method::Put, &format!("/api/settings/{key}"), Some(json!({ "value": p.value, "updated_at": iso(p.at) })))?.is_none() {
-            return Ok(());
+        match call(Method::Put, &format!("/api/settings/{key}"), Some(json!({ "value": p.value, "updated_at": iso(p.at) }))) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(()),
+            // A setting the account doesn't keep yet stays on this computer, waiting to go up
+            // once it does; the rest still keep in step.
+            Err(e) if not_kept(&e) => continue,
+            Err(e) => return Err(e),
         }
         sent.insert(key, p);
     }

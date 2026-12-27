@@ -435,6 +435,16 @@ pub fn forget_all() {
     let _ = crate::vault::delete(KEY_ENTRY);
 }
 
+/// A turn closed after `silence` quiet frames, with these odds from the sound that it had
+/// finished, and speech heard again `resumed` frames after its last word: for tests elsewhere.
+#[cfg(test)]
+pub fn close_for_test(spoke_until: Instant, speech_ms: usize, silence: usize, finished_odds: f32, resumed: usize) {
+    with(true, |m| {
+        let cell = m.pauses.cell(Kind::Talk, speech_ms);
+        m.closes.push_back(Close { spoke_until, cell, silence, finished_odds, chance: None, resumed: Some(resumed), held: false, settled: false });
+    });
+}
+
 /// Starts the tests' pauses again from the starting point.
 #[cfg(test)]
 pub fn reset_for_test() {
@@ -744,6 +754,19 @@ pub fn continues(spoke_until: Instant) -> bool {
         let Some(c) = m.closes.iter().find(|c| c.spoke_until == spoke_until) else { return false };
         let Some(gap) = c.resumed else { return false };
         m.pauses.carries_on(c.cell, gap, c.finished_odds)
+    })
+}
+
+/// When speech came again after the turn whose last word ended at `spoke_until`, and whether
+/// whether a silence that long carries a turn on by this person's learned pauses
+/// ([`Pauses::carries_on`]) when the sound at the cut doesn't count against it: a piece of a
+/// sentence can sound finished. None when that turn isn't known or nothing was heard after it.
+pub fn resumed_after(spoke_until: Instant) -> Option<(Instant, bool)> {
+    with(false, |m| {
+        let c = m.closes.iter().find(|c| c.spoke_until == spoke_until)?;
+        let gap = c.resumed?;
+        let at = spoke_until + std::time::Duration::from_millis((gap * FRAME_MS) as u64);
+        Some((at, m.pauses.carries_on(c.cell, gap, c.finished_odds.min(1.0))))
     })
 }
 

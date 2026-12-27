@@ -7,7 +7,7 @@ use candle_core::{Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::whisper::{self as m, audio, Config};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokenizers::Tokenizer;
 
 /// The speech model's home: OpenAI's multilingual Whisper base, which hears all of Pano's
@@ -157,23 +157,91 @@ impl Backend for Candle {
     }
 }
 
-struct Engine(crate::neural::speech::Speech);
+/// Panoram's engine on the graphics card, moving to the processor for good when the card runs out
+/// of memory (the platform rules: the processor is every card's fallback). The last encoding is
+/// encoded again there, so the utterance being transcribed isn't lost.
+struct Engine {
+    card: Option<crate::neural::speech::Speech>,
+    cpu: Option<EngineCpu>,
+    weights: PathBuf,
+    config: String,
+    last_mel: Option<(Vec<f32>, usize, usize)>,
+}
+
+fn out_of_memory(e: &anyhow::Error) -> bool {
+    format!("{e:#}").to_lowercase().contains("out of memory")
+}
+
+impl Engine {
+    fn new(card: crate::neural::speech::Speech, weights: PathBuf, config: String) -> Engine {
+        Engine { card: Some(card), cpu: None, weights, config, last_mel: None }
+    }
+
+    /// The card's result, or the processor from now on when the card ran out of memory.
+    fn on_card<T>(&mut self, run: impl FnOnce(&mut crate::neural::speech::Speech) -> Result<T>) -> Result<Option<T>> {
+        let Some(card) = self.card.as_mut() else { return Ok(None) };
+        let out = run(card);
+        let full = card.out_of_memory();
+        match out {
+            Ok(v) if !full => Ok(Some(v)),
+            Err(e) if !full && !out_of_memory(&e) => Err(e),
+            _ => {
+                self.to_processor()?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn to_processor(&mut self) -> Result<()> {
+        crate::logs::append("speech", "the graphics card ran out of memory: speech moves to the processor");
+        self.card = None;
+        let t = crate::neural::speech::Tensors::read(&self.weights)?;
+        let shape = crate::neural::speech::Shape::from_config(&self.config)?;
+        let tanh = std::env::var("PANORAM_SPEECH_GELU").as_deref() != Ok("erf");
+        let mut cpu = EngineCpu(crate::neural::speech_cpu::SpeechCpu::new(&t, shape, tanh)?);
+        if let Some((mel, stride, frames)) = &self.last_mel {
+            cpu.encode(mel, *stride, *frames)?;
+        }
+        self.cpu = Some(cpu);
+        crate::about::set_speech("the processor".to_string());
+        Ok(())
+    }
+
+    fn cpu(&mut self) -> Result<&mut EngineCpu> {
+        self.cpu.as_mut().ok_or_else(|| anyhow!("speech isn't loaded"))
+    }
+}
 
 impl Backend for Engine {
     fn encode(&mut self, mel: &[f32], stride: usize, frames: usize) -> Result<()> {
-        self.0.encode(mel, stride, frames)
+        self.last_mel = Some((mel.to_vec(), stride, frames));
+        match self.on_card(|c| c.encode(mel, stride, frames))? {
+            Some(()) => Ok(()),
+            // to_processor encoded it there already, when it moved now.
+            None if self.cpu.as_ref().is_some() => self.cpu()?.encode(mel, stride, frames),
+            None => Err(anyhow!("speech isn't loaded")),
+        }
     }
 
     fn step(&mut self, tokens: &[u32], from: usize, rows: usize) -> Result<Vec<Vec<f32>>> {
-        self.0.step(tokens, from, rows)
+        match self.on_card(|c| c.step(tokens, from, rows))? {
+            Some(v) => Ok(v),
+            None => self.cpu()?.step(tokens, from, rows),
+        }
     }
 
     fn features(&mut self) -> Result<Vec<f32>> {
-        self.0.features()
+        match self.on_card(|c| c.features())? {
+            Some(v) => Ok(v),
+            None => self.cpu()?.features(),
+        }
     }
 
     fn place(&self) -> String {
-        self.0.adapter.clone()
+        match &self.card {
+            Some(c) => c.adapter.clone(),
+            None => "the processor".into(),
+        }
     }
 
     fn next(&mut self, tokens: &[u32], from: usize, suppress: &[f32]) -> Result<u32> {
@@ -181,11 +249,14 @@ impl Backend for Engine {
             let scores = self.step(tokens, from, 1)?;
             return Ok(best_token(&scores[0], suppress));
         }
-        self.0.next(tokens, from, suppress)
+        match self.on_card(|c| c.next(tokens, from, suppress))? {
+            Some(t) => Ok(t),
+            None => self.cpu()?.next(tokens, from, suppress),
+        }
     }
 
     fn awake(&mut self) -> Option<crate::neural::awake::Awake> {
-        self.0.awake()
+        self.card.as_mut().and_then(|c| c.awake())
     }
 }
 
@@ -486,7 +557,7 @@ impl Stt {
             Runner::Engine => {
                 let t = crate::neural::speech::Tensors::read(&weights)?;
                 let shape = crate::neural::speech::Shape::from_config(&config_text)?;
-                Box::new(Engine(crate::neural::speech::Speech::new(&t, shape)?))
+                Box::new(Engine::new(crate::neural::speech::Speech::new(&t, shape)?, weights.clone(), config_text.clone()))
             }
             Runner::EngineCpu => {
                 let t = crate::neural::speech::Tensors::read(&weights)?;

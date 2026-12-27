@@ -68,9 +68,25 @@ fn luhn_ok(m: &str) -> bool {
     (13..=19).contains(&d.len()) && sum % 10 == 0
 }
 
+/// Digits in one of Panoram's own id formats, which aren't card numbers whatever the Luhn check
+/// says: a time stamp `YYYYMMDD-HHMMSS`, as recording ids start ("20261223-184829-visual-studio-code"
+/// was written to the log as "[card]-visual-studio-code", Dec 23, 2026).
+fn known_id(m: &str) -> bool {
+    static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$").unwrap());
+    STAMP.captures(m).is_some_and(|c| {
+        let n = |i: usize| c[i].parse::<u32>().unwrap_or(99);
+        (1..=12).contains(&n(2)) && (1..=31).contains(&n(3)) && n(4) < 24 && n(5) < 60 && n(6) < 60
+    })
+}
+
+/// A card number: passes the Luhn check and isn't one of Panoram's own ids ([`known_id`]).
+fn is_card(m: &str) -> bool {
+    luhn_ok(m) && !known_id(m)
+}
+
 /// Whether the text holds a payment card number (it passes the Luhn check).
 pub fn card_number(text: &str) -> bool {
-    CARD.find_iter(text).any(|m| luhn_ok(m.as_str()))
+    CARD.find_iter(text).any(|m| is_card(m.as_str()))
 }
 
 /// A one-time code or PIN said to be one: "code 482913", "your verification code is 482 913",
@@ -85,7 +101,7 @@ static PASSWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:passwo
 /// codes and PINs, and passwords written after "password:". For anything written or sent.
 pub fn text(s: &str) -> String {
     let s = crate::logs::scrub(s);
-    let s = CARD.replace_all(&s, |c: &regex::Captures| if luhn_ok(&c[0]) { "[card]".to_string() } else { c[0].to_string() });
+    let s = CARD.replace_all(&s, |c: &regex::Captures| if is_card(&c[0]) { "[card]".to_string() } else { c[0].to_string() });
     let s = CODE.replace_all(&s, |c: &regex::Captures| c[0].replace(&c[1], "[code]"));
     let s = PASSWORD.replace_all(&s, |c: &regex::Captures| c[0].replace(&c[1], "[password]"));
     s.into_owned()
@@ -203,6 +219,17 @@ pub fn picture_with(img: &mut RgbaImage, origin: (i32, i32), scale: f64, boxes: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recording's id starts with a time stamp that can pass the Luhn check: it stays as it is,
+    /// while a card number with the same digits grouped as cards are is still taken out.
+    #[test]
+    fn recording_ids_arent_card_numbers() {
+        assert!(luhn_ok("20261223-184809"), "the example has to pass the Luhn check");
+        assert_eq!(text("thinned 20261223-184809-visual-studio-code: 201 frames"), "thinned 20261223-184809-visual-studio-code: 201 frames");
+        assert!(!card_number("20261223-184809-windows-terminal-host"));
+        assert_eq!(text("card 4111 1111 1111 1111"), "card [card]");
+        assert!(card_number("4111-1111-1111-1111"));
+    }
 
     #[test]
     fn takes_secrets_out_of_text() {

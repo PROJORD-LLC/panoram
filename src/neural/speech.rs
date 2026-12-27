@@ -162,6 +162,8 @@ struct Call {
 }
 
 pub struct Speech {
+    /// The card ran out of memory since this was set up: its results can't be trusted.
+    out_of_memory: std::sync::Arc<std::sync::atomic::AtomicBool>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub adapter: String,
@@ -645,8 +647,18 @@ impl Speech {
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         }))?;
-        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| crate::logs::append("speech", &format!("graphics card: {e}"))));
+        // The card running out of memory is noted, and speech moves to the processor (whisper.rs
+        // `Engine`): it ran out twice on Dec 26, 2026 and went on on the card.
+        let out_of_memory = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let oom = out_of_memory.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| {
+            if matches!(e, wgpu::Error::OutOfMemory { .. }) {
+                oom.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            crate::logs::append("speech", &format!("graphics card: {e}"))
+        }));
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("panoram-speech"),
             source: wgpu::ShaderSource::Wgsl(SHADERS.into()),
@@ -776,6 +788,7 @@ impl Speech {
             use_awake: info.device_type == wgpu::DeviceType::DiscreteGpu,
             chosen: 0,
             frames_out: 0,
+            out_of_memory,
         };
         // A remembered verdict's choices: "card mv=<threads> big=<rows>".
         let setting = |name: &str| -> Option<u32> {
@@ -788,6 +801,9 @@ impl Speech {
             s.big_rows = rows;
         }
         s.upload(t)?;
+        if let Some(e) = pollster::block_on(memory.pop()) {
+            bail!("graphics card: {e}");
+        }
         if let Some(e) = pollster::block_on(scope.pop()) {
             bail!("graphics card: {e}");
         }
@@ -1385,6 +1401,11 @@ impl Speech {
             eprintln!("  {ms:.3} ms  {count}x {k}");
         }
         Ok(())
+    }
+
+    /// The card ran out of memory since this was set up.
+    pub fn out_of_memory(&self) -> bool {
+        self.out_of_memory.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Encodes `frames` columns of a log-mel spectrogram (rows of `stride` numbers, one row per

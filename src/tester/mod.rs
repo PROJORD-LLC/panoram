@@ -179,6 +179,11 @@ static SHUT_DONE: AtomicBool = AtomicBool::new(false);
 /// A clip was just finished: upload it now.
 static UPLOAD_NOW: crate::waits::Signal = crate::waits::Signal::new();
 
+/// Projord confirmed the app's agreement (agreement.rs): clips held back for it go up now.
+pub fn agreement_confirmed() {
+    UPLOAD_NOW.notify();
+}
+
 /// Called as Panoram closes: waits (up to two seconds) for the clip being recorded to be finished.
 pub fn shutdown() {
     if !STARTED.load(Ordering::Relaxed) {

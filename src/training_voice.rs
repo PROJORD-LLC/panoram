@@ -127,6 +127,10 @@ pub fn ask(text: &str) -> Option<Ask> {
 /// [`take_join_request`]). The agreement stays the exact spoken "I agree" to that notice.
 pub const TOOL: &str = "join_training";
 
+/// The main model's way to answer "am I in the Training Program, how much is recorded": the
+/// read-only facts [`status`] gives, from the tester's own state (brain.rs).
+pub const STATUS_TOOL: &str = "training_status";
+
 /// Descriptions steer the model, so they aren't written here.
 pub const UNWRITTEN: &str = "(description not written yet)";
 

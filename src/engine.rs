@@ -598,7 +598,7 @@ fn controller(
         // it, and all the words go on as one request. A stop phrase never gets here: the stop gate
         // above took it, and it stops every lane.
         let joins = match (&open, &replayed) {
-            (Some(o), None) => crate::give_way::next(o, &raw, heard_mine, was_speaking),
+            (Some(o), None) => crate::give_way::next(o, &raw, heard_mine, was_speaking, &echo),
             _ => crate::give_way::Next::Own,
         };
         let raw = match joins {
@@ -789,18 +789,24 @@ fn controller(
                 // its answer is read before the task does or says anything (router::Gate). Any
                 // other guess gives Projord's router router::DEADLINE; without one (not English,
                 // or no model), it's waited for.
+                // An answer to Pano's own open question goes to Pano whatever Projord's router makes
+                // of it (below), so a command guessed for it starts with no router beside it to
+                // drop it: "Game.", the answer to "Where on the screen, a chest, the furnace, or
+                // elsewhere?", was dropped that way (Dec 27, 2026).
                 let guess = judged.and_then(|j| j.guess().map(|g| (j, g)));
-                let answer = match guess {
+                let back = match guess {
                     Some((j, crate::local_router::Guess::Command)) => {
-                        let words = crate::local_router::word_count(&text);
-                        let words_ok = crate::local_router::after_ignore(Some(&j), words, &heard_sig) == crate::local_router::Step::Light;
-                        gate = Some(router::Gate::start(words_ok, move || ask().0.ok().map(|r| r.intent)));
+                        if answer.is_none() {
+                            let words = crate::local_router::word_count(&text);
+                            let words_ok = crate::local_router::after_ignore(Some(&j), words, &heard_sig) == crate::local_router::Step::Light;
+                            gate = Some(router::Gate::start(words_ok, move || ask().0.ok().map(|r| r.intent)));
+                        }
                         None
                     }
                     Some(_) => router::within(router::DEADLINE, ask),
                     None => Some(ask()),
                 };
-                match (answer, guess) {
+                match (back, guess) {
                     (Some((r, by)), _) => {
                         crate::llm::set_simple_answered_by(by.clone());
                         router_by = by;
@@ -837,6 +843,12 @@ fn controller(
                 guess_name(j.guess()),
                 j.best.1 * 100.0,
                 if new_topic { ", a new topic" } else { "" }
+            ));
+        } else if let (Some(j), Some(q)) = (guessed, &answer) {
+            ui.trace(format!(
+                "went with this computer's guess at once ({}, {:.0}% sure): the answer to \"{q}\"",
+                guess_name(j.guess()),
+                j.best.1 * 100.0
             ));
         } else if let Some(j) = guessed {
             ui.trace(format!(
@@ -1461,6 +1473,7 @@ fn base_command(ui: &UiHandle, text: &str, say: &dyn Fn(&str)) -> bool {
             c => c,
         };
         ui.captions().command(cmd);
+        crate::truth::moved_self();
         ui.log(format!("Bar: {cmd:?}"));
         return true;
     }

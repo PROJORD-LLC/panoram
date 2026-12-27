@@ -1108,6 +1108,7 @@ impl App {
                     name::set(Some(&n));
                 }
             }
+            ("home_place", Value::String(p)) => crate::profile::set_home_place(p),
             ("language", Value::String(code)) => {
                 let Some(l) = lang::by_code(code) else { return };
                 let change = settings::Change::Language(l.code);

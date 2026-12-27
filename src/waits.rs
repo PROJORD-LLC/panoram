@@ -175,7 +175,7 @@ mod tests {
         ("tester/os/windows.rs", "watch_focus", "backup check of the field with the keyboard every 250 ms, beside the focus hooks"),
         ("tester/record.rs", "record_loop", "paces captures at the monitor's rate (or a slower look when idle); retries input or a clip after 5 s"),
         ("tester/upload.rs", "dry_run", "tool run only by hand (--tester-dry): waits up to 120 s for clips to finish sealing"),
-        ("tester/upload.rs", "upload_loop", "waits for UPLOAD_NOW (a clip sealed, sentences kept, terms agreed); the timeout retries a failed or held-back upload after 30 s, or prunes sent clips after 30 minutes"),
+        ("tester/upload.rs", "upload_loop", "waits for UPLOAD_NOW (a clip sealed, sentences kept, terms agreed, Projord confirming the agreement); the timeout retries a failed upload after 30 s, or prunes sent clips after 30 minutes"),
         ("touch.rs", "keep_cursor", "Windows parks the cursor a few ms after a gesture: watches 200 ms for that, then puts the cursor back"),
         ("touch.rs", "pen_taps", "paces pen hover, down and up so the target program sees each tap"),
         ("touch.rs", "post_scroll", "paces posted wheel messages 20 ms apart so the window sees each notch"),

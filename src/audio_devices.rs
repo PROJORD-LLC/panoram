@@ -285,7 +285,10 @@ pub fn hold<T: 'static>(name: &'static str, on: On, open: impl FnMut(&Lost) -> R
     let s = stop.clone();
     std::thread::Builder::new()
         .name(format!("{name} audio"))
-        .spawn(move || keep(name, on, open, &s, tx))
+        .spawn(move || {
+            audio_thread();
+            keep(name, on, open, &s, tx)
+        })
         .map_err(|e| format!("couldn't start ({e})"))?;
     rx.recv().unwrap_or_else(|_| Err("it stopped while opening".into()))?;
     Ok(Held { stop })
@@ -294,6 +297,7 @@ pub fn hold<T: 'static>(name: &'static str, on: On, open: impl FnMut(&Lost) -> R
 fn keep<T>(name: &str, on: On, mut open: impl FnMut(&Lost) -> Result<T, String>, stop: &AtomicBool, first: std::sync::mpsc::SyncSender<Result<(), String>>) {
     let mut first = Some(first);
     let mut failed_at = None;
+    let mut retried = false;
     // Until the device changes, the stream loses it, it's let go, or `until` (DEVICES).
     let wait_while = |until: Option<Instant>, at: u64, lost: &AtomicBool| {
         let moved = || stop.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst) || changes(on) != at;
@@ -325,6 +329,15 @@ fn keep<T>(name: &str, on: On, mut open: impl FnMut(&Lost) -> Result<T, String>,
             }
             Err(e) => {
                 if let Some(f) = first.take() {
+                    // Windows' audio refusing over the thread's COM mode was passing, every time
+                    // it was seen (Dec 22 to 24, 2026): tried once more before it's an error.
+                    if changed_mode(&e) && !retried {
+                        retried = true;
+                        first = Some(f);
+                        crate::logs::append("audio", &format!("{name}: {e}; trying again"));
+                        wait_while(Some(Instant::now() + RETRY), at, &lost);
+                        continue;
+                    }
                     let _ = f.send(Err(e));
                     return;
                 }
@@ -336,6 +349,23 @@ fn keep<T>(name: &str, on: On, mut open: impl FnMut(&Lost) -> Result<T, String>,
             }
         }
     }
+}
+
+/// Readies a thread that opens audio devices: on Windows it joins COM's multithreaded apartment
+/// first, the one Panoram's device notices use (`notice::start`), so the audio library's own
+/// setup finds the mode already set (which it accepts) instead of setting another. "Cannot change
+/// thread mode after it is set" stopped the microphone, the name listener and a ring (Dec 22
+/// to 24, 2026).
+pub fn audio_thread() {
+    #[cfg(windows)]
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+}
+
+/// Windows' RPC_E_CHANGED_MODE, as the audio library words its errors.
+pub(crate) fn changed_mode(e: &str) -> bool {
+    e.contains("-2147417850") || e.contains("Cannot change thread mode")
 }
 
 /// Every input device (on Linux, the speakers' monitor is one: playback.rs).
@@ -350,6 +380,13 @@ pub fn inputs() -> Vec<cpal::Device> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Windows' "Cannot change thread mode" is told from other errors as the audio library words it.
+    #[test]
+    fn knows_the_com_mode_error() {
+        assert!(super::changed_mode("Failed to get audio client: Cannot change thread mode after it is set. (os error -2147417850)"));
+        assert!(!super::changed_mode("no microphone found"));
+    }
 
     /// Under tests there's no device to open.
     #[test]

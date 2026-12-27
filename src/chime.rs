@@ -363,6 +363,7 @@ pub fn ring() {
         stop_ring();
     });
     let _ = std::thread::Builder::new().name("timer-ring".into()).spawn(|| {
+        crate::audio_devices::audio_thread();
         // On the speakers in use, moving with them, until it's stopped. Speakers that won't open
         // (in the middle of a switch) are tried again for a few seconds.
         let mut failing: Option<std::time::Instant> = None;

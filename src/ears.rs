@@ -128,6 +128,43 @@ pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
         * 30
 }
 
+/// How long a stretch of a spoken word stays loud, at the least: a syllable's vowel holds near
+/// its loudest for well over this, while a click or a tap is loud for a frame or two and then
+/// falls away.
+const SUSTAINED_MS: usize = 60;
+
+/// The longest stretch of the sound that stays loud, in ms, by 10 ms frames: near its loudest
+/// frame (within 12 dB, as a vowel holds; a room's ringing after a click falls further) and
+/// clearly over the quiet around it (twice the quietest tenth's level).
+/// Measured on the sound itself, whatever words it came out as: mouse clicks heard as "Click."
+/// and taps heard as "Touch." passed every check on the words and their pitch (a click's ringing
+/// measured "voiced 300 ms"; Dec 23 and 27, 2026).
+pub(crate) fn sustained_ms(pcm16: &[f32]) -> usize {
+    const FRAME: usize = 160;
+    let rms: Vec<f32> = pcm16.chunks_exact(FRAME).map(|f| (f.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt()).collect();
+    if rms.is_empty() {
+        return 0;
+    }
+    let peak = rms.iter().copied().fold(0.0f32, f32::max);
+    let mut sorted = rms.clone();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[sorted.len() / 10];
+    let loud = (peak * 0.25).max(floor * 2.0).max(0.002);
+    let (mut run, mut best) = (0usize, 0usize);
+    for r in rms {
+        run = if r >= loud { run + 1 } else { 0 };
+        best = best.max(run);
+    }
+    best * 10
+}
+
+/// A sound with no stretch that stays loud as a spoken word's does ([`SUSTAINED_MS`]): a click,
+/// a tap or a thud, whatever words it came out as. Never a stop: a noise heard as "Stop." can only
+/// stop something, and a real one must never be dropped.
+pub(crate) fn impulsive(pcm16: &[f32], heard: &str) -> bool {
+    !crate::router::is_stop_phrase(heard) && sustained_ms(pcm16) < SUSTAINED_MS
+}
+
 /// Whether what Whisper heard is a sound rather than words. Its "no speech" rating decides,
 /// except when the words are the start of its prompt ("Open Chrome.", "Click."): a tap on the mic
 /// comes out as those with a high rating, and so, now and then, may someone really saying them
@@ -137,6 +174,9 @@ pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
 /// A longer copy of the prompt ([`whisper::repeats_prompt`]) is heard again that way even when
 /// rated as speech, since noise rated 0.47 once came out as a whole sentence of it.
 pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32) -> bool {
+    if impulsive(pcm16, heard) {
+        return true;
+    }
     if no_speech < NO_SPEECH_MAX && !doubtful_prompt_words(heard, no_speech) {
         return whisper::repeats_prompt(heard) && !heard_again_same(stt, pcm16, heard);
     }
@@ -598,6 +638,15 @@ fn run(
             && TAKE_DOUBTFUL.load(Ordering::Relaxed);
         if let Ok(raw) = &heard {
             let rated_sound = no_speech >= NO_SPEECH_MAX && !doubtful;
+            if !raw.trim().is_empty() && impulsive(&pcm16, raw) {
+                settle(false, "not speech");
+                ui.log(format!(
+                    "Ignored a sound that wasn't speech (it came out as \"{}\"; loud for {} ms at most)",
+                    raw.trim(),
+                    sustained_ms(&pcm16)
+                ));
+                return true;
+            }
             if check_as_sound(raw, no_speech, rated_sound) {
                 // Only how long it had a voice's pitch, to tell a tap from quick words later.
                 let voiced = voiced_ms(&pcm16);
@@ -1173,6 +1222,55 @@ mod tests {
         let mut click = vec![0.0f32; 8000];
         click[100..140].iter_mut().for_each(|x| *x = 0.9);
         assert!(super::voiced_ms(&click) < super::PROMPT_WORDS_VOICED_MS);
+    }
+
+    /// A click, a double click and a tap with a room's ringing after them are sounds; a short word
+    /// ("No.", a vowel held 120 ms between quiet), a word under a steady hum and longer speech
+    /// aren't, and a stop is never dropped.
+    #[test]
+    fn a_click_is_told_from_a_word_by_its_sound() {
+        let r = 16_000.0;
+        let mut seed = 777u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as f32 / 32768.0 - 1.0
+        };
+        let quiet = |n: usize, noise: &mut dyn FnMut() -> f32| (0..n).map(|_| 0.001 * noise()).collect::<Vec<f32>>();
+        // A click: a sharp burst falling away fast, with a faint ringing (a room) after it.
+        let click_at = |pcm: &mut Vec<f32>, at: usize, noise: &mut dyn FnMut() -> f32| {
+            for i in 0..4000.min(pcm.len() - at) {
+                let t = i as f32 / r;
+                pcm[at + i] += 0.6 * (-t / 0.003).exp() * noise() + 0.03 * (-t / 0.08).exp() * (2.0 * std::f32::consts::PI * 900.0 * t).sin();
+            }
+        };
+        let mut click = quiet(9600, &mut noise);
+        click_at(&mut click, 3000, &mut noise);
+        assert!(impulsive(&click, "Click."), "a click: {} ms", sustained_ms(&click));
+        let mut double = quiet(9600, &mut noise);
+        click_at(&mut double, 3000, &mut noise);
+        click_at(&mut double, 4600, &mut noise);
+        assert!(impulsive(&double, "Touch."), "a double click: {} ms", sustained_ms(&double));
+        // A short word: a voiced vowel rising and falling over 120 ms.
+        let word = |pcm: &mut Vec<f32>, at: usize, ms: usize, level: f32| {
+            let n = 16 * ms;
+            for i in 0..n {
+                let t = i as f32 / r;
+                let env = (std::f32::consts::PI * i as f32 / n as f32).sin().powf(0.5);
+                pcm[at + i] += level * env * ((2.0 * std::f32::consts::PI * 140.0 * t).sin() + 0.5 * (2.0 * std::f32::consts::PI * 280.0 * t).sin());
+            }
+        };
+        let mut no = quiet(9600, &mut noise);
+        word(&mut no, 3000, 120, 0.1);
+        assert!(!impulsive(&no, "No."), "a short word: {} ms", sustained_ms(&no));
+        let mut hum: Vec<f32> = (0..9600).map(|i| 0.02 * (2.0 * std::f32::consts::PI * 60.0 * i as f32 / r).sin()).collect();
+        word(&mut hum, 3000, 150, 0.15);
+        assert!(!impulsive(&hum, "Yes."), "a word under a hum: {} ms", sustained_ms(&hum));
+        let mut said = quiet(16000, &mut noise);
+        word(&mut said, 2000, 300, 0.1);
+        word(&mut said, 7000, 250, 0.08);
+        click_at(&mut said, 12000, &mut noise);
+        assert!(!impulsive(&said, "Click the plot."), "words and a click: {} ms", sustained_ms(&said));
+        assert!(!impulsive(&click, "Stop."), "a stop is never dropped as a sound");
     }
 
     /// The owner's logs, Dec 23, 2026: mouse clicks heard as "Click.", "Open.", "Switch." with

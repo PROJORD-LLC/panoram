@@ -282,6 +282,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         // Joining the Training Program (training_voice.rs): Panoram then shows and says the
         // notice itself. Its description is the open model's.
         (crate::training_voice::TOOL, crate::training_voice::UNWRITTEN.into(), crate::training_voice::schema()),
+        // How training is going (training_voice.rs status): read-only. Its description is the
+        // open model's.
+        (crate::training_voice::STATUS_TOOL, crate::training_voice::UNWRITTEN.into(), crate::training_voice::schema()),
         // Exact maths on the computer (exact/algebra): its description is the open model's.
         (crate::exact::algebra::tool::TOOL, crate::exact::algebra::tool::UNWRITTEN.into(), crate::exact::algebra::tool::schema()),
         // Maths read off the screen exactly (maths_reader/): its description is the open model's.

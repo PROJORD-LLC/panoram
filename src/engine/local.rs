@@ -802,6 +802,7 @@ fn bar(l: &mut Local, s: &Said) -> Option<Flow> {
         c => c,
     };
     l.ui.captions().command(cmd);
+    crate::truth::moved_self();
     l.ui.log(format!("Bar: {cmd:?}"));
     l.keep(raw);
     DONE

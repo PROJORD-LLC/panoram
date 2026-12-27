@@ -244,6 +244,20 @@ pub fn signals(s: &crate::local_router::Signals) {
     if let Ok(mut g) = SIGNALS.lock() {
         *g = Some((Instant::now(), Signals::of(s)));
     }
+    if let Ok(mut t) = TALKED_OVER.lock() {
+        *t = s.talked_over.then(Instant::now);
+    }
+}
+
+/// The sentence being handled stopped Pano's voice (local_router.rs `Signals::talked_over`), and
+/// when that was known. By the time the sentence is decided Pano has gone quiet, so its voice
+/// being heard then never showed the reply was cut off: no said turn carried a reaction.
+static TALKED_OVER: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether the sentence being handled was said over Pano's voice: still speaking, or stopped by it.
+fn over_pano(speaking_now: bool) -> bool {
+    let stopped = TALKED_OVER.lock().ok().and_then(|mut t| t.take()).is_some_and(|at| at.elapsed() < Duration::from_secs(30));
+    speaking_now || stopped
 }
 
 #[derive(Clone, Debug)]
@@ -319,7 +333,7 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     let routed = ROUTED.lock().ok().and_then(|mut r| r.take()).filter(|r| r.at.elapsed() < Duration::from_secs(30));
     let heard = HEARD.lock().ok().and_then(|mut h| h.take());
     let signals = SIGNALS.lock().ok().and_then(|mut g| g.take()).filter(|(at, _)| at.elapsed() < Duration::from_secs(30)).map(|(_, s)| s);
-    let speaking = crate::voice::speaking_now();
+    let speaking = over_pano(crate::voice::speaking_now());
     // Pano learns the person's tone from how they react to its replies, whether or not they're in
     // the Training Program (tone.rs).
     crate::tone::heard(text, speaking);
@@ -364,7 +378,7 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
 /// Notes on `prev` what the sentence `now` said right after its reply shows. `speaking`: Pano's
 /// voice was still going when `now` was heard. The first reaction found stays.
 fn react(prev: &mut Said, now: &str, speaking: bool) {
-    if !prev.replied || prev.reaction.is_some() {
+    if !(prev.replied || prev.task_reply.is_some()) || prev.reaction.is_some() {
         return;
     }
     let r = if prev.corrected_by.is_some() {
@@ -437,7 +451,13 @@ pub fn task(id: Option<u64>, task_id: u64) {
 /// may be trained on (checked when the recording is made).
 pub fn task_reply(id: Option<u64>, summary: &str) {
     if let Some(id) = id {
-        with_said(id, |s| s.task_reply = Some(summary.to_string()));
+        // Replied from now on: what's said next is a reaction to it (react, mark_ignored), though
+        // the reply is written in only when the sentence is kept (finish_tasks). Before, a task's
+        // reply counted only then, so no task sentence ever got a reaction.
+        with_said(id, |s| {
+            s.task_reply = Some(summary.to_string());
+            s.asked = summary.trim_end().ends_with('?');
+        });
     }
 }
 
@@ -1047,6 +1067,27 @@ mod tests {
         assert_eq!(ended_as("stopped", 1, false), Some("said_no"));
         assert_eq!(ended_as("taken_over", 0, false), Some("took_over"));
         assert_eq!(ended_as("too_many_steps", 0, false), Some("error"));
+    }
+
+    /// A task's reply counts as a reply as soon as the task gives it, so what's said next reacts
+    /// to it; a sentence said over Pano's voice that stopped it reacts as cutting it off, though
+    /// Pano is quiet by the time it's decided.
+    #[test]
+    fn reactions_follow_task_replies_and_talk_over() {
+        let mut task = make("open the downloads folder", None, "command", None, &Front::Panoram, false, 1_766_400_000_000);
+        task.task_reply = Some("Opened it. Anything else?".into());
+        react(&mut task, "haha", false);
+        assert_eq!(task.reaction.as_deref(), Some(crate::tone::Reaction::Laughed.tag()));
+        let mut quiet = make("what's the weather", None, "question", None, &Front::Panoram, false, 1_766_400_005_000);
+        quiet.replied = true;
+        *TALKED_OVER.lock().unwrap() = Some(Instant::now());
+        let over = over_pano(false);
+        react(&mut quiet, "no, tomorrow's", over);
+        assert_eq!(quiet.reaction.as_deref(), Some(crate::tone::Reaction::CutOff.tag()));
+        assert!(!over_pano(false), "taken once");
+        let mut none = make("hi", None, "chat", None, &Front::Panoram, false, 1_766_400_009_000);
+        react(&mut none, "haha", false);
+        assert_eq!(none.reaction, None, "no reply yet, nothing to react to");
     }
 
     /// The sentences waiting are on the disk as they stand, sealed, and rewritten as they change;

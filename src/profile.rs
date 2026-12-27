@@ -47,6 +47,10 @@ struct Stored {
     /// What the user renamed Pano to (name.rs); empty while it's Pano.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pano_name: String,
+    /// The place the person said they live ("Paris, Texas"): the weather's place when none
+    /// is named and the system gives no location. Also kept in the account (account_settings.rs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    home_place: String,
     /// Safe listening was turned off (safe_listening/); it's on unless this is set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     safe_listening_off: bool,
@@ -118,6 +122,20 @@ pub fn set_safe_listening_off(off: bool) {
 
 pub fn set_pano_name(name: Option<&str>) {
     with(|s| s.pano_name = name.unwrap_or_default().to_string(), true);
+}
+
+/// Longest home place kept, in characters.
+pub const HOME_PLACE_MAX: usize = 80;
+
+/// Where the person said they live, if they did.
+pub fn home_place() -> Option<String> {
+    with(|s| (!s.home_place.is_empty()).then(|| s.home_place.clone()), false)
+}
+
+/// Keeps where the person lives (empty forgets it), spaces tidied, up to [`HOME_PLACE_MAX`].
+pub fn set_home_place(place: &str) {
+    let tidy: String = place.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(HOME_PLACE_MAX).collect();
+    with(|s| s.home_place = tidy, true);
 }
 
 pub fn name_asked() -> bool {

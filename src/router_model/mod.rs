@@ -1,12 +1,11 @@
 //! Projord's router model on this computer, run in-process on the processor ([`layers`]).
-//! During setup it reads what was said at the name step: Panoram scores each label the step allows and takes the most likely, with its
-//! probability, and a name is read only from words that were heard ([`Model::read_name`]). It never
-//! writes what Pano says.
+//! It routes: Panoram scores each label a request allows and takes the most likely, with its
+//! probability ([`Runner::best_label`]). Setup no longer asks it; its name reader
+//! ([`Runner::read_name`]) stays for evaluation. It never writes what Pano says.
 //!
 //! It's used only when a released version's SHA-256 is [`RELEASE`]'s, or when
-//! `PANORAM_ROUTER_MODEL` names a file for evaluation; otherwise setup runs as before
-//! (setup_model.rs). The file comes from Projord's server with the first download and in the full
-//! build (bundle.rs), so setup works offline.
+//! `PANORAM_ROUTER_MODEL` names a file for evaluation. The file comes from Projord's server with
+//! the first download and in the full build (bundle.rs).
 
 pub mod layers;
 #[cfg(test)]
@@ -458,6 +457,35 @@ mod tests {
         assert_eq!(word_starts("it's Sam"), vec![0, 5]);
         assert_eq!(chat(SYSTEM_NAME, " Jordan. "), "<|im_start|>system\nsetup\nstep: name<|im_end|>\n<|im_start|>user\nJordan.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
         assert_eq!(setup_system(Some("Jordan")), "setup\nstep: name_check\nchecking: Jordan");
+    }
+
+    /// The router model named by `PANORAM_ROUTER_MODEL`, routing the rows in `PANORAM_GRADE_ROWS`
+    /// (jsonl: set, system, user, want, the intent wanted): each row's most likely intent among
+    /// every intent the rows want. Prints `grade json: {"<set>":{"n":..,"right":..}}`. Skipped when
+    /// either is unset.
+    ///
+    /// `cargo test --profile quick router_model::tests::grade_routes -- --nocapture`
+    #[test]
+    fn grade_routes() {
+        let (Ok(model), Ok(rows)) = (std::env::var("PANORAM_ROUTER_MODEL"), std::env::var("PANORAM_GRADE_ROWS")) else { return };
+        let rows: Vec<serde_json::Value> =
+            std::fs::read_to_string(rows).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
+        let want = |r: &serde_json::Value| r["want"].as_str().unwrap_or("").to_string();
+        let mut labels: Vec<String> = rows.iter().map(want).filter(|w| !w.is_empty()).collect();
+        labels.sort();
+        labels.dedup();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let r = Runner::load(Path::new(&model)).unwrap();
+        let mut per: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+        for row in &rows {
+            let st = r.prompt(row["system"].as_str().unwrap_or(""), row["user"].as_str().unwrap_or("")).unwrap();
+            let (got, _) = r.best_label(&st, &labels).unwrap();
+            let e = per.entry(row["set"].as_str().unwrap_or("dev").to_string()).or_default();
+            e.0 += 1;
+            e.1 += (got == want(row)) as u32;
+        }
+        let json: serde_json::Map<String, serde_json::Value> = per.into_iter().map(|(set, (n, right))| (set, serde_json::json!({ "n": n, "right": right }))).collect();
+        println!("grade json: {}", serde_json::Value::Object(json));
     }
 
     /// Nothing is fetched or used without a release.

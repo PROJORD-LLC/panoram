@@ -171,6 +171,8 @@ struct Stats {
     done: Vec<crate::truth::Done>,
     /// The open windows when the task started.
     before: Vec<crate::desktop::Win>,
+    /// How many times Pano had moved itself on the screen when the task began (truth.rs).
+    self_moves: u64,
     /// The window ids the AI has been shown, with each window's app and title (focus_window
     /// takes only these), and how many ids it got wrong.
     windows: Vec<(u32, String)>,
@@ -358,7 +360,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     // Only the user's own words (never the AI's rewrite) can let a window be minimized or
     // maximized without asking.
     crate::screen_guard::set_user_words(&user_words(&handoff));
-    let mut stats = Stats { before: crate::desktop::snapshot(), ..Stats::default() };
+    let mut stats = Stats { before: crate::desktop::snapshot(), self_moves: crate::truth::self_moves(), ..Stats::default() };
     let began = std::time::Instant::now();
     let done = run_inner(ctx, &handoff, &mut stats);
     let seconds = began.elapsed().as_secs_f32();
@@ -722,8 +724,13 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // The reply checked against what was really done (truth.rs): a claim nothing backs
             // is replaced, and windows that closed are said.
             let summary = {
+                // Pano moved itself while the task ran (by voice, beside it): its own move.
+                let mut done = stats.done.clone();
+                if crate::truth::self_moves() != stats.self_moves {
+                    done.push(crate::truth::Done::Tool(crate::truth::MOVED_SELF.into()));
+                }
                 let record = crate::truth::Record {
-                    done: stats.done.clone(),
+                    done,
                     before: stats.before.clone(),
                     after: crate::desktop::snapshot(),
                     ended: std::time::Instant::now(),
@@ -1129,6 +1136,11 @@ fn execute_batch(
                 stats.done.push(crate::truth::Done::Tool(crate::training_voice::TOOL.into()));
                 Ok(note(&crate::training_voice::call()))
             }
+            // How training is going: facts only, nothing changes.
+            crate::training_voice::STATUS_TOOL => {
+                stats.done.push(crate::truth::Done::Tool(crate::training_voice::STATUS_TOOL.into()));
+                Ok(note(&crate::training_voice::status()))
+            }
             crate::safe_listening::TOOL => match crate::safe_listening::call(&call.input) {
                 Ok(line) => {
                     stats.done.push(crate::truth::Done::Tool(crate::safe_listening::TOOL.into()));
@@ -1209,6 +1221,7 @@ fn execute_batch(
             },
             "keep_going" => {
                 plan.ongoing = true;
+                stats.done.push(crate::truth::Done::Tool(call.action.clone()));
                 ctx.ui.log("Ongoing: no step limit until you tell me to stop.");
                 Ok(note("Ongoing mode is on. Keep acting turn after turn; don't finish until the user says stop."))
             }
@@ -1225,6 +1238,7 @@ fn execute_batch(
                         ctx.ui.log(format!("Player: {}", orders.describe()));
                         ctx.ui.status("Playing · stop me anytime");
                         stats.actions += 1;
+                        stats.done.push(crate::truth::Done::Tool(call.action.clone()));
                         p.set(orders);
                         let rep = p.report(&ctx.cancel);
                         ctx.ui.trace(format!("player: {}", rep.text));
@@ -1266,6 +1280,9 @@ fn execute_batch(
             name if crate::connectors::TOOL_NAMES.contains(&name) => match crate::connectors::run_tool(name, &call.input, &ctx.ui, &ctx.speak) {
                 Ok(o) => {
                     stats.actions += 1;
+                    if !o.is_error {
+                        stats.done.push(crate::truth::Done::Tool(name.to_string()));
+                    }
                     Ok(ToolOut { text: o.text, images: vec![], is_error: o.is_error })
                 }
                 // Held for the user's yes and not done: handled below like a held click.
@@ -1489,6 +1506,7 @@ fn done_of(a: &Action, size: (u32, u32), windows: &[(u32, String)]) -> Option<cr
         Action::Click { count, at, .. } => Done::Click { count: *count, at: *at, size },
         Action::MouseDown => Done::Click { count: 1, at: None, size },
         Action::Drag { .. } | Action::Draw { .. } => Done::Drag,
+        Action::MouseMove(_) => Done::Pointer,
         Action::Scroll { .. } => Done::Scroll,
         Action::Type(_) => Done::Type,
         Action::Key { combo, .. } | Action::HoldKey { combo, .. } => Done::Key(combo.iter().map(hands::key_label).collect::<Vec<_>>().join("+")),

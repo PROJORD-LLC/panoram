@@ -283,13 +283,17 @@ fn message_of(body: &str) -> String {
 }
 
 /// The request body: the place, trimmed, when one was named; with none, where this computer
-/// is (`here`, already rounded to about a kilometre), when its system gave it.
-pub fn request_body(args: &Value, here: impl FnOnce() -> Option<crate::location::Here>) -> Value {
+/// is (`here`, already rounded to about a kilometre), when its system gave it; else the place the
+/// person said they live (`home`, profile.rs), kept from when they said it. Only with none of
+/// these does Projord use the connection's approximate city, which can be a city they don't live in
+/// (Dec 26, 2026).
+pub fn request_body(args: &Value, here: impl FnOnce() -> Option<crate::location::Here>, home: impl FnOnce() -> Option<String>) -> Value {
+    let named = |p: &str| json!({ "place": p.chars().take(80).collect::<String>() });
     match args["place"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
-        Some(p) => json!({ "place": p.chars().take(80).collect::<String>() }),
+        Some(p) => named(p),
         None => match here() {
             Some(h) => json!({ "lat": h.lat, "lon": h.lon }),
-            None => json!({}),
+            None => home().filter(|p| !p.trim().is_empty()).map_or_else(|| json!({}), |p| named(p.trim())),
         },
     }
 }
@@ -298,7 +302,7 @@ pub fn request_body(args: &Value, here: impl FnOnce() -> Option<crate::location:
 /// not found, or the lookup couldn't be done.
 pub fn look_up(args: &Value) -> Result<Forecast> {
     crate::agreement::require()?;
-    let body = request_body(args, crate::location::here);
+    let body = request_body(args, crate::location::here, crate::profile::home_place);
     let t = std::time::Instant::now();
     let answer = crate::account::api(crate::account::Method::Post, "/api/weather", Some(&body))
         .timeout(TIMEOUT)
@@ -389,13 +393,27 @@ pub(crate) mod tests {
     #[test]
     fn only_the_place_is_sent() {
         let nowhere = || None;
+        let no_home = || None;
         let oshkosh = || Some(crate::location::Here { lat: 44.02, lon: -88.54 });
-        assert_eq!(request_body(&json!({ "place": "  Paris, Texas " }), nowhere), json!({ "place": "Paris, Texas" }));
-        assert_eq!(request_body(&json!({ "place": "" }), nowhere), json!({}));
-        assert_eq!(request_body(&json!({ "other": "x" }), nowhere), json!({}));
+        assert_eq!(request_body(&json!({ "place": "  Paris, Texas " }), nowhere, no_home), json!({ "place": "Paris, Texas" }));
+        assert_eq!(request_body(&json!({ "place": "" }), nowhere, no_home), json!({}));
+        assert_eq!(request_body(&json!({ "other": "x" }), nowhere, no_home), json!({}));
         // No place named: where the computer is, when its system says; a named place wins.
-        assert_eq!(request_body(&json!({}), oshkosh), json!({ "lat": 44.02, "lon": -88.54 }));
-        assert_eq!(request_body(&json!({ "place": "Paris" }), oshkosh), json!({ "place": "Paris" }));
+        assert_eq!(request_body(&json!({}), oshkosh, no_home), json!({ "lat": 44.02, "lon": -88.54 }));
+        assert_eq!(request_body(&json!({ "place": "Paris" }), oshkosh, no_home), json!({ "place": "Paris" }));
+    }
+
+    /// The place the person said they live is the weather's when none is named and the system
+    /// gives no location; a named place and the system's location still come first.
+    #[test]
+    fn the_home_place_stands_in_for_no_location() {
+        let nowhere = || None;
+        let home = || Some("Paris, Texas".to_string());
+        assert_eq!(request_body(&json!({}), nowhere, home), json!({ "place": "Paris, Texas" }));
+        assert_eq!(request_body(&json!({ "place": "Chicago" }), nowhere, home), json!({ "place": "Chicago" }));
+        let here = || Some(crate::location::Here { lat: 44.02, lon: -88.54 });
+        assert_eq!(request_body(&json!({}), here, home), json!({ "lat": 44.02, "lon": -88.54 }));
+        assert_eq!(request_body(&json!({}), nowhere, || Some("  ".to_string())), json!({}));
     }
 
     #[test]

@@ -587,15 +587,23 @@ pub(crate) fn log_said(text: &str) {
     // As it was said: the name filled in or left out, no raw tool output. A log that kept
     // "{name}" read as if Pano had said the marker (owner, Dec 26, 2026).
     let text = &no_raw_output(&crate::profile::fill(text));
-    // The same line can arrive with and without trailing spaces (the bubble's copy and the chat's).
+    // The same line can arrive in two copies, the bubble's and the chat's, that differ in spaces
+    // and punctuation (one with a dash where the other has a comma: Dec 26, 2026): they're the
+    // same line when their letters and digits are.
     let text = text.trim();
+    let key = said_key(text);
     if let Ok(mut last) = LAST.lock() {
-        if last.as_ref().is_some_and(|(t, at)| t == text && at.elapsed() < std::time::Duration::from_secs(10)) {
+        if last.as_ref().is_some_and(|(k, at)| *k == key && at.elapsed() < std::time::Duration::from_secs(10)) {
             return;
         }
-        *last = Some((text.to_string(), std::time::Instant::now()));
+        *last = Some((key, std::time::Instant::now()));
     }
     crate::logs::append("said", text);
+}
+
+/// A line's letters and digits, lowercased: two copies of one line match by it.
+fn said_key(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 fn append_log_file(kind: Kind, text: &str) {
@@ -803,6 +811,16 @@ mod tests {
     }
 
     use super::*;
+
+    /// The bubble's and the chat's copies of one line, one with a dash and one with a comma, are
+    /// the same line in the log (Dec 26, 2026).
+    #[test]
+    fn two_copies_of_a_line_are_one() {
+        let dash = "Got it\u{2014}you don't live in Chicago, sorry for the confusion.";
+        let comma = "Got it, you don\u{2019}t live in Chicago, sorry for the confusion. ";
+        assert_eq!(said_key(dash), said_key(comma));
+        assert_ne!(said_key(dash), said_key("Got it, you live in Chicago."));
+    }
 
     #[test]
     fn em_dashes_become_commas() {

@@ -51,7 +51,7 @@ pub enum Next {
 }
 
 /// Whether `said` (voice print `mine`) carries `open` on, while Pano is `speaking` or not.
-pub fn next(open: &Open, said: &str, mine: Option<bool>, speaking: bool) -> Next {
+pub fn next(open: &Open, said: &str, mine: Option<bool>, speaking: bool, echo: &Echo) -> Next {
     if !open.working(speaking) || said.trim().is_empty() {
         return Next::Own;
     }
@@ -59,7 +59,14 @@ pub fn next(open: &Open, said: &str, mine: Option<bool>, speaking: bool) -> Next
     if open.mine == Some(false) || mine == Some(false) || (open.mine.is_some() && mine.is_some() && open.mine != mine) {
         return Next::Own;
     }
-    if !crate::turn_wait::continues(open.spoke_until) {
+    // Carried on before Pano had begun to say anything back, after a silence this person's
+    // pauses carry a turn on through (turn_wait.rs `resumed_after`): the same request, however
+    // finished the first piece sounded, since no reply had begun. One sentence said in
+    // pieces while a guessed command started at once became a task per piece (Dec 26, 2026, "I'm not asking how do I crash." / "I'm asking." /
+    // "How do I make it?").
+    let before_reply = crate::turn_wait::resumed_after(open.spoke_until)
+        .is_some_and(|(at, paused_like)| paused_like && !echo.began_line_between(open.spoke_until, at));
+    if !before_reply && !crate::turn_wait::continues(open.spoke_until) {
         return Next::Own;
     }
     Next::Join(format!("{} {}", open.said.trim(), said.trim()))
@@ -116,7 +123,7 @@ mod tests {
         let lane = crate::lanes::open("Open my budget sheet.", cancel.clone());
         let mut first = Open::new("Open my budget sheet.", at, None);
         first.lane = Some(lane);
-        let next = next(&first, "And add March.", None, false);
+        let next = next(&first, "And add March.", None, false, &Echo::default());
         assert_eq!(next, Next::Join("Open my budget sheet. And add March.".into()));
         give_way(&first, &Echo::default());
         assert!(cancel.load(Ordering::Relaxed), "the first request's task stops");
@@ -138,16 +145,50 @@ mod tests {
         let at = Instant::now();
         turn(&mut j, at, 100);
         let open = Open::new("What's the weather?", at, None);
-        assert_eq!(next(&open, "Open Spotify.", None, false), Next::Own, "three seconds later");
+        assert_eq!(next(&open, "Open Spotify.", None, false, &Echo::default()), Next::Own, "three seconds later");
 
         let soon = at + Duration::from_secs(10);
         turn(&mut j, soon, 3);
         let open = Open::new("Open my budget sheet.", soon, Some(true));
-        assert_eq!(next(&open, "And add March.", Some(false), false), Next::Own, "another voice");
+        assert_eq!(next(&open, "And add March.", Some(false), false, &Echo::default()), Next::Own, "another voice");
         open.done.store(true, Ordering::Relaxed);
-        let mine = next(&open, "And add March.", Some(true), false);
+        let mine = next(&open, "And add March.", Some(true), false, &Echo::default());
         assert_eq!(mine, Next::Own, "its answer was given and said");
-        assert!(matches!(next(&open, "And add March.", Some(true), true), Next::Join(_)), "its answer still being said");
+        assert!(matches!(next(&open, "And add March.", Some(true), true, &Echo::default()), Next::Join(_)), "its answer still being said");
+    }
+
+    /// One sentence said in pieces, the next piece heard before Pano began any reply: one request,
+    /// even with the sound sure the first piece was finished. A piece after Pano began a line goes by
+    /// those odds as before.
+    #[test]
+    fn a_piece_before_any_reply_joins() {
+        turn_wait::reset_for_test();
+        let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
+        let base = Instant::now();
+        // They often carry on after a pause.
+        for i in 0..12 {
+            let at = base + Duration::from_secs(i * 2);
+            turn(&mut j, at, 30);
+            turn_wait::continued(at);
+        }
+        // A piece that sounded finished: the turn closed early, the sound sure of it, and the
+        // next piece came a moment later.
+        let at = base + Duration::from_secs(60);
+        turn_wait::close_for_test(at, 1500, 5, 50.0, 8);
+        assert!(!turn_wait::continues(at), "the sound at the cut alone says it's new");
+        let first = Open::new("I'm not asking how do I crash.", at, None);
+        let echo = Echo::default();
+        assert_eq!(
+            next(&first, "I'm asking.", None, false, &echo),
+            Next::Join("I'm not asking how do I crash. I'm asking.".into())
+        );
+
+        // The same, but Pano had begun a line before the next piece came: the odds at the cut decide.
+        let now = Instant::now();
+        turn_wait::close_for_test(now, 1500, 5, 50.0, 8);
+        echo.record("You're asking the same question as before.");
+        let answered = Open::new("I'm not asking how do I crash.", now, None);
+        assert_eq!(next(&answered, "I'm asking.", None, true, &echo), Next::Own);
     }
 
     /// A clear stop never reaches this: the stop gate takes it first (engine/local.rs `stop`), so

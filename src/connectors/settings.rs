@@ -248,14 +248,48 @@ pub fn check(s: &Setting, v: &Value) -> Result<Value, String> {
     }
 }
 
+/// Panoram's own settings kept on this computer, and in the account once its catalog declares
+/// them (account_settings.rs sends them then): (key, name, how many characters at most). The
+/// `settings` and `change_setting` tools reach them as any other Panoram setting.
+const PANORAM_HERE: &[(&str, &str, usize)] = &[("home_place", "Home place", crate::profile::HOME_PLACE_MAX)];
+
+/// A Panoram setting from [`PANORAM_HERE`] the account's catalog doesn't declare.
+fn kept_here(all: &HashMap<String, Declared>, connector: &str, key: &str) -> Option<(&'static str, &'static str, usize)> {
+    let declared = all.get(connector).is_some_and(|d| d.settings.iter().any(|s| s.key == key));
+    (connector == "panoram" && !declared).then(|| PANORAM_HERE.iter().copied().find(|(k, ..)| *k == key)).flatten()
+}
+
+fn value_here(key: &str) -> String {
+    match key {
+        "home_place" => crate::profile::home_place().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The lines for Panoram's settings kept on this computer that `d` (its declaration, if any)
+/// doesn't list.
+fn here_lines(d: Option<&Declared>) -> Vec<String> {
+    PANORAM_HERE
+        .iter()
+        .filter(|(k, ..)| !d.is_some_and(|d| d.settings.iter().any(|s| s.key == *k)))
+        .map(|(k, name, max)| format!("- {name} ({k}): text up to {max} characters is \"{}\"; default \"\".", value_here(k)))
+        .collect()
+}
+
 /// The `settings` tool: which items have settings, or one item's settings with their values.
 pub fn list(connector: Option<&str>) -> Result<String> {
     let all = declarations()?.ok_or_else(|| anyhow!("Settings are kept in the Projord account, and nobody is signed in on this computer."))?;
     let Some(id) = connector.filter(|c| !c.is_empty()) else {
         let mut ids: Vec<String> = all.iter().map(|(id, d)| format!("{id} ({})", d.name)).collect();
+        if !all.contains_key("panoram") {
+            ids.push("panoram (Panoram)".into());
+        }
         ids.sort();
         return Ok(format!("Apps and connectors with settings: {}.", ids.join(", ")));
     };
+    if id == "panoram" && !all.contains_key(id) {
+        return Ok(format!("Panoram's settings:\n{}", here_lines(None).join("\n")));
+    }
     let d = all.get(id).ok_or_else(|| anyhow!("{id} declares no settings."))?;
     let values = get("/api/settings")?.and_then(|v| v["settings"].as_object().cloned()).unwrap_or_default();
     let mut set = vec![];
@@ -264,13 +298,25 @@ pub fn list(connector: Option<&str>) -> Result<String> {
             set.push(kind.clone());
         }
     }
-    Ok(describe(id, d, &values, &set))
+    let listed = describe(id, d, &values, &set);
+    let extra = if id == "panoram" { here_lines(Some(d)) } else { vec![] };
+    Ok(if extra.is_empty() { listed } else { format!("{listed}\n{}", extra.join("\n")) })
 }
 
 /// The `change_setting` tool: changes one in the account. A secret is refused: only the user
 /// sets it, on the settings page.
 pub fn change(connector: &str, key: &str, value: &Value) -> Result<String> {
     let all = declarations()?.ok_or_else(|| anyhow!("Settings are kept in the Projord account, and nobody is signed in on this computer."))?;
+    if let Some((key, name, max)) = kept_here(&all, connector, key) {
+        let s = Setting { key: key.into(), stored_as: None, sealed_as: None, name: name.into(), kind: "text".into(), secret: false, default: json!(""), choices: vec![], max: Some(max), pass: None };
+        let value = check(&s, value).map_err(|e| anyhow!("Not changed: {e}."))?;
+        let text = value.as_str().unwrap_or_default();
+        if key == "home_place" {
+            crate::profile::set_home_place(text);
+        }
+        crate::account_settings::sync_soon();
+        return Ok(format!("{name} is now \"{text}\"."));
+    }
     let d = all.get(connector).ok_or_else(|| anyhow!("{connector} declares no settings."))?;
     let s = d.settings.iter().find(|s| s.key == key).ok_or_else(|| anyhow!("{} has no setting {key}.", d.name))?;
     if s.secret {
@@ -297,6 +343,25 @@ pub fn change(connector: &str, key: &str, value: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panoram's home place is a setting like the others: listed with its value, and changed by
+    /// `change_setting` on this computer while the account's catalog doesn't declare it.
+    #[test]
+    fn the_home_place_is_a_panoram_setting() {
+        let mut all = HashMap::new();
+        assert_eq!(kept_here(&all, "panoram", "home_place").map(|k| k.0), Some("home_place"));
+        assert!(kept_here(&all, "acme", "home_place").is_none());
+        assert!(kept_here(&all, "panoram", "voice").is_none());
+        assert!(here_lines(None)[0].starts_with("- Home place (home_place): text up to 80 characters is"));
+        let declares: Declared = serde_json::from_value(json!({
+            "name": "Panoram", "site": null,
+            "settings": [{ "key": "home_place", "stored_as": "home_place", "name": "Home place", "type": "text", "secret": false, "default": "", "max": 80 }]
+        }))
+        .unwrap();
+        assert!(here_lines(Some(&declares)).is_empty(), "once the account declares it, it's the account's");
+        all.insert("panoram".to_string(), declares);
+        assert!(kept_here(&all, "panoram", "home_place").is_none());
+    }
 
     fn declared() -> Declared {
         serde_json::from_value(json!({

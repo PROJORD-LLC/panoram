@@ -328,6 +328,13 @@ fn upload_round() -> Duration {
     if refused.is_some() || !terms_current() || token.is_empty() || account_held() {
         return RETRY;
     }
+    // Nor before Projord has confirmed the app's own agreement, which every request to Projord
+    // waits for (gate.rs): its confirmation wakes this (agreement.rs `set_confirmed`). Uploads
+    // were tried, and refused by the gate, every 30 seconds for 8 hours (Dec 22, 2026).
+    if !crate::agreement::confirmed() {
+        set_upload(None);
+        return IDLE;
+    }
     let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
     if due.is_empty() {
         set_upload(None);

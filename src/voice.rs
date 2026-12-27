@@ -21,6 +21,8 @@ pub struct Echo {
     /// Talked over with words: what was waiting to be said after the reply goes too.
     drop_waiting: AtomicBool,
     said: Mutex<VecDeque<(Instant, String)>>,
+    /// When Pano's recent lines began (a reply growing a sentence at a time keeps its start).
+    lines_began: Mutex<VecDeque<Instant>>,
     /// When Panoram last stopped speaking.
     quiet_since: Mutex<Option<Instant>>,
     /// The speakers Pano's voice plays on, while it can speak.
@@ -56,11 +58,16 @@ impl Echo {
         }
     }
 
-    fn record(&self, text: &str) {
+    pub(crate) fn record(&self, text: &str) {
         if let Ok(mut s) = self.said.lock() {
             // The same reply growing a sentence at a time replaces its shorter self.
             if s.back().is_some_and(|(at, t)| at.elapsed() < Duration::from_secs(120) && text.starts_with(t.as_str())) {
                 s.pop_back();
+            } else if let Ok(mut b) = self.lines_began.lock() {
+                b.push_back(Instant::now());
+                while b.len() > 6 {
+                    b.pop_front();
+                }
             }
             s.push_back((Instant::now(), text.to_string()));
             while s.len() > 6 {
@@ -86,6 +93,12 @@ impl Echo {
             Err(_) => return heard.to_string(),
         };
         strip_echo(heard, &said)
+    }
+
+    /// Whether Pano began a line between `from` and `to`: what it said in reply to words that
+    /// ended at `from`, heard before words starting at `to` (give_way.rs).
+    pub fn began_line_between(&self, from: Instant, to: Instant) -> bool {
+        self.lines_began.lock().is_ok_and(|b| b.iter().any(|&b| b >= from && b < to))
     }
 
     /// What Pano said within the echo window, oldest first.

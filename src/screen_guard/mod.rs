@@ -1217,6 +1217,20 @@ mod tests {
         *probe::FAKE.lock().unwrap() = None;
     }
 
+    /// A request to close a window that names another open program isn't asked about with the
+    /// window in front as its place (owner's log, Dec 27, 2026: the calculator, with Minecraft in
+    /// front); naming the one in front, or no program, is asked as before.
+    #[test]
+    fn a_window_request_names_the_window_in_front() {
+        let win = |app: &str, title: &str, focused: bool| crate::desktop::Win { id: 0, app: app.into(), path: String::new(), title: title.into(), minimized: false, rect: [0, 0, 1, 1], focused };
+        let open = [win("javaw", "Minecraft 1.21", true), win("CalculatorApp", "Calculator", false), win("chrome", "Inbox - Google Chrome", false)];
+        let front = "OpenJDK Platform binary \u{2014} Minecraft 1.21";
+        assert_eq!(names_another_window("the calculator window", front, &open).as_deref(), Some("Calculator"));
+        assert_eq!(names_another_window("close Google Chrome", front, &open).as_deref(), Some("Google Chrome"));
+        assert_eq!(names_another_window("this window", front, &open), None);
+        assert_eq!(names_another_window("close Minecraft", front, &open), None);
+    }
+
     /// After `buy`'s yes, Projord's checkout page's own Pay or Subscribe press goes through once,
     /// there only: one yes for one purchase.
     #[test]

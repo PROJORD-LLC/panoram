@@ -246,6 +246,24 @@ pub fn drags_out_a_file(window: &str, to: (i32, i32), front: Option<[i32; 4]>) -
     re(FILE_MANAGER).is_match(&app_of(window)) && !(to.0 >= r[0] && to.0 <= r[2] && to.1 >= r[1] && to.1 <= r[3])
 }
 
+/// The open program the AI's words (`what`) name that isn't the window in front (`front`, "app —
+/// title"), when they name one and not the one in front: by its friendly name ("Calculator").
+pub(super) fn names_another_window(what: &str, front: &str, open: &[crate::desktop::Win]) -> Option<String> {
+    let what = what.to_lowercase();
+    let front = front.to_lowercase();
+    let says = |n: &str| {
+        let n = n.trim().to_lowercase();
+        n.chars().count() > 3 && regex::Regex::new(&format!(r"\b{}\b", regex::escape(&n))).is_ok_and(|r| r.is_match(&what))
+    };
+    // The name the words give a window by: its program's friendly name or its title.
+    let said = |w: &crate::desktop::Win| [crate::desktop::friendly_app(&w.app), w.title.clone()].into_iter().find(|n| says(n));
+    let in_front = |w: &crate::desktop::Win| w.focused || (!w.title.is_empty() && front.contains(&w.title.to_lowercase()));
+    if open.iter().filter(|w| in_front(w)).any(|w| said(w).is_some()) || front.split(" \u{2014} ").any(says) {
+        return None;
+    }
+    open.iter().filter(|w| !in_front(w)).find_map(said)
+}
+
 /// Words in the AI's request that mean deleting for good, skipping the bin.
 pub(super) const FOR_GOOD: &str = r"\b(?:for good|permanently|forever|shift\+delete|skip(?:ping)? (?:the )?(?:recycle bin|trash|bin))\b";
 
@@ -273,6 +291,19 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
             sight::place(&window),
             w.doing()
         );
+    }
+    // A request about a window is for the window in front, which a yes would let it press in. One
+    // that names another open program asks about the wrong window: "Should I close this window?
+    // The calculator window, in OpenJDK Platform binary." with Minecraft in front (owner's log,
+    // Dec 27, 2026). Not asked; that window is brought to the front first.
+    if matches!(w, What::Close | What::Quit | What::Minimize | What::Maximize) {
+        if let Some(other) = names_another_window(&what, &window, &crate::desktop::snapshot()) {
+            crate::logs::append("trace", &format!("Not asked: {} ({what}): it names {other}, not the window in front.", w.doing()));
+            anyhow::bail!(
+                "{other} isn't the window in front ({}), and a yes would be for the window in front. Bring {other} to the front first (focus_window), then ask.",
+                sight::place(&window)
+            );
+        }
     }
     let refused = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.declined.iter().any(|d| d.covers(&window, w, None, None))));
     match refused {
