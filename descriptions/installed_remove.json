@@ -21,7 +21,7 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "The tool deletes a specified item from the system by verifying its existence, confirming the action with the user, and executing the removal while handling any potential errors.",
+  "fact": "This tool deletes a specified item from the system after confirming its identity and obtaining user approval, then returns a status message indicating success or failure.",
   "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
