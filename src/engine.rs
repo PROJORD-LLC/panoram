@@ -476,6 +476,7 @@ fn controller(
                     since_pano_s: since_pano.map(|d| d.as_secs_f32()),
                     loudness,
                     ring: rang.as_ref().map(crate::local_router::Ring::of),
+                    talked_over: h.talked_over,
                 };
                 last_audio = h.audio;
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
@@ -833,6 +834,13 @@ fn controller(
             }
             (i, _) => i,
         };
+        // Said over Pano's voice, stopping it: for Pano, whatever the router or the guess made of
+        // the words, unless another signal clearly says otherwise (local_router.rs `said_over_pano`).
+        let let_go = matches!(intent, Ok(Intent::Ignore));
+        let intent = over_pano_gate(intent, &text, &heard_sig, replayed.is_none());
+        if let_go && intent.is_ok() && !matches!(intent, Ok(Intent::Ignore)) {
+            ui.log(format!("Said over my voice, so for me: \"{text}\""));
+        }
         // What the router let go, stepped (plan Z): likely enough to be for Pano gets a reply in
         // words and no action (the main model's, as a question); less likely, the bubble shows
         // it's listening with nothing said; the rest is left alone.
@@ -1259,6 +1267,8 @@ fn controller(
                         let gave_way = joined.load(Ordering::Relaxed);
                         let was_closed = (took_over || ctx.cancel.load(Ordering::Relaxed)) && !gave_way;
                         if was_closed {
+                            // Whatever it still had waiting to be said goes unsaid (voice.rs).
+                            voice::close_turn(lane);
                             if let Ok(mut c) = closed2.lock() {
                                 c.push(&req2);
                             }
@@ -1322,6 +1332,18 @@ fn attention(ui: &UiHandle) -> Option<crate::clock::Ringing> {
 /// Whether a reply worked out while the user went on talking should be dropped: they asked
 /// something newer (`now` isn't what it was when this was asked) or are already waiting to be
 /// heard again (`waiting`).
+/// Words said over Pano's voice that stopped it, let go as not for Pano by the router or this
+/// computer's guess: taken as for Pano (a command, so the main model answers them with the whole
+/// conversation), unless another signal clearly says otherwise (local_router.rs `said_over_pano`).
+/// The owner's log, Dec 26, 2026: "I'm not asking." stopped Pano and was then dropped as "Not for me
+/// (yet)". Not for a phrase going round again (`fresh` false).
+fn over_pano_gate(intent: anyhow::Result<Intent>, text: &str, sig: &crate::local_router::Signals, fresh: bool) -> anyhow::Result<Intent> {
+    match intent {
+        Ok(Intent::Ignore) if fresh && crate::local_router::said_over_pano(sig) => Ok(Intent::Command(text.to_string(), true)),
+        i => i,
+    }
+}
+
 /// The intent this computer's guess stands for when Projord's router is late: a command goes to
 /// the main model, which decides whether to answer in words or act, as a router's command does.
 fn guessed_intent(g: crate::local_router::Guess, text: &str, quick: bool) -> Intent {
@@ -1472,6 +1494,42 @@ mod tests {
         let r = super::attention(&ui).expect("it rang");
         assert!(r.describe().contains("ringing for"), "{}", r.describe());
         assert!(!crate::chime::ringing());
+    }
+
+    /// The owner's log, Dec 26, 2026: words said over Pano's voice stopped it, then "I'm not asking."
+    /// was dropped as "Not for me (yet)" on this computer's guess. Said over Pano, each of the log's
+    /// sentences is for Pano whatever the router or the guess made of it; the same words not said
+    /// over Pano, or in a voice the voice print says isn't the person's, are left to the router.
+    #[test]
+    fn words_said_over_pano_are_for_pano() {
+        use super::over_pano_gate;
+        use crate::local_router::{judge, Signals};
+        use crate::router::{Intent, TALKED_OVER_CASES};
+        // As the log had them: Pano's voice was the computer's sound, a second after it spoke.
+        let over = Signals { computer_sound: Some(true), since_pano_s: Some(1.0), loudness: Some(0), talked_over: true, ..Default::default() };
+        for (recent, said, want) in TALKED_OVER_CASES {
+            assert_eq!(*want, "for_pano");
+            let recent: Vec<String> = recent.iter().map(|r| r.to_string()).collect();
+            // Whatever the guess, it's for Pano once the gate has it.
+            let guess = judge(said, &recent, &[], true, false, &over).and_then(|j| j.guess());
+            let from_guess = match guess {
+                Some(crate::local_router::Guess::Ignore) | None => Ok(Intent::Ignore),
+                Some(crate::local_router::Guess::Stop) => Ok(Intent::Stop),
+                Some(crate::local_router::Guess::Command) => Ok(Intent::Command(said.to_string(), true)),
+            };
+            assert!(!matches!(over_pano_gate(from_guess, said, &over, true), Ok(Intent::Ignore)), "{said}");
+            assert!(matches!(over_pano_gate(Ok(Intent::Ignore), said, &over, true), Ok(Intent::Command(ref c, _)) if c == said), "{said}");
+            // Not said over Pano: the router's word stands.
+            let alone = Signals { talked_over: false, ..over };
+            assert!(matches!(over_pano_gate(Ok(Intent::Ignore), said, &alone, true), Ok(Intent::Ignore)), "{said}");
+            // Someone else's voice: the voice print says otherwise.
+            let other = Signals { voice: Some(false), ..over };
+            assert!(matches!(over_pano_gate(Ok(Intent::Ignore), said, &other, true), Ok(Intent::Ignore)), "{said}");
+            // A phrase going round again isn't fresh words.
+            assert!(matches!(over_pano_gate(Ok(Intent::Ignore), said, &over, false), Ok(Intent::Ignore)), "{said}");
+            // A stop said over Pano stays a stop.
+            assert!(matches!(over_pano_gate(Ok(Intent::Stop), said, &over, true), Ok(Intent::Stop)));
+        }
     }
 
     use super::stale;

@@ -999,7 +999,7 @@ mod tests {
     /// a level in decibels or the time to the second.
     #[test]
     fn signals_in_the_routers_steps() {
-        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1), ring: None };
+        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1), ring: None, talked_over: false };
         let mut s = make("open my mail", None, "command", None, &Front::Panoram, false, 1);
         assert_eq!(serde_json::to_value(&s).unwrap().get("signals"), None);
         s.signals = Some(Signals::of(&sig));
@@ -1012,6 +1012,10 @@ mod tests {
         let rang = crate::local_router::Signals { ring: Some(crate::local_router::Ring { kind: "timer", for_s: 11.0 }), ..sig };
         assert_eq!(serde_json::to_value(Signals::of(&rang)).unwrap(), serde_json::to_value(Signals::of(&sig)).unwrap());
         assert!(rang.describe().ends_with("s:ringing:timer s:ringing_for:30"));
+        // Said over Pano: in the local log, not in the recording, whose Terms list the signals above.
+        let over = crate::local_router::Signals { talked_over: true, ..sig };
+        assert_eq!(serde_json::to_value(Signals::of(&over)).unwrap(), serde_json::to_value(Signals::of(&sig)).unwrap());
+        assert!(over.describe().ends_with("s:talked_over"));
         // Unknown parts are left out.
         let none = Signals::of(&crate::local_router::Signals::default());
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({ "other_recent": false }));

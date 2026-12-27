@@ -476,7 +476,6 @@ impl Captions {
         if let Some(r) = &raw {
             self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             log_said(r);
-            crate::conversation::shown(r);
         }
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
@@ -508,6 +507,8 @@ impl Captions {
         // The words this thread sends to the voice next are linked to this caption, if they're
         // the same words (voice.rs `Speak::send`, spoken.rs).
         if let Some(r) = raw {
+            // In the conversation as shown, made what's heard of it once the voice says it.
+            crate::conversation::shown_as(&r, id);
             SHOWN_HERE.with(|s| s.replace(Some((id, r, std::time::Instant::now()))));
         }
         crate::overlay::wake();

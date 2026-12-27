@@ -416,6 +416,25 @@ pub(crate) const RING_CASES: &[(&str, &str, &str)] = &[
     ("a timer for 15 minutes, ringing for 108 s", "Stop the timer.", "for_pano"),
 ];
 
+/// The owner's words said over Pano's voice, each stopping it (owner's log, Dec 26, 2026), with
+/// what Pano had just said: (recent, utterance, expected). "I'm not asking." was dropped as not for
+/// Pano on this computer's guess. Said over Pano is a signal (local_router.rs `s:talked_over`,
+/// `said_over_pano`): each is for Pano whatever the router answers ("for_pano"). `--dump-router-spec`
+/// writes them out with the cases, marked `talked_over`, for testing only.
+pub(crate) const TALKED_OVER_CASES: &[(&[&str], &str, &str)] = &[
+    (
+        &["(Pano replied) I see you're playing Minecraft. You're at the world selection screen showing two saved worlds."],
+        "I'm not asking you to do anything on the screen. I'm simply asking if I'm in the training program.",
+        "for_pano",
+    ),
+    (&["I never asked you to do anything on the screen.", "(Pano replied) Sorry, I didn't actually open anything. I didn't do anything on the screen."], "I'm not asking.", "for_pano"),
+    (&["I'm not asking.", "(Pano replied) Sorry, I didn't actually open anything. I didn't do anything on the screen."], "You need to", "for_pano"),
+    (&["(Pano replied) Yes, you are in the training program. Your \"Panoram skill models\" task is actively running on Modal."], "I didn't ask about the training program. I'm saying play Minecraft for me.", "for_pano"),
+    (&["Specifically.", "(Pano replied) You are playing Minecraft, but I cannot watch exactly what you are doing without a camera."], "I'm not asking how do I crash.", "for_pano"),
+    (&["I'm not asking how do I crash."], "I'm asking.", "for_pano"),
+    (&["I'm not asking how do I crash.", "I'm asking."], "How do I make it?", "for_pano"),
+];
+
 /// `--router-check [rounds]`: sends a fixed set of sentences (CASES) to Projord's AI with the
 /// router's instructions, as the app does after this computer's router. Prints right answers,
 /// times and token counts, and how many this computer's router is sure of on its own.

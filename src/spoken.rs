@@ -119,9 +119,11 @@ pub fn played(caption: u64, words: usize, from: u64, to: u64) {
     with(caption, |r| r.pieces.push(Piece { words, from, to }));
 }
 
-/// Never started: a newer answer replaced it.
+/// Never started: a newer answer replaced it, or words talked over Pano first. The conversation
+/// keeps it as not said.
 pub fn replaced(caption: u64) {
     with(caption, |r| r.state = State::Replaced);
+    crate::conversation::heard(caption, crate::conversation::Heard::Nothing);
 }
 
 /// Not spoken (spoken replies off, no speakers, no voice).
@@ -130,9 +132,49 @@ pub fn silent(caption: u64) {
 }
 
 /// The voice is done with it: all played, or `stopped` part-way, at the speakers' position now.
+/// Stopped part-way, the conversation keeps only what was heard of it.
 pub fn ended(caption: u64, stopped: bool) {
     let at = position();
-    with(caption, |r| end(r, stopped, at));
+    let mut heard = None;
+    with(caption, |r| {
+        end(r, stopped, at);
+        if r.state == State::Cut {
+            heard = Some(heard_of(r));
+        }
+    });
+    if let Some(h) = heard {
+        crate::conversation::heard(caption, h);
+    }
+}
+
+/// How much of a reply that was cut was heard, for the conversation.
+fn heard_of(r: &Reply) -> crate::conversation::Heard {
+    match heard_words(r) {
+        w if w <= 0.0 => crate::conversation::Heard::Nothing,
+        w => crate::conversation::Heard::Share(w / spoken_words(r) as f32),
+    }
+}
+
+/// Spoken words in the whole reply, as far as known (at least 1).
+fn spoken_words(r: &Reply) -> usize {
+    r.words.max(r.pieces.iter().map(|p| p.words).sum()).max(1)
+}
+
+/// Spoken words heard before it was cut at `cut_at`, counting a piece cut part-way by its share.
+fn heard_words(r: &Reply) -> f32 {
+    let at = r.cut_at.unwrap_or(0);
+    r.pieces
+        .iter()
+        .map(|p| {
+            if at >= p.to {
+                p.words as f32
+            } else if at <= p.from {
+                0.0
+            } else {
+                p.words as f32 * (at - p.from) as f32 / (p.to - p.from).max(1) as f32
+            }
+        })
+        .sum()
 }
 
 fn end(r: &mut Reply, stopped: bool, at: u64) {
@@ -173,7 +215,7 @@ pub fn show(caption: u64, text: &str) -> Show {
 fn show_at(r: &Reply, text: &str, pos: u64) -> Show {
     let words: Vec<&str> = text.split_whitespace().collect();
     let n = words.len();
-    let spoken = r.words.max(r.pieces.iter().map(|p| p.words).sum()).max(1);
+    let spoken = spoken_words(r);
     // Spoken words to the caption's: the caption can show a little the voice doesn't say (a code
     // in its box), so they're matched by share.
     let share = |heard: f32| (heard / spoken as f32) * n as f32;
@@ -195,21 +237,7 @@ fn show_at(r: &Reply, text: &str, pos: u64) -> Show {
             Show::Words { upto: sentence_end(text, upto), done: false, cut: false }
         }
         State::Cut => {
-            let at = r.cut_at.unwrap_or(0);
-            let heard: f32 = r
-                .pieces
-                .iter()
-                .map(|p| {
-                    if at >= p.to {
-                        p.words as f32
-                    } else if at <= p.from {
-                        0.0
-                    } else {
-                        p.words as f32 * (at - p.from) as f32 / (p.to - p.from).max(1) as f32
-                    }
-                })
-                .sum();
-            match scale(heard) {
+            match scale(heard_words(r)) {
                 0 => Show::Drop,
                 upto => Show::Words { upto, done: true, cut: upto < n },
             }
@@ -301,6 +329,22 @@ mod tests {
         assert_eq!(r.state, State::Cut);
         assert_eq!(show_at(&r, TEXT, 9999), Show::Words { upto: 5, done: true, cut: true });
         assert_eq!(first_words(TEXT, 5), "It's sunny today. Tomorrow brings\u{2026}");
+    }
+
+    /// What the conversation is told of a cut reply: the share of its spoken words heard, as the
+    /// bar shows it; nothing at all when it stopped before its first sound.
+    #[test]
+    fn a_cut_tells_the_conversation_what_was_heard() {
+        use crate::conversation::Heard;
+        let mut r = reply(State::Speaking, 12, &[(3, 0, 100), (6, 100, 300), (3, 300, 400)]);
+        end(&mut r, true, 166);
+        match heard_of(&r) {
+            Heard::Share(s) => assert!((s - 5.0 / 12.0).abs() < 0.01, "{s}"),
+            h => panic!("{h:?}"),
+        }
+        let mut r = reply(State::Speaking, 12, &[(3, 500, 600)]);
+        end(&mut r, true, 400);
+        assert_eq!(heard_of(&r), Heard::Nothing);
     }
 
     #[test]

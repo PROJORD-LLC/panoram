@@ -2,7 +2,11 @@
 //! every model Pano asks (the router, question answers, tasks) can follow on from it ("what
 //! type?" right after Pano said it plays games, "do the same for the other window" after a task).
 //! Only what was really shown or said goes in: an AI's answer only once it's the one shown
-//! (stream.rs keeps a slower model's text out of everything), never a draft. A task the person
+//! (stream.rs keeps a slower model's text out of everything), never a draft. A line goes in as it's
+//! sent to the voice and is then made what was heard of it ([`heard`], from spoken.rs): one that was
+//! never played is marked [`UNSAID`], and one cut off keeps only its words up to where the speakers
+//! stopped, marked [`CUT_OFF`], so the main model knows what the person heard and can pick up
+//! where it left off. A task the person
 //! stopped is marked closed ([`STOPPED`], closed_tasks.rs), so nothing reads it as still to do.
 //! Nothing is written to disk.
 //!
@@ -39,6 +43,13 @@ pub const PANO: &str = "(Pano replied) ";
 pub const NEW_TOPIC: &str = "(new topic)";
 /// How a task the person stopped (or a newer request replaced) is marked, before its request.
 pub const STOPPED: &str = "(task stopped) ";
+/// How a line Pano was going to say, but never did, is marked (talked over or replaced first).
+pub const UNSAID: &str = "(Pano didn't say) ";
+/// Put after the words heard of a line Pano was saying when it was stopped.
+pub const CUT_OFF: &str = " (cut off here)";
+/// A copy of a line shown just now, handed over again by the code that made it, is kept once
+/// within this long.
+const SAME_LINE: Duration = Duration::from_secs(60);
 
 struct Line {
     at: Instant,
@@ -46,6 +57,9 @@ struct Line {
     topic: u64,
     /// Heard but not for Pano: doesn't keep the conversation going.
     aside: bool,
+    /// One of Pano's lines as it went to the voice: its caption id (spoken.rs) and its words as
+    /// sent, for what was heard of it ([`Recent::heard`]).
+    sent: Option<(u64, String)>,
 }
 
 #[derive(Default)]
@@ -66,10 +80,29 @@ pub fn set_current(r: &Recent) {
 
 /// Every line Pano shows goes into the conversation (ui_state.rs `put_sources`), not only AI
 /// answers: its own questions, setup lines and errors too, so a reply to one of them ("you need my
-/// account for what?") reaches the models with the line it answers (owner, Dec 25, 2026).
-pub fn shown(text: &str) {
+/// account for what?") reaches the models with the line it answers (owner, Dec 25, 2026). It's
+/// shown or sent to the voice as `caption` (spoken.rs): what's heard of it replaces it later
+/// ([`heard`]).
+pub fn shown_as(text: &str, caption: u64) {
     if let Some(r) = CURRENT.lock().ok().and_then(|c| c.clone()) {
-        r.pano(text);
+        r.pano_as(text, Some(caption));
+    }
+}
+
+/// How much of one of Pano's lines the person heard, as the voice reports it (spoken.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    /// None of it: it never played.
+    Nothing,
+    /// It was stopped after this share (0 to 1) of its spoken words.
+    Share(f32),
+}
+
+/// The line shown or sent as `caption` was heard only as far as `h`: the conversation keeps that.
+pub fn heard(caption: u64, h: Heard) {
+    let Some(r) = CURRENT.lock().ok().and_then(|c| c.clone()) else { return };
+    if let Some(now) = r.heard(caption, h) {
+        crate::logs::append("voice", &format!("in the conversation as heard: {}", cut(&now)));
     }
 }
 
@@ -86,11 +119,64 @@ impl Recent {
     /// Something Pano showed or said. The same line again right after (shown, then also handed
     /// over by the code that made it) is kept once.
     pub fn pano(&self, text: &str) {
+        self.pano_as(text, None);
+    }
+
+    /// [`Self::pano`], for a line shown or sent to the voice as `caption`. A copy handed over
+    /// without one right after (the task's reply, given back once the task ends) is the same line,
+    /// kept once and as heard, rather than written in again whole after a cut.
+    pub fn pano_as(&self, text: &str, caption: Option<u64>) {
         let line = format!("{PANO}{text}");
-        if self.0.lock().unwrap_or_else(|e| e.into_inner()).lines.back().is_some_and(|l| l.text == line) {
-            return;
+        {
+            let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if s.lines.back().is_some_and(|l| l.text == line) {
+                return;
+            }
+            if caption.is_none() {
+                let words = key(text);
+                let now = Instant::now();
+                let copy = s.lines.iter().rev().take(6).any(|l| {
+                    now.saturating_duration_since(l.at) < SAME_LINE && l.sent.as_ref().is_some_and(|(_, sent)| !words.is_empty() && key(sent) == words)
+                });
+                if copy {
+                    return;
+                }
+            }
         }
-        self.push(line);
+        self.push(line.clone());
+        if let Some(id) = caption {
+            let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(l) = s.lines.back_mut().filter(|l| l.text == line) {
+                l.sent = Some((id, text.to_string()));
+            }
+        }
+    }
+
+    /// The line sent as `caption` was heard only as far as `h`: never played, it's marked
+    /// [`UNSAID`]; cut off, only its words up to there stay, marked [`CUT_OFF`]. Returns the line
+    /// as it is now, when it changed.
+    pub fn heard(&self, caption: u64, h: Heard) -> Option<String> {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let l = s.lines.iter_mut().rev().find(|l| l.sent.as_ref().is_some_and(|(id, _)| *id == caption))?;
+        let sent = l.sent.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
+        let n = sent.split_whitespace().count();
+        let upto = match h {
+            Heard::Nothing => 0,
+            Heard::Share(share) => ((share.clamp(0.0, 1.0) * n as f32).ceil() as usize).min(n),
+        };
+        let text = if upto == 0 {
+            format!("{UNSAID}{sent}")
+        } else if upto >= n {
+            format!("{PANO}{sent}")
+        } else {
+            let words = crate::spoken::first_words(&sent, upto);
+            format!("{PANO}{}{CUT_OFF}", words.trim_end_matches('\u{2026}'))
+        };
+        if l.text == text {
+            return None;
+        }
+        l.text = text.clone();
+        Some(text)
     }
 
     /// A task that was stopped (or replaced) and is closed: it's no longer something to do.
@@ -106,7 +192,7 @@ impl Recent {
     pub fn withdraw(&self, heard: &str) {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = s.lines.iter().rposition(|l| l.text == heard) {
-            let after: Vec<Line> = s.lines.drain(i..).skip(1).filter(|l| !l.text.starts_with(PANO)).collect();
+            let after: Vec<Line> = s.lines.drain(i..).skip(1).filter(|l| !is_pano(&l.text)).collect();
             s.lines.extend(after);
         }
     }
@@ -115,7 +201,7 @@ impl Recent {
     /// [`QUIET_GAP`] after the last line that was.
     pub fn aside_last(&self) {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(l) = s.lines.iter_mut().rev().find(|l| !l.text.starts_with(PANO) && !l.text.starts_with(STOPPED)) {
+        if let Some(l) = s.lines.iter_mut().rev().find(|l| !is_pano(&l.text) && !l.text.starts_with(STOPPED)) {
             l.aside = true;
         }
     }
@@ -142,7 +228,7 @@ impl Recent {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         prune(&mut s.lines, at);
         let topic = s.topic;
-        s.lines.push_back(Line { at, text, topic, aside: false });
+        s.lines.push_back(Line { at, text, topic, aside: false, sent: None });
         while s.lines.len() > MOST {
             s.lines.pop_front();
         }
@@ -236,12 +322,24 @@ pub fn for_answer(lines: &[String]) -> Vec<String> {
     let lines: Vec<String> = lines.iter().filter(|l| *l != NEW_TOPIC).map(|l| cut(l)).collect();
     fit(&lines)
         .into_iter()
-        .map(|l| match (l.strip_prefix(PANO), l.strip_prefix(STOPPED)) {
-            (Some(said), _) => format!("Pano: {said}"),
-            (_, Some(task)) => format!("Stopped: {task}"),
+        .map(|l| match (l.strip_prefix(PANO), l.strip_prefix(STOPPED), l.strip_prefix(UNSAID)) {
+            (Some(said), _, _) => format!("Pano: {said}"),
+            (_, Some(task), _) => format!("Stopped: {task}"),
+            (_, _, Some(unsaid)) => format!("Pano didn't say: {unsaid}"),
             _ => format!("Heard: {l}"),
         })
         .collect()
+}
+
+/// One of Pano's lines, said or not.
+fn is_pano(text: &str) -> bool {
+    text.starts_with(PANO) || text.starts_with(UNSAID)
+}
+
+/// What tells two copies of one line apart from different lines: its letters and digits, in lower
+/// case (a copy can differ in markdown, bullets and spaces).
+fn key(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 fn cut(text: &str) -> String {
@@ -274,6 +372,42 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("It's noon.")), "{lines:?}");
         assert!(!lines.iter().any(|l| l == "Open my budget sheet." || l.contains("Opening it")), "{lines:?}");
         assert!(lines.last().is_some_and(|l| l.contains("And add March.")), "{lines:?}");
+    }
+
+    /// The owner's log, Dec 26, 2026: lines went into the conversation as they were sent, so the
+    /// main model took a reply that was never played, or was talked over, as said. It keeps what
+    /// was heard: a line never played is marked not said, a cut one keeps the words up to where it
+    /// stopped. The task's copy handed over after doesn't put the whole line back.
+    #[test]
+    fn keeps_what_was_heard() {
+        let r = Recent::default();
+        r.push("Specifically.".into());
+        r.pano_as("You're asking the same question as before. You're already in Minecraft, on or near a crafting table.", Some(7));
+        r.pano_as("You are playing Minecraft, but I cannot watch exactly what you are doing.", Some(8));
+        // Talked over half way into its ninth word; the second never played.
+        assert!(r.heard(7, Heard::Share(8.5 / 17.0)).is_some());
+        assert!(r.heard(8, Heard::Nothing).is_some());
+        // The tasks hand their replies over once they end, with markdown the bubble's copy lost.
+        r.pano("You're asking the **same** question as before. You're already in Minecraft, on or near a crafting table.");
+        r.pano("You are playing Minecraft, but I cannot watch exactly what you are doing.");
+        r.push("I'm not asking how do I crash.".into());
+        let lines = r.lines();
+        assert_eq!(
+            lines,
+            vec![
+                "Specifically.".to_string(),
+                format!("{PANO}You're asking the same question as before. You're already{CUT_OFF}"),
+                format!("{UNSAID}You are playing Minecraft, but I cannot watch exactly what you are doing."),
+                "I'm not asking how do I crash.".to_string(),
+            ]
+        );
+        let a = for_answer(&r.thread());
+        assert_eq!(a[2], "Pano didn't say: You are playing Minecraft, but I cannot watch exactly what you are doing.");
+        // Heard in full, or not reported at all (spoken replies off: shown as text): as it was.
+        r.pano_as("Opening Chrome.", Some(9));
+        assert!(r.heard(9, Heard::Share(1.0)).is_none());
+        assert!(r.heard(99, Heard::Nothing).is_none());
+        assert_eq!(r.lines().last().unwrap(), &format!("{PANO}Opening Chrome."));
     }
 
     #[test]

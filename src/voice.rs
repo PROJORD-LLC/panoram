@@ -7,7 +7,7 @@
 
 use crossbeam_channel::{RecvTimeoutError, Sender};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -104,6 +104,7 @@ impl Echo {
     pub fn cut(&self) {
         self.cut.store(true, Ordering::Relaxed);
         self.drop_waiting.store(true, Ordering::Relaxed);
+        talked_over_turns();
     }
 
     /// Whether what's playing was stopped (interrupted or hushed).
@@ -389,6 +390,56 @@ const CAPTION: char = '\u{6}';
 /// it's never cut off or dropped for a newer answer, and lines queue in the order they come.
 const LANE: char = '\u{e}';
 
+/// Put after a line's words, before the turn it answers ([`Speak::for_lane`]: the lane's id), and
+/// before its caption id.
+const TURN: char = '\u{f}';
+
+/// Every turn with a lower id was open when words talked over Pano ([`Echo::cut`]): what it still
+/// has to say comes too late. Lane ids only grow (lanes.rs `next_id`), so the words' own turn,
+/// opened after them, is never among them.
+static TALKED_OVER_BELOW: AtomicU64 = AtomicU64::new(0);
+
+/// Turns stopped or replaced by a newer request (engine.rs, once the lane has ended), newest last.
+static CLOSED_TURNS: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
+
+/// Tests that talk over Pano ([`Echo::cut`]) take turns, so one doesn't close another's new turn.
+#[cfg(test)]
+static TURNS_TEST: Mutex<()> = Mutex::new(());
+
+/// Words talked over Pano: every turn open now is closed for speech.
+fn talked_over_turns() {
+    TALKED_OVER_BELOW.fetch_max(crate::lanes::next_id(), Ordering::Relaxed);
+}
+
+/// Turn `id` (a lane) was stopped or replaced: a line of it that hasn't played yet never does.
+pub fn close_turn(id: u64) {
+    if let Ok(mut c) = CLOSED_TURNS.lock() {
+        c.push_back(id);
+        while c.len() > 64 {
+            c.pop_front();
+        }
+    }
+}
+
+/// Whether what turn `id` has to say is no longer wanted: words talked over Pano while it was open,
+/// or it was stopped or replaced (its lane's stop switch, or [`close_turn`]). Its lines are dropped
+/// whenever they arrive, except those that must be heard ([`ALWAYS`]).
+pub fn turn_closed(id: u64) -> bool {
+    id < TALKED_OVER_BELOW.load(Ordering::Relaxed)
+        || CLOSED_TURNS.lock().is_ok_and(|c| c.contains(&id))
+        || crate::lanes::cancel_of(id).is_some_and(|c| c.load(Ordering::Relaxed))
+}
+
+/// A line answering `turn` that comes once that turn is closed ([`turn_closed`]): never said. Lines
+/// that must be heard ([`ALWAYS`]) and lines answering no turn always are.
+fn too_late(turn: Option<u64>, always: bool) -> bool {
+    !always && turn.is_some_and(turn_closed)
+}
+
+/// Ids for lines said without being shown, so the voice still reports what of them was heard
+/// (spoken.rs, conversation.rs). Apart from the bar's caption ids, which count up from 1.
+static VOICE_ONLY: AtomicU64 = AtomicU64::new(1 << 62);
+
 /// What the rest of Panoram sends Pano's words through. A message just shown on screen by the
 /// same thread, in the same words, is linked to its caption, so the bar shows it as it's heard.
 #[derive(Clone)]
@@ -396,36 +447,41 @@ pub struct Speak {
     tx: Sender<String>,
     /// Lines from a task's lane queue behind the others and are never cut off ([`LANE`]).
     lane: bool,
+    /// The turn its lines answer (the lane's id): dropped once that turn is closed ([`turn_closed`]).
+    turn: Option<u64>,
 }
 
 impl Speak {
     /// The same voice for one of the tasks running side by side (plan AA): its lines wait their
     /// turn, none cutting off another, and an answer to something newer doesn't drop them.
-    pub fn for_lane(&self, _id: u64) -> Speak {
-        Speak { tx: self.tx.clone(), lane: true }
+    pub fn for_lane(&self, id: u64) -> Speak {
+        Speak { tx: self.tx.clone(), lane: true, turn: Some(id) }
     }
 
     pub fn send(&self, text: String) -> Result<(), crossbeam_channel::SendError<String>> {
         let shown = crate::ui_state::take_shown_here();
-        let text = match link(shown, &text, will_speak(&text)) {
-            Some(id) => {
-                crate::spoken::queued(id);
-                format!("{text}{CAPTION}{id}")
+        let speaks = will_speak(&text);
+        let caption = link(shown, &text, speaks).or_else(|| {
+            // Said without being shown: still written to the log and kept in the conversation,
+            // like every line Pano shows (ui_state.rs `put_sources`), with an id of its own so
+            // what's heard of it is kept, not what was sent. Pieces of a streamed AI reply are
+            // left out: the engine keeps the whole answer.
+            if text.starts_with([REPLY, PART]) || !speaks {
+                return None;
             }
-            None => {
-                // Said without being shown: still written to the log and kept in the conversation,
-                // like every line Pano shows (ui_state.rs `put_sources`). Pieces of a streamed AI
-                // reply are left out: the engine keeps the whole answer.
-                if !text.starts_with([REPLY, PART]) && will_speak(&text) {
-                    let words = said_words(&text);
-                    if !words.trim().is_empty() {
-                        crate::ui_state::log_said(&words);
-                        crate::conversation::shown(&words);
-                    }
-                }
-                text
+            let words = said_words(&text);
+            if words.trim().is_empty() {
+                return None;
             }
-        };
+            let id = VOICE_ONLY.fetch_add(1, Ordering::Relaxed);
+            crate::ui_state::log_said(&words);
+            crate::conversation::shown_as(&words, id);
+            Some(id)
+        });
+        if let Some(id) = caption {
+            crate::spoken::queued(id);
+        }
+        let text = tagged(text, self.turn, caption);
         // A task's line never replaces another: its "newest answer" mark goes.
         let text = if self.lane { format!("{LANE}{}", text.strip_prefix(REPLY).unwrap_or(&text)) } else { text };
         self.tx.send(text)
@@ -443,7 +499,7 @@ fn link(shown: Option<(u64, String)>, text: &str, will_speak: bool) -> Option<u6
 #[cfg(test)]
 pub fn test_channel() -> (Speak, crossbeam_channel::Receiver<String>) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    (Speak { tx, lane: false }, rx)
+    (Speak { tx, lane: false, turn: None }, rx)
 }
 
 /// Whether the voice will say this message (rather than skip it).
@@ -458,6 +514,29 @@ fn said_words(text: &str) -> String {
     match t.strip_prefix(IN_VOICE) {
         Some(body) => body.lines().filter_map(|l| l.split_once('\u{1f}')).map(|(_, l)| l).collect::<Vec<_>>().join(" "),
         None => t.to_string(),
+    }
+}
+
+/// A message to the voice with the turn it answers and the caption it was shown as after its words.
+fn tagged(text: String, turn: Option<u64>, caption: Option<u64>) -> String {
+    let text = match turn {
+        Some(t) => format!("{text}{TURN}{t}"),
+        None => text,
+    };
+    match caption {
+        Some(id) => format!("{text}{CAPTION}{id}"),
+        None => text,
+    }
+}
+
+/// A message (its caption id already taken off) without the turn it answers, and the turn.
+fn untag_turn(msg: &str) -> (String, Option<u64>) {
+    match msg.rsplit_once(TURN) {
+        Some((text, id)) => match id.parse() {
+            Ok(id) => (text.to_string(), Some(id)),
+            Err(_) => (msg.to_string(), None),
+        },
+        None => (msg.to_string(), None),
     }
 }
 
@@ -687,6 +766,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 }
                 // The caption it was shown as, if any: told what's heard of it (spoken.rs).
                 let (msg, caption) = untag(&msg);
+                // The turn it answers, if it's a task's.
+                let (msg, turn) = untag_turn(&msg);
                 let streamed = msg.starts_with(PART);
                 let msg = msg.strip_prefix(PART).unwrap_or(&msg).to_string();
                 // Spoken replies are off: the caption under the bubble still shows them.
@@ -694,6 +775,23 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                     Some(t) => (t.to_string(), true),
                     None => (msg, false),
                 };
+                // Its turn was talked over, stopped or replaced, however late it comes: never
+                // heard, and the conversation keeps it as not said (owner's log, Dec 26, 2026).
+                // A question waiting for a spoken yes, or the terms, still comes.
+                if let Some(t) = turn.filter(|_| too_late(turn, always)) {
+                    if let Some(id) = caption {
+                        crate::spoken::replaced(id);
+                    }
+                    crate::logs::append("voice", &format!("dropped a line of task {t}, which you talked over or was stopped"));
+                    if streamed {
+                        while let Ok(m) = queue.pop_front().map(Ok).unwrap_or_else(|| rx.recv_timeout(Duration::from_secs(120))) {
+                            if m.starts_with(END) {
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let skip = (!enabled() && !always) || speaker.is_none();
                 let model = if skip {
                     None
@@ -935,7 +1033,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
             }
         })
         .expect("spawn voice thread");
-    Speak { tx, lane: false }
+    Speak { tx, lane: false, turn: None }
 }
 
 /// Plays samples made elsewhere (the song) in Pano's place, with the echo check told the words.
@@ -1022,6 +1120,7 @@ mod stream_tests {
     /// a question waiting for a spoken yes (and the terms) still comes.
     #[test]
     fn talked_over_drops_what_waited_behind() {
+        let _turns = super::TURNS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         use super::{drop_waiting, reply, Echo, ALWAYS, LANE};
         use std::collections::VecDeque;
         use std::sync::atomic::Ordering;
@@ -1038,6 +1137,52 @@ mod stream_tests {
         let echo = Echo::default();
         echo.cut();
         assert!(echo.drop_waiting.load(Ordering::Relaxed) && echo.cut_or_hushed());
+    }
+
+    /// The owner's log, Dec 26, 2026: a task's reply that came after words had talked over Pano (and
+    /// dropped what waited) was still said. Each line carries the turn it answers; one whose turn was
+    /// open when the words came is dropped whenever it arrives, as is one whose task was stopped. A
+    /// question waiting for a spoken yes still comes, and the words' own answer plays.
+    #[test]
+    fn a_late_line_of_a_talked_over_turn_is_dropped() {
+        let _turns = super::TURNS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        use super::{close_turn, too_late, untag, untag_turn, Echo, ALWAYS, LANE};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let (speak, rx) = super::test_channel();
+        let earlier = crate::lanes::open("what's on my screen", Arc::new(AtomicBool::new(false)));
+        Echo::default().cut();
+        let words = crate::lanes::open("I'm not asking how do I crash.", Arc::new(AtomicBool::new(false)));
+        // What the voice makes of each line as it arrives.
+        let arrives = |rx: &crossbeam_channel::Receiver<String>| {
+            let m = rx.try_recv().expect("sent");
+            let (m, _caption) = untag(m.strip_prefix(LANE).unwrap_or(&m));
+            let (m, turn) = untag_turn(&m);
+            let always = m.starts_with(ALWAYS);
+            (m, turn, too_late(turn, always))
+        };
+        speak.for_lane(earlier).send("You are playing Minecraft, but I cannot watch exactly what you are doing.".into()).unwrap();
+        let (m, turn, late) = arrives(&rx);
+        assert_eq!((m.as_str(), turn), ("You are playing Minecraft, but I cannot watch exactly what you are doing.", Some(earlier)));
+        assert!(late, "a reply to a turn that was talked over is said");
+        speak.for_lane(earlier).send(format!("{ALWAYS}Send the email to Sam now?")).unwrap();
+        assert!(!arrives(&rx).2, "a question waiting for a yes is dropped");
+        speak.for_lane(words).send("You make a crafting table from four planks.".into()).unwrap();
+        assert!(!arrives(&rx).2, "the answer to the words over Pano is dropped");
+        // Not a task's: no turn, never dropped for one.
+        speak.send("Okay.".into()).unwrap();
+        assert_eq!(arrives(&rx), ("Okay.".to_string(), None, false));
+        // A task stopped (or replaced by a newer request): its lines go too, while it runs and after.
+        let stopped = crate::lanes::open("open Chrome", Arc::new(AtomicBool::new(false)));
+        assert!(!too_late(Some(stopped), false));
+        crate::lanes::stop(stopped);
+        assert!(too_late(Some(stopped), false));
+        crate::lanes::close(stopped);
+        close_turn(stopped);
+        assert!(too_late(Some(stopped), false));
+        for id in [earlier, words] {
+            crate::lanes::close(id);
+        }
     }
 
     /// "How's it going?" asked twice while the first was still being answered: the second answer

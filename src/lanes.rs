@@ -93,6 +93,12 @@ pub fn open(request: &str, cancel: Arc<AtomicBool>) -> u64 {
     id
 }
 
+/// The id the next lane will get: every lane opened so far has a lower one (voice.rs: words over
+/// Pano close every turn opened before them).
+pub fn next_id() -> u64 {
+    NEXT.load(Ordering::Relaxed)
+}
+
 /// Held by a lane's thread while it runs: the lane ends when it's dropped, freeing all it holds.
 pub struct Entered(u64);
 

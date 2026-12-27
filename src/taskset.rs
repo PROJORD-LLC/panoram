@@ -198,7 +198,8 @@ pub fn dump_router() -> Result<()> {
 
 /// `Panoram --dump-router-spec`: what Projord's router model is trained and tested against, as one JSON
 /// object: this Panoram's version, the gate's instructions, the name hint, Pano's control phrases
-/// and the router's hand-written test cases. The projord-ai repo keeps one per Panoram version
+/// and the router's hand-written test cases (with what rang, or said over Pano's voice, where that
+/// matters). The projord-ai repo keeps one per Panoram version
 /// (projord-ai/training/gate/panoram/).
 pub fn dump_router_spec() -> Result<()> {
     let cases: Vec<Value> = crate::router::CASES
@@ -208,6 +209,9 @@ pub fn dump_router_spec() -> Result<()> {
         })
         .chain(crate::router::RING_CASES.iter().map(|(ringing, utterance, expected)| {
             json!({"recent": [], "unfinished": [], "utterance": utterance, "busy": null, "ringing": ringing, "expected": expected})
+        }))
+        .chain(crate::router::TALKED_OVER_CASES.iter().map(|(recent, utterance, expected)| {
+            json!({"recent": recent, "unfinished": [], "utterance": utterance, "busy": null, "talked_over": true, "expected": expected})
         }))
         .collect();
     let spec = json!({

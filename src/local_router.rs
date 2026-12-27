@@ -252,6 +252,10 @@ pub struct Signals {
     /// with the rest, so labels from use carry it; not in the Training Program's recordings, whose
     /// Terms list the signals above.
     pub ring: Option<Ring>,
+    /// It was said over Pano's voice and stopped it (ears.rs `Heard::talked_over`): the person was
+    /// talking to Pano ([`said_over_pano`]). Kept in the local log like the ring, not in the
+    /// Training Program's recordings.
+    pub talked_over: bool,
 }
 
 /// What was ringing, as the router reads it: "timer", "alarm" or "ring", and for how long.
@@ -295,7 +299,18 @@ fn signal_features(s: &Signals) -> Vec<String> {
         out.push(format!("s:ringing:{}", r.kind));
         out.push(format!("s:ringing_for:{}", since_step(r.for_s)));
     }
+    if s.talked_over {
+        out.push("s:talked_over".into());
+    }
     out
+}
+
+/// Words that stopped Pano by being said over its voice are for Pano, unless another signal clearly
+/// says otherwise: the voice print heard someone else (owner's log, Dec 26, 2026: "I'm not asking."
+/// stopped Pano, then was dropped as not for it on this computer's guess). The computer's own sound
+/// doesn't count against it: Pano's voice was that sound.
+pub fn said_over_pano(s: &Signals) -> bool {
+    s.talked_over && s.voice != Some(false)
 }
 
 /// Seconds since Pano last spoke or acted, in the steps the model reads: "5", "30", "300", "long".
@@ -602,8 +617,10 @@ mod tests {
     #[test]
     fn signal_features_match_train_py() {
         assert!(signal_features(&Signals::default()).is_empty());
-        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1), ring: None };
+        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1), ring: None, talked_over: false };
         assert_eq!(signal_features(&s), ["s:voice:yes", "s:other_recent", "s:computer_sound:no", "s:since_pano:30", "s:loud:low"]);
+        let s = Signals { computer_sound: Some(true), since_pano_s: Some(2.0), talked_over: true, ..Default::default() };
+        assert_eq!(signal_features(&s), ["s:computer_sound:yes", "s:since_pano:5", "s:talked_over"]);
         let s = Signals { computer_sound: Some(true), ring: Some(Ring { kind: "timer", for_s: 11.0 }), ..Default::default() };
         assert_eq!(signal_features(&s), ["s:computer_sound:yes", "s:ringing:timer", "s:ringing_for:30"]);
         let s = Signals { since_pano_s: Some(400.0), loudness: Some(1), ..Default::default() };
