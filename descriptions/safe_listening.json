@@ -57,5 +57,44 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can turn down music and videos automatically when you speak, but I can't silence other loud sounds. You're not signed in to a Projord account yet, so advanced features might need that.",
+        "I can lower the volume when you're talking, but I cannot permanently block or filter loud sounds to protect your ears.",
+        "I can lower music or other sounds when you speak, but I can't make really loud system sounds quieter. For that, check your computer's volume settings."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can turn down music and videos automatically when you speak, but I can't silence other loud sounds. You're not signed in to a Projord account yet, so advanced features might need that."
+          },
+          {
+            "right": false,
+            "answer": "I can lower the volume when you're talking, but I cannot permanently block or filter loud sounds to protect your ears."
+          },
+          {
+            "right": false,
+            "answer": "I can lower music or other sounds when you speak, but I can't make really loud system sounds quieter. For that, check your computer's volume settings."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

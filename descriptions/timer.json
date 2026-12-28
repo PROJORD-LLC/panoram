@@ -1,7 +1,7 @@
 {
   "tool": "timer",
   "description": "This code manages alarm reminders by validating input and executing actions like setting, listing, canceling, stopping, or snoozing alerts.",
-  "use": false,
+  "use": true,
   "sources": [
     {
       "file": "src/clock/tool.rs",
@@ -16,12 +16,114 @@
   "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-timer-reminder",
+      "e-timer-reminder-left",
+      "e-timer-reminder-cancel",
+      "e-alarm-snooze"
+    ],
+    "runs": 3,
+    "out_of": 12,
+    "current": 1,
+    "versions": [
+      2
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-timer-reminder": [
+          "not a fitting action: alarm",
+          "not a fitting action: alarm",
+          "not a fitting action: alarm"
+        ],
+        "e-timer-reminder-left": [
+          "finished early: The reminder is set for 10 minutes from when it was created. Since we're now at a different time, it should be active and counting down from that 10-minute wind",
+          "finished early: The timer for \"call mom\" was set for 10 minutes. Since the current time is 3:42 PM, the reminder will go off at 3:52 PM.",
+          "finished early: The reminder for \"call mom\" is set for 10 minutes. It will go off at 3:52 PM."
+        ],
+        "e-alarm-snooze": [
+          "finished early: Got it. I'll snooze your 7 am alarm for a while.",
+          "finished early: Got it — snoozing your 7 am alarm for a few more minutes.",
+          "finished early: Got it, I'll snooze the 7 am alarm for a few more minutes."
+        ],
+        "e-timer-reminder-cancel": [
+          "not a fitting action: alarm",
+          "not a fitting action: alarm"
+        ]
+      },
+      "version 1": {
+        "e-timer-reminder": [
+          "not a fitting action: alarm",
+          "not a fitting action: alarm",
+          "not a fitting action: alarm"
+        ],
+        "e-timer-reminder-left": [
+          "finished early: Your reminder to call mom is set for 10 minutes from now.",
+          "finished early: The reminder is set for 10 minutes from now, so it will go off at 3:52 PM today."
+        ],
+        "e-timer-reminder-cancel": [
+          "not a fitting action: alarm",
+          "not a fitting action: alarm"
+        ],
+        "e-alarm-snooze": [
+          "finished early: Got it — I'll snooze your 7 am alarm for a few minutes.",
+          "finished early: Got it — I'll snooze your 7 am alarm by a few minutes.",
+          "finished early: Got it. Your 7 am alarm is still set, but I can snooze it now. It'll wait another 10 minutes before ringing."
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-28",
-  "fact": "This tool manages timers by accepting commands to set, list, cancel, stop, or snooze them, while validating input parameters against a defined schema.",
+  "fact": "This tool manages timer operations by accepting commands to set durations, query status, cancel active timers, stop them, or snooze them.",
   "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-timer-reminder"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "a-timer-reminder": [
+        "I can set an alarm for a specific time or repeat a simple step on a timer, but I cannot set a general reminder for you right now.",
+        "I can set a timer to repeat a simple action, but I cannot give you a spoken reminder without an AI service connected."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you remind me about something in a few minutes?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can set an alarm for a specific time or repeat a simple step on a timer, but I cannot set a general reminder for you right now."
+          },
+          {
+            "right": false,
+            "answer": "I can set a timer to repeat a simple action, but I cannot give you a spoken reminder without an AI service connected."
+          },
+          {
+            "right": true,
+            "answer": "I can set an alarm for you to remind you of something in a few minutes. Would you like me to set that now?"
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

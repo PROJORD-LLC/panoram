@@ -1,6 +1,6 @@
 {
   "tool": "weather",
-  "description": "This tool checks current and forecasted weather by verifying the user's account, fetching location data from the internet, and formatting the results with temperature, wind, and precipitation details.",
+  "description": "This function checks weather conditions by fetching data from an online service, converting temperatures, and describing current and future forecasts in plain language.",
   "use": false,
   "sources": [
     {
