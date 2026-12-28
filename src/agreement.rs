@@ -71,8 +71,8 @@ pub const LINKS: Links = &[
 ];
 /// Projord's own pages, agreed to with Panoram's for the Projord account Panoram works through
 /// (Terms of Use v6: "for the Projord account Panoram works through").
-pub const PROJORD_TERMS_URL: &str = "https://projord.com/terms";
-pub const PROJORD_PRIVACY_URL: &str = "https://projord.com/privacy";
+pub const PROJORD_TERMS_URL: &str = "https://www.projord.com/terms";
+pub const PROJORD_PRIVACY_URL: &str = "https://www.projord.com/privacy";
 
 /// Projord confirmed the agreement. Set at start from config and when a receipt arrives.
 static CONFIRMED: AtomicBool = AtomicBool::new(false);
