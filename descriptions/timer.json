@@ -1,27 +1,27 @@
 {
   "tool": "timer",
-  "description": "This function triggers a training program notice by checking prerequisites like tester status and window focus before signaling the user to join.",
+  "description": "This module manages alarm timers by validating user commands like setting, listing, or canceling reminders, then executing the requested action.",
   "use": false,
   "sources": [
     {
-      "file": "src/agent.rs",
-      "start": "crate::training_voice::TOOL =>"
+      "file": "src/clock/tool.rs",
+      "start": "pub fn schema("
     },
     {
-      "file": "src/training_voice.rs",
-      "start": "fn call("
+      "file": "src/clock/tool.rs",
+      "start": "pub fn run("
     }
   ],
-  "code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
-  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
+  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-25",
-  "fact": "The tool initiates a request to join the training program by verifying user eligibility and location before generating a confirmation message.",
-  "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
+  "made": "2026-12-28",
+  "fact": "This tool manages a timer by accepting commands to start, check remaining time, list active timers, cancel, stop, or snooze based on provided parameters.",
+  "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a"
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
 }

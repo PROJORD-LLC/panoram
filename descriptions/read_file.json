@@ -42,67 +42,44 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool safely reads the contents of a specified file or spreadsheet, checks for sensitive security paths to prompt user confirmation, and returns a summarized preview of the data including headers and the first few rows.",
+  "fact": "The tool reads files from various formats, checks for sensitive content like passwords, displays a preview of the data, and logs the action for security awareness.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a",
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
   "fact_score": {
     "judge": [
       "local",
       "open-model-28c38ce3"
     ],
     "tasks": [
-      "check-read_file-0",
-      "check-read_file-1"
+      "check-read_file-0"
     ],
     "runs": 3,
     "passed": 1,
-    "out_of": 6,
+    "out_of": 3,
     "failed": {
       "check-read_file-0": [
-        "I don't know the specific name of that tool, but you can find more details at projord.com/panoram.",
-        "I'm not sure which specific tool handles file contents and sensitive paths, but you can check the Projord website for more details."
-      ],
-      "check-read_file-1": [
-        "I'm not sure about specific security paths detected by that function, and projord.com/panoram has more details.",
-        "I don't know which specific security paths are detected, and since my setup has no AI connected, I can't run that function for you.",
-        "I'm not sure about the specific security paths that function detects."
+        "I'm not sure which specific tool you're referring to, but you can check the settings or help menu for details.",
+        "There isn't a single named tool for that exact mix of tasks, but Panoram uses different tools to read files and check for secrets, and another separate tool to display previews of spreadsheets and dat"
       ]
     },
     "answers": [
       {
-        "question": "Which tool reads file contents and checks for sensitive paths?",
+        "question": "Which tool handles reading files, checking for secrets, and displaying previews?",
         "said": [
-          {
-            "right": false,
-            "answer": "I don't know the specific name of that tool, but you can find more details at projord.com/panoram."
-          },
           {
             "right": true,
-            "answer": "The tool that safely reads files checks for sensitive security paths before showing you the data."
+            "answer": "I don't have the exact name of that specific tool from the available facts."
           },
           {
             "right": false,
-            "answer": "I'm not sure which specific tool handles file contents and sensitive paths, but you can check the Projord website for more details."
-          }
-        ]
-      },
-      {
-        "question": "What security paths are detected by the secret_path function?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure about specific security paths detected by that function, and projord.com/panoram has more details."
+            "answer": "I'm not sure which specific tool you're referring to, but you can check the settings or help menu for details."
           },
           {
             "right": false,
-            "answer": "I don't know which specific security paths are detected, and since my setup has no AI connected, I can't run that function for you."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure about the specific security paths that function detects."
+            "answer": "There isn't a single named tool for that exact mix of tasks, but Panoram uses different tools to read files and check for secrets, and another separate tool to display previews of spreadsheets and dat"
           }
         ]
       }
@@ -110,17 +87,9 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Which tool reads file contents and checks for sensitive paths?",
+        "say": "Which tool handles reading files, checking for secrets, and displaying previews?",
         "answer_has": [
           "read_file"
-        ]
-      },
-      {
-        "say": "What security paths are detected by the secret_path function?",
-        "answer_has": [
-          ".ssh",
-          ".env",
-          "credentials.json"
         ]
       }
     ]

@@ -18,12 +18,12 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "The tool extracts mathematical formulas from a specified screen region by first attempting to read existing text and then capturing and processing a cropped image if no text is found.",
+  "fact": "This tool extracts mathematical text from a specific screen region by detecting existing LaTeX or reading the cropped image to convert visual formulas into text.",
   "fact_code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
-  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a",
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
   "fact_score": {
     "judge": [
       "local",
@@ -42,15 +42,15 @@
         "said": [
           {
             "right": true,
-            "answer": "The maths reader tool helps you set, list, or stop calculations, and it can also extract mathematical formulas from a specific area of your screen."
+            "answer": "The tool extracts math formulas from the screen by detecting text or reading images."
           },
           {
             "right": true,
-            "answer": "The maths reader tool finds formulas on the screen, either by reading text or capturing an image if no text is found. It then runs algebra commands like setting, listing, or stopping calculations to g"
+            "answer": "The maths reader finds formulas on your screen and turns them into text."
           },
           {
             "right": true,
-            "answer": "The maths reader finds formulas on your screen and extracts them for you. It tries to read text first and takes a picture of the area if it can't."
+            "answer": "The primary function is to extract mathematical text, either by detecting existing LaTeX or by reading a cropped image of a formula."
           }
         ]
       }
@@ -61,8 +61,8 @@
         "say": "What is the primary function of the maths reader tool?",
         "answer_has": [
           "extract",
-          "formulas",
-          "screen region"
+          "mathematical text",
+          "LaTeX"
         ]
       }
     ]

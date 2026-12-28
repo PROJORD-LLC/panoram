@@ -1,6 +1,6 @@
 {
   "tool": "weather",
-  "description": "This function retrieves and formats current weather data from an API, handling authentication errors and presenting temperature, wind, and precipitation details in the user's preferred units.",
+  "description": "This function retrieves current and forecasted weather data for a specific location, converts temperatures to the user's preferred scale, and formats a detailed textual report including wind, rain, and daily highs.",
   "use": false,
   "sources": [
     {
@@ -20,16 +20,16 @@
       "start": "fn fahrenheit("
     }
   ],
-  "code_sha256": "4c6008688529c3e1ef12f27c5fa726eb5a0e85ec0ef4bbb379de0febfd9c3448",
-  "examples_sha256": "e76968bc67c277e452b104251b9754af9b13eaa8d6f2d62cb3943046c153175c",
-  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
+  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-26",
+  "made": "2026-12-28",
   "fact": "This tool retrieves current and forecasted weather data for a specific location, processes temperature units based on regional settings, and formats a detailed textual report including wind, precipitation, and daily outlooks.",
   "fact_code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
   "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_rejected": false
 }

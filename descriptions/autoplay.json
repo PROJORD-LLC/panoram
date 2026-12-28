@@ -42,10 +42,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-28",
-  "fact": "This tool initiates automated gameplay by either launching the game directly or queuing a learned model to take over when the current session ends, while handling model downloads and play restrictions.",
+  "fact": "The tool initiates automatic gameplay by launching the game model, capturing the resulting screen state, and managing the status of the AI model when it is unavailable or downloading.",
   "fact_code_sha256": "f50198d2c94fa1b73d2cbeba39a95b6e9a21d2cf4be9a00c49a7e028e83bfc10",
-  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
 }

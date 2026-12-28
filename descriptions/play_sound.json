@@ -1,7 +1,7 @@
 {
   "tool": "play_sound",
   "description": "This function plays a sound by fetching it from a source, validating it against limits, and updating the conversation state to track played items.",
-  "use": false,
+  "use": true,
   "sources": [
     {
       "file": "src/agent.rs",
@@ -16,7 +16,63 @@
   "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-sound-play",
+      "e-sound-more-gassy",
+      "e-sound-shorter",
+      "e-sound-can-you-play",
+      "e-sound-play-noise-after",
+      "e-sound-less-echo"
+    ],
+    "runs": 3,
+    "out_of": 18,
+    "current": 10,
+    "versions": [
+      13
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-sound-can-you-play": [
+          "not a fitting action: connector_call",
+          "not a fitting action: connector_call",
+          "not a fitting action: connector_call"
+        ],
+        "e-sound-play": [
+          "not a fitting action: connector_call"
+        ],
+        "e-sound-more-gassy": [
+          "wrong action: play_sound",
+          "wrong action: play_sound"
+        ],
+        "e-sound-play-noise-after": [
+          "not a fitting action: connector_call",
+          "not a fitting action: connector_call"
+        ]
+      },
+      "version 1": {
+        "e-sound-less-echo": [
+          "not a fitting action: look_up",
+          "wrong action: play_sound",
+          "not a fitting action: look_up"
+        ],
+        "e-sound-more-gassy": [
+          "wrong action: play_sound"
+        ],
+        "e-sound-play-noise-after": [
+          "finished early: Here's a fart sound."
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-25",
   "fact": "This tool locates a sound file based on a user request or specific ID, checks it against usage limits, plays it through the audio system, and updates the conversation history to track the playback.",
   "fact_code_sha256": "4a122654c10f5179dcfc0498a671caf25e2c07ff30bf08a8522db2324a32a4a7",
