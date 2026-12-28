@@ -5,7 +5,7 @@
 //! step every 50 ms from the newest frame, each step giving the next few sub-steps 10 ms apart, so
 //! a key or mouse change can go out every 10 ms. It hands back on events, never on a timer of its
 //! own. Open-ended play (no `secs`) goes on until the person takes over or says stop, the game
-//! leaves the front, or play fails; menus, maps, inventories and death screens are played like the
+//! leaves the front (play ends at once, so no key reaches another window), or play fails; menus, maps, inventories and death screens are played like the
 //! rest of the game, and loading screens are waited through (owner, Dec 27, 2026). A task with an
 //! end also hands back when its time is up, the screen stops changing or loading lasts past
 //! [`LOADING`], so the main model can judge whether it's done.
@@ -44,7 +44,7 @@ const LAST_DIM: usize = 64;
 const UNCHANGED: Duration = Duration::from_secs(4);
 /// A loading screen is waited through for up to this long.
 const LOADING: Duration = Duration::from_secs(30);
-/// The game out of the front this long: hand back.
+/// A window in the game that could buy or send (a checkout or a chat) this long: hand back.
 const AWAY: Duration = Duration::from_secs(10);
 /// The longest one autoplay call plays.
 pub const MAX_SECONDS: f64 = 600.0;
@@ -817,11 +817,15 @@ mod imp {
             (if front && !careful { os::client_rect(t.window) } else { None }, careful)
         }
 
-        /// Paused (the game isn't in front, or its window reads as a checkout or a chat): hands
-        /// back once that has lasted [`AWAY`].
+        /// The game isn't in front: hands back at once, so no key can reach another window
+        /// (owner, Dec 28, 2026). Its window reads as a checkout or a chat: pauses, and hands back
+        /// once that has lasted [`AWAY`].
         fn paused(&mut self, careful: bool, ui: &crate::ui_state::UiHandle) -> Option<Why> {
+            if !careful {
+                return Some(Why::NotInFront);
+            }
             let since = *self.away.get_or_insert_with(|| {
-                ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
+                ui.status("Paused: this window could buy or send · stop me anytime");
                 Instant::now()
             });
             (since.elapsed() >= AWAY).then_some(Why::NotInFront)
@@ -1222,6 +1226,18 @@ mod imp {
                 w.changed_at = Instant::now() - UNCHANGED - Duration::from_secs(1);
                 assert_eq!(w.frame(&frame).is_some(), back, "open {open}");
             }
+        }
+
+        /// The game leaving the front ends play at once; a checkout or chat window pauses first.
+        #[test]
+        fn leaving_the_front_hands_back_at_once() {
+            let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+            let mut w = Watch::new(true);
+            assert!(matches!(w.paused(false, &ui), Some(Why::NotInFront)));
+            let mut w = Watch::new(true);
+            assert!(w.paused(true, &ui).is_none());
+            w.away = Some(Instant::now() - AWAY - Duration::from_secs(1));
+            assert!(w.paused(true, &ui).is_some());
         }
     }
 }

@@ -774,8 +774,8 @@ impl Drop for Marked {
     }
 }
 
-/// Plays the program in front with its skill until `cancel` is set. Keys and buttons are let go
-/// whenever it pauses (the game isn't in front) and when it stops. `goal` is what the user asked.
+/// Plays the program in front with its skill until `cancel` is set or the game leaves the front.
+/// Keys and buttons are let go whenever it pauses (a checkout or chat window) and when it stops. `goal` is what the user asked.
 pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
     // The game keeps the card awake: no keep-awake pulses meanwhile.
     let _playing = crate::neural::awake::Playing::start();
@@ -962,14 +962,19 @@ mod imp {
                 }
                 judged.as_ref().is_some_and(|(_, b)| *b)
             };
+            if !front {
+                // The game left the front: play ends at once, so no key reaches another window
+                // (owner, Dec 28, 2026). The keys are let go after the loop.
+                ui.status("Stopped: the game left the front");
+                break;
+            }
             let Some(rect) = rect.filter(|_| !careful) else {
-                // The game isn't in front, or its window now reads as a checkout or a chat: let go
-                // of everything and wait.
+                // Its window now reads as a checkout or a chat: let go of everything and wait.
                 if !paused {
                     held.release(&mut enigo);
                     net.reset();
                     paused = true;
-                    ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
+                    ui.status("Paused: this window could buy or send · stop me anytime");
                 }
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
