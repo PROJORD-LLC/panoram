@@ -44,7 +44,7 @@ mod settings;
 mod setup_ai;
 mod screen_lock;
 mod setup_model;
-mod model_update;
+mod updates;
 mod sleep;
 mod history;
 mod home;
@@ -515,7 +515,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--model-check") {
         let a: Vec<String> = std::env::args().collect();
         let (name, dir) = (a.get(2).map(String::as_str).unwrap_or(""), a.get(3).map(String::as_str).unwrap_or(""));
-        match model_update::engine_check(name, std::path::Path::new(dir)) {
+        match updates::engine_check(name, std::path::Path::new(dir)) {
             Ok(s) => println!("{s}"),
             Err(e) => {
                 println!("model check failed: {e:#}");
@@ -844,16 +844,16 @@ impl App {
             agreeing,
             updater: {
                 // Checked again when the computer is locked or unlocked (screen_lock.rs). Model
-                // updates follow the same events (model_update.rs).
+                // updates follow the same events (updates.rs).
                 let u = updater::Updater::spawn(cc.egui_ctx.clone());
                 // A Projord server that answers "too old" (426) starts a check at once (net.rs).
                 let now = u.clone();
                 net::on_too_old(move || now.check_now());
-                model_update::check(true);
+                updates::check(true);
                 let again = u.clone();
                 screen_lock::on_change(move || {
                     again.check_again();
-                    model_update::check(false);
+                    updates::check(false);
                 });
                 u
             },
@@ -1009,7 +1009,7 @@ impl App {
         tester::set_asleep(true);
         self.ui.status("Asleep");
         self.updater.check_again();
-        model_update::check(false);
+        updates::check(false);
         // A version already installed takes over on the next frame (see update()).
         ctx.request_repaint();
     }

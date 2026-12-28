@@ -105,17 +105,17 @@ pub(crate) fn fits(m: &Model) -> bool {
     })
 }
 
-/// A newer version from Projord's signed model updates (model_update.rs), taken at the start and
+/// A newer version from Projord's signed model updates (updates.rs), taken at the start and
 /// used only when it loads with a head for each setup step holding exactly that step's tools.
 /// Without one, setup uses the version built in, which works offline.
 fn from_update() -> Option<&'static Model> {
     static M: OnceLock<Option<Model>> = OnceLock::new();
     M.get_or_init(|| {
-        crate::model_update::take(&crate::model_update::SETUP);
-        let path = crate::model_update::file(&crate::model_update::SETUP, "setup.bin")?;
+        crate::updates::take(&crate::updates::SETUP);
+        let path = crate::updates::file(&crate::updates::SETUP, "setup.bin")?;
         let m = std::fs::read(&path).ok().and_then(|b| Model::parse(&b)).filter(fits);
         if m.is_none() {
-            crate::model_update::refuse(&crate::model_update::SETUP, &anyhow::anyhow!("setup.bin doesn't have every step's head"));
+            crate::updates::refuse(&crate::updates::SETUP, &anyhow::anyhow!("setup.bin doesn't have every step's head"));
         } else {
             crate::logs::append("setup model", "using a newer version of Pano's setup model from Projord");
         }

@@ -103,12 +103,12 @@ pub fn decode(best: &[u32]) -> Vec<&'static str> {
 /// The recognizer, loaded for one correction and let go after (most people correct their name
 /// once, so it isn't kept in memory).
 pub fn recognizer() -> Result<Recognizer> {
-    // Not loaded between uses: a newer version from Projord (model_update.rs) goes into use here.
-    crate::model_update::take(&crate::model_update::NAME_SOUNDS);
-    if let Some(p) = crate::model_update::file(&crate::model_update::NAME_SOUNDS, FILE) {
+    // Not loaded between uses: a newer version from Projord (updates.rs) goes into use here.
+    crate::updates::take(&crate::updates::NAME_SOUNDS);
+    if let Some(p) = crate::updates::file(&crate::updates::NAME_SOUNDS, FILE) {
         match Recognizer::load(&p) {
             Ok(r) => return Ok(r),
-            Err(e) => crate::model_update::refuse(&crate::model_update::NAME_SOUNDS, &e),
+            Err(e) => crate::updates::refuse(&crate::updates::NAME_SOUNDS, &e),
         }
     }
     let d = dir();

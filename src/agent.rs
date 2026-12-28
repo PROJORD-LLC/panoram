@@ -990,10 +990,10 @@ fn execute_batch(
         // autoplay's first call fetches projord-game: it waits for the download, shown as every
         // download is, then plays (owner, Dec 27, 2026: Pano said it was playing while the model
         // was still downloading). A stop ends the wait.
-        if call.action == "autoplay" && crate::game::model().is_none() && crate::model_update::want_game() {
+        if call.action == "autoplay" && crate::game::model().is_none() && crate::updates::want_game() {
             ctx.ui.caption("Downloading");
             let cancel = &ctx.cancel;
-            crate::model_update::GAME_FETCHED.wait_timeout_until(GAME_FETCH_WAIT, || !crate::model_update::game_fetching() || cancel.load(Ordering::Relaxed));
+            crate::updates::GAME_FETCHED.wait_timeout_until(GAME_FETCH_WAIT, || !crate::updates::game_fetching() || cancel.load(Ordering::Relaxed));
         }
         let out = match call.action.as_str() {
             // projord-game plays the game in front inside this step and hands back on an event,
@@ -1045,8 +1045,8 @@ fn execute_batch(
                     )))
                 }
                 None => Ok(ToolOut {
-                    // The first ask fetches projord-game in the background (model_update.rs).
-                    text: if crate::model_update::want_game() {
+                    // The first ask fetches projord-game in the background (updates.rs).
+                    text: if crate::updates::want_game() {
                         "projord-game, the model that plays games, is downloading to this computer and can't play yet. Use play or keep_going meanwhile."
                     } else {
                         "projord-game, the model that plays games, isn't available on this computer yet. Use play or keep_going instead."

@@ -715,7 +715,7 @@ impl Chat {
             // Enough for a step's tool calls and a short reply.
             "max_tokens": MAX_TOKENS,
             "messages": self.messages,
-            "tools": offered_tools(crate::model_update::game_can_play()),
+            "tools": offered_tools(crate::updates::game_can_play()),
         });
         llm::projord_hint(&mut body);
         if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {

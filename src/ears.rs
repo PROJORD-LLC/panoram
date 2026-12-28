@@ -438,8 +438,8 @@ fn run(
     // The multilingual model, which also names each sentence's language (lang/mod.rs), heard
     // first in the default language; see whisper.rs `hearing_dir`.
     let lang = crate::lang::default();
-    // Nothing is heard yet: a newer hearing version from Projord goes into use (model_update.rs).
-    crate::model_update::take(&crate::model_update::HEARING);
+    // Nothing is heard yet: a newer hearing version from Projord goes into use (updates.rs).
+    crate::updates::take(&crate::updates::HEARING);
     let dir = whisper::ready(ui)?;
     // Pano's setup model, with the speech model's download (nothing without a release).
     if let Err(e) = crate::router_model::ready(ui) {
@@ -452,8 +452,8 @@ fn run(
     let mut stt = match Stt::load(&dir) {
         Ok(s) => s,
         // A newer version that doesn't load: back to the shipped one.
-        Err(e) if crate::model_update::active(&crate::model_update::HEARING).is_some() => {
-            crate::model_update::refuse(&crate::model_update::HEARING, &e);
+        Err(e) if crate::updates::active(&crate::updates::HEARING).is_some() => {
+            crate::updates::refuse(&crate::updates::HEARING, &e);
             Stt::load(&whisper::ready(ui)?)?
         }
         Err(e) => return Err(e),
@@ -769,14 +769,14 @@ fn run(
         };
         ui.status("Listening");
         // Between utterances: this one is written out and the next hasn't started, so a newer
-        // hearing version that's ready goes into use now (model_update.rs). Never during a game.
-        if crate::model_update::take(&crate::model_update::HEARING) {
+        // hearing version that's ready goes into use now (updates.rs). Never during a game.
+        if crate::updates::take(&crate::updates::HEARING) {
             match Stt::load(&whisper::hearing_dir()).and_then(|mut s| s.set_language(lang).map(|_| s)) {
                 Ok(s) => {
                     stt = s;
                     ui.log("Hearing with a newer speech model from Projord.");
                 }
-                Err(e) => crate::model_update::refuse(&crate::model_update::HEARING, &e),
+                Err(e) => crate::updates::refuse(&crate::updates::HEARING, &e),
             }
         }
         done

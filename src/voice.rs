@@ -302,7 +302,7 @@ pub fn old_computer() -> bool {
 }
 
 /// The voice model, loaded once (it's large, and every voice uses it) and again only when a newer
-/// version from Projord goes into use (model_update.rs).
+/// version from Projord goes into use (updates.rs).
 static MODEL: std::sync::Mutex<Option<Result<Arc<crate::voices::Model>, String>>> = std::sync::Mutex::new(None);
 
 /// The model, downloading and loading it the first time. `status` hears progress.
@@ -312,7 +312,7 @@ static MODEL: std::sync::Mutex<Option<Result<Arc<crate::voices::Model>, String>>
 /// part way, and nothing waits for the new one.
 pub fn model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, String> {
     let loaded = MODEL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.is_ok());
-    if loaded && crate::model_update::take(&crate::model_update::VOICE) {
+    if loaded && crate::updates::take(&crate::updates::VOICE) {
         let _ = std::thread::Builder::new().name("voice-update".into()).spawn(|| {
             if let Ok(m) = load_model(&|_| {}) {
                 *MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(m));
@@ -335,11 +335,11 @@ fn load_model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, Stri
     }
     let t = Instant::now();
     // A newer version of the voice's weights from Projord, else the shipped one.
-    let update = crate::model_update::file(&crate::model_update::VOICE, "kokoro.safetensors");
+    let update = crate::updates::file(&crate::updates::VOICE, "kokoro.safetensors");
     let m = match update.map(|w| crate::voices::Model::load_with(&dir, &w)) {
         Some(Ok(m)) => m,
         Some(Err(e)) => {
-            crate::model_update::refuse(&crate::model_update::VOICE, &e);
+            crate::updates::refuse(&crate::updates::VOICE, &e);
             crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?
         }
         None => crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?,

@@ -80,7 +80,7 @@ fn published() -> crate::fetch::File {
 
 /// The model to use, if there is one: PANORAM_WAKE_MODEL names a file to try (a run from the
 /// trainer, before it's published); otherwise the published one, once it's downloaded and
-/// checked; a newer version from Projord's signed model updates comes first (model_update.rs).
+/// checked; a newer version from Projord's signed model updates comes first (updates.rs).
 /// Pano with another name has none. Starts the download in the background the first time
 /// it's missing, so the next sleep has it; this one uses Whisper.
 pub fn load() -> Option<Model> {
@@ -96,12 +96,12 @@ pub fn load() -> Option<Model> {
             }
         };
     }
-    // A newer version from Projord (model_update.rs) goes into use here, as Pano goes to sleep.
-    crate::model_update::take(&crate::model_update::WAKE);
-    if let Some(p) = crate::model_update::file(&crate::model_update::WAKE, FILE) {
+    // A newer version from Projord (updates.rs) goes into use here, as Pano goes to sleep.
+    crate::updates::take(&crate::updates::WAKE);
+    if let Some(p) = crate::updates::file(&crate::updates::WAKE, FILE) {
         match Model::load(&p) {
             Ok(m) => return Some(m),
-            Err(e) => crate::model_update::refuse(&crate::model_update::WAKE, &e),
+            Err(e) => crate::updates::refuse(&crate::updates::WAKE, &e),
         }
     }
     if SHA256.is_empty() {

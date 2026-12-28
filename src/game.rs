@@ -13,7 +13,7 @@
 //!
 //! The model is an ONNX graph run by Panoram's engine (neural/), with the instruction turned into
 //! numbers once per instruction ([`instruction`]). It isn't in Panoram's download: it arrives the
-//! first time someone asks Pano to play, through the signed model updates (model_update.rs
+//! first time someone asks Pano to play, through the signed model updates (updates.rs
 //! `PROJORD_GAME`), and a newer version goes into use only when play next starts. Nothing here waits on
 //! a download or a signature while it plays.
 //!
@@ -400,7 +400,7 @@ static FILLER: Mutex<Option<(PathBuf, Filler)>> = Mutex::new(None);
 
 /// The gap filler's file, if it's on this computer; a new version is taken here with the model's.
 pub fn filler() -> Option<PathBuf> {
-    crate::model_update::file(&crate::model_update::PROJORD_GAME_FILLER, "filler.bin")
+    crate::updates::file(&crate::updates::PROJORD_GAME_FILLER, "filler.bin")
 }
 
 /// The game projord-game is playing now, and what it was told to do.
@@ -439,9 +439,9 @@ static LOADED: Mutex<Option<(PathBuf, Net)>> = Mutex::new(None);
 /// The model file in use, if projord-game is on this computer. A newly downloaded version is
 /// taken here, at the start of play, never during it.
 pub fn model() -> Option<PathBuf> {
-    crate::model_update::take(&crate::model_update::PROJORD_GAME);
-    crate::model_update::take(&crate::model_update::PROJORD_GAME_FILLER);
-    crate::model_update::file(&crate::model_update::PROJORD_GAME, "model.bin")
+    crate::updates::take(&crate::updates::PROJORD_GAME);
+    crate::updates::take(&crate::updates::PROJORD_GAME_FILLER);
+    crate::updates::file(&crate::updates::PROJORD_GAME, "model.bin")
 }
 
 /// Why play handed back.

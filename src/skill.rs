@@ -19,7 +19,7 @@
 //! (model.sig), and it's checked every time a skill is used. The trainer's upload credentials
 //! can't make one.
 //!
-//! Serials, as for the other models (model_update.rs): sign_skill.mjs writes a `serial` into the
+//! Serials, as for the other models (updates.rs): sign_skill.mjs writes a `serial` into the
 //! file's own manifest, one higher with every file it signs for that program, and the signature
 //! covers it with the rest of the file. Panoram keeps the highest serial it has taken for each
 //! skill (skills/<program>/serials.json) and refuses a file with a lower one, so an older signed
@@ -117,7 +117,7 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
 
 /// Projord's public keys for skills (Ed25519), by key id. The private halves never leave the
 /// owner's computer (docs/keys.md). Made with projord-ai/training/sign_skill.mjs.
-const SKILL_KEYS: &[(&str, &str)] = &[("s1", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1yenfOYAYY=")];
+pub(crate) const SKILL_KEYS: &[(&str, &str)] = &[("s1", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1yenfOYAYY=")];
 
 /// What a skill's signature signs: the program and the model file's fingerprint.
 /// projord-ai/training/sign_skill.mjs is the same.
@@ -208,6 +208,13 @@ fn serials(slug: &str) -> Serials {
     serials_path(slug).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// This path's record for a skill (highest serial, revoked serials): seeds the update path's
+/// first check of it (updates.rs `skill`).
+pub(crate) fn old_serials(slug: &str) -> (u64, Vec<u64>) {
+    let s = serials(slug);
+    (s.highest, s.revoked)
+}
+
 fn save_serials(slug: &str, s: &Serials) -> Result<()> {
     let path = serials_path(slug).ok_or_else(|| anyhow!("no data folder"))?;
     std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
@@ -233,8 +240,10 @@ fn trusted(slug: &str, path: &std::path::Path) -> bool {
 /// Last check per program: when, and the file it found (None: there's no skill).
 static CHECKED: Mutex<Vec<(String, Instant, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
-/// The skill file for a program, downloading it or a newer version when there is one. Uses the
-/// copy already here if the service can't be reached.
+/// The skill file for a program, downloading it or a newer version when there is one. Panoram's
+/// one update path comes first (updates.rs, builds.projord.com/updates/skills/); while it has
+/// nothing for the program, the tester service's copy, as before. Uses the copy already here if
+/// neither can be reached.
 pub fn fetch(slug: &str) -> Option<PathBuf> {
     if let Ok(c) = CHECKED.lock() {
         if let Some((_, at, found)) = c.iter().find(|(s, ..)| s == slug) {
@@ -243,12 +252,25 @@ pub fn fetch(slug: &str) -> Option<PathBuf> {
             }
         }
     }
-    let found = download(slug).unwrap_or_else(|e| {
-        crate::logs::append("skill", &format!("{slug}: {e:#}"));
-        let path = folder(slug)?.join("model.bin");
-        path.exists().then_some(path)
-    });
-    let found = found.filter(|p| trusted(slug, p));
+    let found = match crate::updates::skill(slug) {
+        crate::updates::Found::File(path) => Some(path),
+        crate::updates::Found::Withdrawn => {
+            // Withdrawn by Projord: the old path's copy goes too, and nothing runs.
+            if let Some(dir) = folder(slug) {
+                for f in ["model.bin", "model.sig", "etag"] {
+                    let _ = std::fs::remove_file(dir.join(f));
+                }
+            }
+            None
+        }
+        crate::updates::Found::Nothing => download(slug)
+            .unwrap_or_else(|e| {
+                crate::logs::append("skill", &format!("{slug}: {e:#}"));
+                let path = folder(slug)?.join("model.bin");
+                path.exists().then_some(path)
+            })
+            .filter(|p| trusted(slug, p)),
+    };
     if let Ok(mut c) = CHECKED.lock() {
         c.retain(|(s, ..)| s != slug);
         c.push((slug.to_string(), Instant::now(), found.clone()));

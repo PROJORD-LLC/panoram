@@ -80,7 +80,7 @@ mod tests {
         ("connectors/mod.rs", "ureq::Agent::config_builder()", "a connector's icon, from its own site"),
         ("fetch.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com or Hugging Face: nothing there checks a version"),
         ("home/discover.rs", "ureq::Agent::config_builder()", "devices on this network"),
-        ("model_update.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com: nothing there checks a version"),
+        ("updates.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com: nothing there checks a version"),
         ("updater.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com or GitHub's releases: the updater must work however old the copy is"),
         ("updater.rs", "ureq::get(", "a test, run by hand, against GitHub"),
         ("widgets/addon/mod.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com: nothing there checks a version"),

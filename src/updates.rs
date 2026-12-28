@@ -1,4 +1,15 @@
-//! Better trained versions of the models that run on this computer, without a Panoram release.
+//! Panoram's one update path for everything signed that changes without a Panoram release: better
+//! trained versions of the models that run on this computer, game skills (one per program) and, in
+//! the same shape, downloaded widgets. The app itself updates through updater.rs.
+//!
+//! **Groups.** Each group has its own keys and its own signing domain, so a signature for one group
+//! never passes for another, and one leaked key can't push everything ([`Group`]): models
+//! ([`MODELS`], format 1, at the address below, which older copies of Panoram read) and skills
+//! ([`SKILLS`], format 2, `https://builds.projord.com/updates/skills/<program>.json`). A group's items
+//! are fixed ([`KINDS`]) or named when first asked for ([`named`]); a named item is checked again on
+//! every event once this computer has it. Format 2 adds `revoked` (serials refused from then on,
+//! kept per item) and `withdrawn` (no files: the item here is removed); its manifest names the item
+//! in `name` where format 1 says `model`.
 //!
 //! Each model has one signed manifest on Projord's download server,
 //! `https://builds.projord.com/models/updates/<model>.json`:
@@ -69,23 +80,96 @@ const RETIRED_KEYS: &[&str] = &["m1"];
 /// Where the manifests and files are. Nothing else is ever contacted.
 const HOST: &str = "builds.projord.com";
 const BASE: &str = "https://builds.projord.com/models/updates";
-/// What the signature covers, before the manifest's text: keeps a model signature from passing for
-/// any other kind of signature.
+/// What a model signature covers, before the manifest's text: keeps a model signature from passing
+/// for any other kind of signature.
 const DOMAIN: &str = "panoram-model-v1\n";
+
+/// A group of signed items, with its own keys and signing domain.
+#[derive(Debug, PartialEq)]
+pub struct Group {
+    pub name: &'static str,
+    /// What its signatures cover before the manifest's text.
+    pub domain: &'static str,
+    pub keys: &'static [(&'static str, &'static str)],
+    /// Where its documents are: `<base>/<item>.json`, and files at `<base>/<item>/<version>/<file>`.
+    pub base: &'static str,
+    /// The manifest format its documents use.
+    pub format: u32,
+    /// For a named item ([`named`]): the files it may list, its largest file, and where it changes over.
+    pub item_files: Files,
+    pub item_max: u64,
+    pub item_swaps: &'static str,
+}
+
+/// The models that run on this computer (format 1, kept for the copies of Panoram that read it).
+pub const MODELS: Group = Group {
+    name: "models",
+    domain: DOMAIN,
+    keys: MODEL_KEYS,
+    base: BASE, // gate: an address; Server::get checks each request
+    format: 1,
+    item_files: Files::Only(&[]),
+    item_max: 0,
+    item_swaps: "",
+};
+
+/// Game skills, one per program (skill.rs), signed with the offline skill key
+/// (projord-ai/training/sign_skill.mjs).
+pub const SKILLS: Group = Group {
+    name: "skills",
+    domain: "panoram-skill-v2\n",
+    keys: crate::skill::SKILL_KEYS,
+    base: "https://builds.projord.com/updates/skills", // gate: an address; Server::get checks each request
+    format: 2,
+    item_files: Files::Only(&["model.bin"]),
+    item_max: 512 * MB,
+    item_swaps: "when play next starts",
+};
+
+/// Every group whose items can be named.
+const NAMED_GROUPS: &[&Group] = &[&SKILLS];
+
+/// The files an item may list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Files {
+    /// Only these names, each at most once.
+    Only(&'static [&'static str]),
+    /// Any plain file names (no folders, not hidden), at most this many.
+    Plain(usize),
+}
+
+impl Files {
+    fn allows(&self, name: &str, count: usize) -> bool {
+        match self {
+            Files::Only(list) => list.contains(&name),
+            Files::Plain(max) => count <= *max && plain_name(name),
+        }
+    }
+}
+
+/// A name that is one plain file or folder: lowercase letters, digits, dots, dashes and
+/// underscores, not starting with a dot, at most 64 characters.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_'))
+}
 /// The least time between checks after the first, however often the events that ask come.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
 /// The largest manifest document read.
 const DOC_LIMIT: u64 = 64 * 1024;
 
-/// A model that can be updated this way.
+/// An item that can be updated this way: one of [`KINDS`], or a named one ([`named`]).
 #[derive(Debug, PartialEq)]
 pub struct Kind {
+    pub group: &'static Group,
     /// Its name in the manifest and on the server.
-    pub name: &'static str,
+    pub name: std::borrow::Cow<'static, str>,
     /// The version shipped with the app: a version at or below it is the shipped one.
     pub shipped: u64,
-    /// The file names it reads; a manifest lists only these, each at most once.
-    pub files: &'static [&'static str],
+    /// The file names it reads; a manifest lists only these.
+    pub files: Files,
     /// The largest file accepted.
     pub max_bytes: u64,
     /// Where it changes over, in words (for the docs and the log).
@@ -94,41 +178,58 @@ pub struct Kind {
 
 const MB: u64 = 1024 * 1024;
 
-pub const HEARING: Kind = Kind {
-    name: "hearing",
-    shipped: 0,
-    files: &["config.json", "tokenizer.json", "model-q.safetensors"],
-    max_bytes: 600 * MB,
-    swaps: "between utterances",
-};
-pub const VOICE: Kind = Kind { name: "voice", shipped: 0, files: &["kokoro.safetensors"], max_bytes: 600 * MB, swaps: "between replies" };
-pub const VOICEPRINT: Kind = Kind {
-    name: "voiceprint",
-    shipped: 0,
-    files: &["voiceprint.onnx"],
-    max_bytes: 200 * MB,
-    swaps: "between utterances, only while no voice print is made (a print is the model's own numbers)",
-};
-pub const NAME_SOUNDS: Kind =
-    Kind { name: "name-sounds", shipped: 0, files: &["zipa-small.onnx"], max_bytes: 300 * MB, swaps: "at its next use" };
-pub const WAKE: Kind = Kind { name: "wake", shipped: 0, files: &["wake.onnx"], max_bytes: 100 * MB, swaps: "at the next sleep" };
-pub const ROUTER: Kind = Kind { name: "router", shipped: 0, files: &["model.gguf"], max_bytes: 2048 * MB, swaps: "at the next start" };
+const fn model(name: &'static str, shipped: u64, files: &'static [&'static str], max_bytes: u64, swaps: &'static str) -> Kind {
+    Kind { group: &MODELS, name: std::borrow::Cow::Borrowed(name), shipped, files: Files::Only(files), max_bytes, swaps }
+}
+
+/// The item called `name` in `group`: a plain name (lowercase letters, digits and dashes), else None.
+pub fn named(group: &'static Group, name: &str) -> Option<Kind> {
+    if !plain_name(name) || name.contains(['.', '_']) {
+        return None;
+    }
+    Some(Kind { group, name: name.to_string().into(), shipped: 0, files: group.item_files, max_bytes: group.item_max, swaps: group.item_swaps })
+}
+
+impl Kind {
+    /// Its key in the store and its folder there: the name for models (as before), `<group>/<name>`
+    /// for the rest.
+    fn key(&self) -> String {
+        if self.group.name == MODELS.name {
+            self.name.to_string()
+        } else {
+            format!("{}/{}", self.group.name, self.name)
+        }
+    }
+}
+
+pub const HEARING: Kind = model("hearing", 0, &["config.json", "tokenizer.json", "model-q.safetensors"], 600 * MB, "between utterances");
+pub const VOICE: Kind = model("voice", 0, &["kokoro.safetensors"], 600 * MB, "between replies");
+pub const VOICEPRINT: Kind = model(
+    "voiceprint",
+    0,
+    &["voiceprint.onnx"],
+    200 * MB,
+    "between utterances, only while no voice print is made (a print is the model's own numbers)",
+);
+pub const NAME_SOUNDS: Kind = model("name-sounds", 0, &["zipa-small.onnx"], 300 * MB, "at its next use");
+pub const WAKE: Kind = model("wake", 0, &["wake.onnx"], 100 * MB, "at the next sleep");
+pub const ROUTER: Kind = model("router", 0, &["model.gguf"], 2048 * MB, "at the next start");
 /// The setup model: setup-1 ships inside Panoram (setup_model.rs).
-pub const SETUP: Kind = Kind { name: "setup", shipped: 1, files: &["setup.bin"], max_bytes: 50 * MB, swaps: "at the next start" };
+pub const SETUP: Kind = model("setup", 1, &["setup.bin"], 50 * MB, "at the next start");
 
 /// projord-game, the fast model that plays any game (game.rs): none ships with the app (Panoram
 /// stays small), so it arrives on first use and is checked only once someone has asked Pano to
 /// play ([`wanted`]). Never during a game: a new version goes into use when play next starts.
-pub const PROJORD_GAME: Kind = Kind { name: "projord-game", shipped: 0, files: &["model.bin"], max_bytes: 200 * MB, swaps: "when play next starts" };
+pub const PROJORD_GAME: Kind = model("projord-game", 0, &["model.bin"], 200 * MB, "when play next starts");
 
 /// Every model on this path.
 /// projord-game's gap filler (game.rs `Filler`): a tiny network on the processor, fetched with
 /// projord-game and taken with it when play next starts.
-pub const PROJORD_GAME_FILLER: Kind = Kind { name: "projord-game-filler", shipped: 0, files: &["filler.bin"], max_bytes: 10 * MB, swaps: "when play next starts" };
+pub const PROJORD_GAME_FILLER: Kind = model("projord-game-filler", 0, &["filler.bin"], 10 * MB, "when play next starts");
 
 /// The starting pauses every new person's waits start from (turn_wait.rs), rebuilt from Training
 /// Program members' pause counts by Gate's "Starting pauses" card: numbers only, no model.
-pub const TURN_WAIT: Kind = Kind { name: "turn-wait", shipped: 0, files: &["pauses-start.json"], max_bytes: MB, swaps: "at the next start" };
+pub const TURN_WAIT: Kind = model("turn-wait", 0, &["pauses-start.json"], MB, "at the next start");
 
 pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
 
@@ -144,7 +245,9 @@ pub struct FileEntry {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Manifest {
     pub format: u32,
-    pub model: String,
+    /// The item: `name` in format 2, `model` in format 1.
+    #[serde(alias = "model")]
+    pub name: String,
     pub version: u64,
     pub serial: u64,
     #[serde(default)]
@@ -154,6 +257,12 @@ pub struct Manifest {
     pub files: Vec<FileEntry>,
     #[serde(default)]
     pub scores: serde_json::Value,
+    /// Format 2: serials of this item never used again.
+    #[serde(default)]
+    pub revoked: Vec<u64>,
+    /// Format 2: no files; the item here is removed.
+    #[serde(default)]
+    pub withdrawn: bool,
 }
 
 /// The document on the server.
@@ -164,10 +273,13 @@ struct Doc {
 }
 
 /// A version on this computer.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Version {
     pub version: u64,
     pub files: Vec<FileEntry>,
+    /// The serial it came with (0 before serials were kept per version).
+    #[serde(default)]
+    pub serial: u64,
 }
 
 /// What this computer has for one model.
@@ -180,6 +292,26 @@ struct Entry {
     /// Downloaded and checked, waiting for the model's safe point. A version with no files means
     /// "back to the shipped one".
     ready: Option<Version>,
+    /// Serials never used again (format 2), at most [`MAX_REVOKED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<u64>,
+    /// Projord withdrew it (format 2): nothing of it runs until a newer signed version comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    withdrawn: bool,
+}
+
+/// The most revoked serials kept for one item.
+const MAX_REVOKED: usize = 1000;
+
+/// `a` and `b`'s serials together, sorted, the newest [`MAX_REVOKED`].
+fn merged(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut all: Vec<u64> = a.iter().chain(b).copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    if all.len() > MAX_REVOKED {
+        all.drain(..all.len() - MAX_REVOKED);
+    }
+    all
 }
 
 /// What a manifest asks for, once it's accepted.
@@ -189,15 +321,24 @@ pub enum Plan {
     Get(Manifest),
     /// Go back to the version shipped with the app.
     Shipped(u64),
+    /// Remove the item here (format 2's `withdrawn`).
+    Withdraw(Manifest),
 }
 
-/// The text a manifest's signature covers.
+/// The text a model manifest's signature covers.
+#[cfg(test)]
 pub fn signed_bytes(manifest_text: &str) -> Vec<u8> {
-    [DOMAIN.as_bytes(), manifest_text.as_bytes()].concat()
+    signed_bytes_in(DOMAIN, manifest_text)
 }
 
-/// Whether `signature` ("<key id>:<base64>") is one of `keys`' signature of `manifest_text`.
-fn signed_with(keys: &[(&str, &str)], manifest_text: &str, signature: &str) -> bool {
+/// The text a manifest's signature covers in a group with this domain.
+pub fn signed_bytes_in(domain: &str, manifest_text: &str) -> Vec<u8> {
+    [domain.as_bytes(), manifest_text.as_bytes()].concat()
+}
+
+/// Whether `signature` ("<key id>:<base64>") is one of `keys`' signature of `manifest_text` in
+/// the group with this `domain`.
+fn signed_with(domain: &str, keys: &[(&str, &str)], manifest_text: &str, signature: &str) -> bool {
     use base64::Engine as _;
     let Some((kid, sig)) = signature.trim().split_once(':') else { return false };
     if RETIRED_KEYS.contains(&kid) {
@@ -208,7 +349,7 @@ fn signed_with(keys: &[(&str, &str)], manifest_text: &str, signature: &str) -> b
         *id == kid
             && base64::engine::general_purpose::STANDARD
                 .decode(public)
-                .is_ok_and(|key| crate::sign::verify_bytes(&signed_bytes(manifest_text), &sig, &key))
+                .is_ok_and(|key| crate::sign::verify_bytes(&signed_bytes_in(domain, manifest_text), &sig, &key))
     })
 }
 
@@ -220,21 +361,33 @@ fn is_sha256(s: &str) -> bool {
 /// this Panoram's version (`panoram`). Err says why it's refused.
 fn accept(doc: &[u8], keys: &[(&str, &str)], kind: &Kind, entry: &Entry, panoram: &str) -> Result<Plan> {
     let doc: Doc = serde_json::from_slice(doc).context("not a manifest document")?;
-    if !signed_with(keys, &doc.manifest, &doc.signature) {
-        bail!("the signature doesn't check out with Projord's model keys");
+    if !signed_with(kind.group.domain, keys, &doc.manifest, &doc.signature) {
+        bail!("the signature doesn't check out with Projord's {} keys", kind.group.name);
     }
     let m: Manifest = serde_json::from_str(&doc.manifest).context("the signed manifest isn't readable")?;
-    if m.format != 1 {
+    if m.format != kind.group.format {
         bail!("manifest format {} is for another Panoram", m.format);
     }
-    if m.model != kind.name {
-        bail!("it's the manifest for {}, not {}", m.model, kind.name);
+    if m.name != kind.name {
+        bail!("it's the manifest for {}, not {}", m.name, kind.name);
     }
     if crate::updater::is_newer(&m.min_panoram, panoram) {
         bail!("version {} needs Panoram {} or later", m.version, m.min_panoram);
     }
     if m.serial <= entry.serial {
         bail!("serial {} isn't newer than {} (taken already)", m.serial, entry.serial);
+    }
+    if entry.revoked.contains(&m.serial) || m.revoked.contains(&m.serial) {
+        bail!("serial {} was revoked", m.serial);
+    }
+    if m.format == 1 && (m.withdrawn || !m.revoked.is_empty()) {
+        bail!("a model goes back with a rollback, not a withdrawal");
+    }
+    if m.withdrawn {
+        if !m.files.is_empty() {
+            bail!("a withdrawal lists no files");
+        }
+        return Ok(Plan::Withdraw(m));
     }
     let have = entry.ready.as_ref().or(entry.active.as_ref()).map_or(kind.shipped, |v| v.version.max(kind.shipped));
     if m.rollback && m.version <= kind.shipped {
@@ -251,7 +404,7 @@ fn accept(doc: &[u8], keys: &[(&str, &str)], kind: &Kind, entry: &Entry, panoram
     }
     let mut seen = vec![];
     for f in &m.files {
-        if !kind.files.contains(&f.name.as_str()) || seen.contains(&&f.name) {
+        if !kind.files.allows(&f.name, m.files.len()) || seen.contains(&&f.name) {
             bail!("{} isn't a file {} reads", f.name, kind.name);
         }
         if !is_sha256(&f.sha256) || f.size == 0 || f.size > kind.max_bytes {
@@ -314,12 +467,12 @@ impl Server {
 
 impl Source for Server {
     fn doc(&self, kind: &Kind) -> Result<Option<Vec<u8>>> {
-        let Some(mut res) = self.get(&format!("{BASE}/{}.json", kind.name))? else { return Ok(None) }; // gate: Server::get checks it
+        let Some(mut res) = self.get(&format!("{}/{}.json", kind.group.base, kind.name))? else { return Ok(None) }; // gate: Server::get checks it
         Ok(Some(res.body_mut().with_config().limit(DOC_LIMIT).read_to_vec()?))
     }
 
     fn file(&self, kind: &Kind, version: u64, name: &str, limit: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()> {
-        let url = format!("{BASE}/{}/{version}/{name}", kind.name); // gate: Server::get checks it
+        let url = format!("{}/{}/{version}/{name}", kind.group.base, kind.name); // gate: Server::get checks it
         let mut res = self.get(&url)?.ok_or_else(|| anyhow!("{url} isn't there"))?;
         let mut body = res.body_mut().with_config().limit(limit + 1).reader();
         let mut buf = vec![0u8; 256 * 1024];
@@ -361,12 +514,31 @@ impl Store {
     }
 
     fn entry(&self, kind: &Kind) -> Entry {
-        self.state.lock().map(|s| s.get(kind.name).cloned().unwrap_or_default()).unwrap_or_default()
+        self.state.lock().map(|s| s.get(&kind.key()).cloned().unwrap_or_default()).unwrap_or_default()
+    }
+
+    /// Whether this computer has a record of `kind` at all.
+    fn knows(&self, kind: &Kind) -> bool {
+        self.state.lock().is_ok_and(|s| s.contains_key(&kind.key()))
+    }
+
+    /// The named items this computer has a version of, in use or ready.
+    fn named_here(&self) -> Vec<Kind> {
+        let Ok(s) = self.state.lock() else { return vec![] };
+        s.iter()
+            .filter(|(_, e)| e.active.is_some() || e.ready.is_some())
+            .filter_map(|(k, _)| {
+                let (g, name) = k.split_once('/')?;
+                let group = NAMED_GROUPS.iter().find(|x| x.name == g)?;
+                named(group, name)
+            })
+            .collect()
     }
 
     fn save(&self, kind: &Kind, e: Entry) -> Result<()> {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
         let mut s = self.state.lock().map_err(|_| anyhow!("state lock"))?;
-        s.insert(kind.name.to_string(), e);
+        s.insert(kind.key(), e);
         std::fs::create_dir_all(&self.root)?;
         let tmp = self.root.join("state.json.part");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&*s)?)?;
@@ -375,7 +547,7 @@ impl Store {
     }
 
     fn folder(&self, kind: &Kind, version: u64) -> PathBuf {
-        self.root.join(kind.name).join(version.to_string())
+        self.root.join(kind.key()).join(version.to_string())
     }
 
     /// Whether a version's files are all on disk with their signed sizes (their SHA-256 was
@@ -387,7 +559,8 @@ impl Store {
 
     /// The folder of the version in use, or None for the one shipped with the app.
     pub fn active(&self, kind: &Kind) -> Option<(u64, PathBuf)> {
-        let v = self.entry(kind).active.filter(|v| v.version > kind.shipped)?;
+        let e = self.entry(kind);
+        let v = e.active.filter(|v| v.version > kind.shipped && !(v.serial > 0 && e.revoked.contains(&v.serial)))?;
         self.on_disk(kind, &v).then(|| (v.version, self.folder(kind, v.version)))
     }
 
@@ -437,9 +610,20 @@ impl Store {
         let m = match accept(&doc, keys, kind, &e, panoram)? {
             Plan::Shipped(serial) => {
                 e.serial = serial;
-                e.ready = Some(Version { version: 0, files: vec![] });
+                e.ready = Some(Version::default());
                 self.save(kind, e)?;
                 log(&format!("{}: back to the shipped version at its next safe point", kind.name));
+                return Ok(true);
+            }
+            Plan::Withdraw(m) => {
+                e.serial = m.serial;
+                e.revoked = merged(&e.revoked, &m.revoked);
+                e.active = None;
+                e.ready = None;
+                e.withdrawn = true;
+                self.save(kind, e)?;
+                let _ = std::fs::remove_dir_all(self.root.join(kind.key()));
+                log(&format!("{}: withdrawn by Projord (serial {})", kind.key(), m.serial));
                 return Ok(true);
             }
             Plan::Get(m) => m,
@@ -468,7 +652,9 @@ impl Store {
             std::fs::rename(&part, &to)?;
         }
         e.serial = m.serial;
-        e.ready = Some(Version { version: m.version, files: m.files.clone() });
+        e.revoked = merged(&e.revoked, &m.revoked);
+        e.withdrawn = false;
+        e.ready = Some(Version { version: m.version, files: m.files.clone(), serial: m.serial });
         self.save(kind, e)?;
         log(&format!("{}: version {} downloaded; in use {}", kind.name, m.version, kind.swaps));
         Ok(true)
@@ -479,7 +665,7 @@ impl Store {
     fn tidy(&self, kind: &Kind) {
         let e = self.entry(kind);
         let keep: Vec<String> = [e.active, e.ready].into_iter().flatten().map(|v| v.version.to_string()).collect();
-        let Ok(dirs) = std::fs::read_dir(self.root.join(kind.name)) else { return };
+        let Ok(dirs) = std::fs::read_dir(self.root.join(kind.key())) else { return };
         for d in dirs.flatten() {
             if !keep.contains(&d.file_name().to_string_lossy().into_owned()) {
                 let _ = std::fs::remove_dir_all(d.path());
@@ -557,6 +743,60 @@ pub fn refuse(kind: &Kind, why: &anyhow::Error) {
 
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
+/// Grows with every change to what this computer has (a version ready or in use, a withdrawal, a
+/// revocation): code running an item compares it and asks [`active`] again when it moved.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+/// What [`skill`] found for a program.
+#[derive(Debug, PartialEq)]
+pub enum Found {
+    /// The skill's file, checked against its signed manifest.
+    File(PathBuf),
+    /// Projord withdrew it: nothing may run, here or from the old path.
+    Withdrawn,
+    /// This path has nothing for it (no document yet, or it can't be reached).
+    Nothing,
+}
+
+/// A program's game skill through this path: checks its signed manifest now (the program is in
+/// front and play hasn't started, so this is its safe point), downloads a newer version and puts
+/// it in use. A record from skill.rs's own path (its highest serial and revoked serials) seeds the
+/// first check, so an old file can't be played again here.
+pub fn skill(slug: &str) -> Found {
+    if cfg!(test) || SKILLS.keys.is_empty() {
+        return Found::Nothing;
+    }
+    let Some(kind) = named(&SKILLS, slug) else { return Found::Nothing };
+    let s = store();
+    if !s.knows(&kind) {
+        let (highest, revoked) = crate::skill::old_serials(slug);
+        if highest > 0 || !revoked.is_empty() {
+            let _ = s.save(&kind, Entry { serial: highest.saturating_sub(1), revoked: merged(&revoked, &[]), ..Entry::default() });
+        }
+    }
+    if let Err(e) = s.check(&kind, &Server::new(), SKILLS.keys, env!("CARGO_PKG_VERSION")) {
+        log(&format!("{}: {e:#}", kind.key()));
+    }
+    s.take(&kind);
+    s.tidy(&kind);
+    found_in(s, &kind)
+}
+
+/// What the store has for a skill: its file, a withdrawal, or nothing.
+fn found_in(s: &Store, kind: &Kind) -> Found {
+    if let Some((_, dir)) = s.active(kind) {
+        return Found::File(dir.join("model.bin"));
+    }
+    if s.entry(kind).withdrawn {
+        return Found::Withdrawn;
+    }
+    Found::Nothing
+}
+
 /// Notified when projord-game's download ends, and when a task is stopped (lanes.rs `wake`), so
 /// autoplay waiting for its first download wakes at once.
 pub static GAME_FETCHED: crate::waits::Signal = crate::waits::Signal::new();
@@ -596,10 +836,20 @@ pub fn check(first: bool) {
             if (std::ptr::eq(*kind, &PROJORD_GAME) || std::ptr::eq(*kind, &PROJORD_GAME_FILLER)) && !wanted() {
                 continue;
             }
-            if let Err(e) = s.check(kind, &server, MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
+            if let Err(e) = s.check(kind, &server, kind.group.keys, env!("CARGO_PKG_VERSION")) {
                 log(&format!("{}: {e:#}", kind.name));
             }
             s.tidy(kind);
+        }
+        // Named items this computer has (skills): newer versions, revocations and withdrawals.
+        for kind in s.named_here() {
+            if crate::neural::awake::playing() {
+                break;
+            }
+            if let Err(e) = s.check(&kind, &server, kind.group.keys, env!("CARGO_PKG_VERSION")) {
+                log(&format!("{}: {e:#}", kind.key()));
+            }
+            s.tidy(&kind);
         }
         CHECKING.store(false, Ordering::SeqCst);
     });
@@ -646,7 +896,7 @@ pub fn want_game() -> bool {
         let _shown = crate::orb::transfer();
         let s = store();
         for kind in [&PROJORD_GAME, &PROJORD_GAME_FILLER] {
-            if let Err(e) = s.check(kind, &Server::new(), MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
+            if let Err(e) = s.check(kind, &Server::new(), kind.group.keys, env!("CARGO_PKG_VERSION")) {
                 log(&format!("{}: {e:#}", kind.name));
             }
             s.tidy(kind);
@@ -665,14 +915,15 @@ pub fn want_game() -> bool {
 /// engine and runs them once. Gate runs it on the exact files before a candidate can be signed.
 pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
     let kind = KINDS.iter().find(|k| k.name == name).ok_or_else(|| anyhow!("no model called {name}"))?;
-    for f in kind.files {
+    let Files::Only(files) = kind.files else { bail!("{name} has no fixed files") };
+    for f in files {
         if !dir.join(f).is_file() {
             bail!("{} is missing {f}", dir.display());
         }
     }
     let t = Instant::now();
     let silence = vec![0f32; 16_000 * 2];
-    let what = match kind.name {
+    let what = match &*kind.name {
         "hearing" => {
             let mut stt = crate::whisper::Stt::load(dir)?;
             stt.set_language(crate::lang::default())?;
@@ -766,8 +1017,8 @@ mod tests {
         let text = manifest(2, 1).to_string();
         use base64::Engine as _;
         let sig = B64.encode(k.sign(&signed_bytes(&text)).as_ref());
-        assert!(signed_with(&[("m2", &public)], &text, &format!("m2:{sig}")));
-        assert!(!signed_with(&[("m1", &public)], &text, &format!("m1:{sig}")));
+        assert!(signed_with(DOMAIN, &[("m2", &public)], &text, &format!("m2:{sig}")));
+        assert!(!signed_with(DOMAIN, &[("m1", &public)], &text, &format!("m1:{sig}")));
     }
 
     /// A document Gate's cloud signer signed with c1 through Cloud KMS and published (signing-test, a
@@ -779,9 +1030,9 @@ mod tests {
         let d: serde_json::Value = serde_json::from_str(KMS_DOC).unwrap();
         let (text, sig) = (d["manifest"].as_str().unwrap(), d["signature"].as_str().unwrap());
         assert!(sig.starts_with("c1:"));
-        assert!(signed_with(MODEL_KEYS, text, sig));
+        assert!(signed_with(DOMAIN, MODEL_KEYS, text, sig));
         // Changed by one character, it doesn't.
-        assert!(!signed_with(MODEL_KEYS, &text.replace("\"serial\":2", "\"serial\":3"), sig));
+        assert!(!signed_with(DOMAIN, MODEL_KEYS, &text.replace("\"serial\":2", "\"serial\":3"), sig));
     }
 
     const BODY: &[u8] = b"weights of a better wake model";
@@ -892,7 +1143,7 @@ mod tests {
     fn an_old_manifest_cant_roll_back_unless_marked() {
         let (k, public) = key(1);
         let keys = keys(&public);
-        let have = Entry { serial: 5, active: Some(Version { version: 3, files: vec![] }), ready: None };
+        let have = Entry { serial: 5, active: Some(Version { version: 3, ..Version::default() }), ..Entry::default() };
         // An older version, newer serial, not marked: refused.
         assert!(accept(&doc(&k, "m2", &manifest(2, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
         // The same version again: refused.
@@ -1115,7 +1366,7 @@ mod tests {
                     stack.push(p);
                     continue;
                 }
-                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("model_update.rs") {
+                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("updates.rs") {
                     continue;
                 }
                 let rel = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
@@ -1126,22 +1377,23 @@ mod tests {
                     if let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")).or_else(|| t.strip_prefix("pub(crate) fn ")) {
                         func = rest.split(['(', '<']).next().unwrap_or("").to_string();
                     }
-                    if let Some(at) = line.find("model_update::take(") {
-                        let kind = line[at + "model_update::take(".len()..].trim_start_matches('&').split(')').next().unwrap_or("").replace("crate::model_update::", "");
+                    if let Some(at) = line.find("updates::take(") {
+                        let kind = line[at + "updates::take(".len()..].trim_start_matches('&').split(')').next().unwrap_or("").replace("crate::updates::", "");
                         found.push((rel.clone(), func.clone(), kind));
                     }
-                    if (rel == "skill.rs" || rel == "player.rs") && line.contains("model_update::") {
+                    // skill.rs asks the update path only in fetch(), before play starts.
+                    if (rel == "skill.rs" || rel == "player.rs") && line.contains("updates::") && !(rel == "skill.rs" && func == "fetch") {
                         panic!("{rel} (the play loop) calls into model_update: {}", line.trim());
                     }
                     // projord-game takes a new version only where play starts, never in its loop.
-                    if rel == "game.rs" && line.contains("model_update::") && func != "model" && func != "filler" && !t.starts_with("//") {
+                    if rel == "game.rs" && line.contains("updates::") && func != "model" && func != "filler" && !t.starts_with("//") {
                         panic!("game.rs {func}() calls into model_update outside model() and filler(): {}", line.trim());
                     }
                 }
             }
         }
         for (file, func, kind) in &found {
-            assert!(SAFE.iter().any(|(f, n, k)| f == file && n == func && k == kind), "model_update::take({kind}) in {file} {func}() isn't a listed safe point");
+            assert!(SAFE.iter().any(|(f, n, k)| f == file && n == func && k == kind), "updates::take({kind}) in {file} {func}() isn't a listed safe point");
         }
         for (f, n, k) in SAFE {
             assert!(found.iter().any(|(file, func, kind)| file == f && func == n && kind == k), "the safe point {f} {n}() for {k} is gone");
@@ -1182,7 +1434,145 @@ mod tests {
         let kid = doc.signature.split(':').next().unwrap().to_string();
         let keys: Vec<(&str, &str)> = keys.iter().map(|(_, p)| (Box::leak(kid.clone().into_boxed_str()) as &str, *p)).collect();
         let m: Manifest = serde_json::from_str(&doc.manifest).unwrap();
-        let kind = KINDS.iter().find(|k| k.name == m.model).unwrap();
+        let kind = KINDS.iter().find(|k| k.name == m.name).unwrap();
         println!("{:?}", accept(&d, &keys, kind, &Entry::default(), env!("CARGO_PKG_VERSION")).unwrap());
+    }
+
+    fn skill_doc(k: &Ed25519KeyPair, domain: &str, manifest: &serde_json::Value) -> Vec<u8> {
+        use base64::Engine as _;
+        let text = manifest.to_string();
+        let sig = B64.encode(k.sign(&signed_bytes_in(domain, &text)).as_ref());
+        serde_json::json!({ "manifest": text, "signature": format!("s1:{sig}") }).to_string().into_bytes()
+    }
+
+    fn skill_manifest(version: u64, serial: u64) -> serde_json::Value {
+        serde_json::json!({
+            "format": 2, "name": "terraria", "version": version, "serial": serial, "min_panoram": "0.5.0",
+            "files": [{ "name": "model.bin", "size": BODY.len(), "sha256": crate::fetch::hex(&Sha256::digest(BODY)) }],
+        })
+    }
+
+    fn skill_keys(public: &str) -> Vec<(&'static str, &'static str)> {
+        vec![("s1", Box::leak(public.to_string().into_boxed_str()))]
+    }
+
+    #[test]
+    fn named_items_have_plain_names() {
+        assert_eq!(named(&SKILLS, "terraria").map(|k| k.key()), Some("skills/terraria".to_string()));
+        for bad in ["", "../x", "Terraria", "a.b", "a/b", "a_b", ".x", &"x".repeat(65)] {
+            assert!(named(&SKILLS, bad).is_none(), "{bad}");
+        }
+        // Models keep their plain key, so the records older copies wrote still count.
+        assert_eq!(WAKE.key(), "wake");
+    }
+
+    #[test]
+    fn one_groups_signature_never_passes_for_anothers() {
+        let (k, public) = key(3);
+        let kind = named(&SKILLS, "terraria").unwrap();
+        let e = Entry::default();
+        assert!(matches!(accept(&skill_doc(&k, SKILLS.domain, &skill_manifest(1, 1)), &skill_keys(&public), &kind, &e, "0.5.3"), Ok(Plan::Get(_))));
+        // The same key and text under the model domain: refused as a skill.
+        assert!(accept(&skill_doc(&k, DOMAIN, &skill_manifest(1, 1)), &skill_keys(&public), &kind, &e, "0.5.3").is_err());
+        // A skill signature doesn't pass as a model, whatever the text says.
+        let mut m = manifest(1, 1);
+        m["format"] = 1.into();
+        assert!(accept(&skill_doc(&k, SKILLS.domain, &m), &keys(&public), &WAKE, &e, "0.5.3").is_err());
+        // A format 1 document isn't a skill's.
+        let mut old = skill_manifest(1, 1);
+        old["format"] = 1.into();
+        assert!(accept(&skill_doc(&k, SKILLS.domain, &old), &skill_keys(&public), &kind, &e, "0.5.3").is_err());
+        // Only model.bin.
+        let mut other = skill_manifest(1, 1);
+        other["files"][0]["name"] = "run.exe".into();
+        assert!(accept(&skill_doc(&k, SKILLS.domain, &other), &skill_keys(&public), &kind, &e, "0.5.3").is_err());
+    }
+
+    #[test]
+    fn a_model_cant_be_withdrawn_or_revoke() {
+        let (k, public) = key(1);
+        let mut m = manifest(2, 2);
+        m["withdrawn"] = true.into();
+        m["files"] = serde_json::json!([]);
+        assert!(accept(&doc(&k, "m2", &m), &keys(&public), &WAKE, &Entry::default(), "0.5.3").is_err());
+        let mut m = manifest(2, 2);
+        m["revoked"] = serde_json::json!([1]);
+        assert!(accept(&doc(&k, "m2", &m), &keys(&public), &WAKE, &Entry::default(), "0.5.3").is_err());
+    }
+
+    #[test]
+    fn a_skill_arrives_is_withdrawn_and_comes_back() {
+        let (k, public) = key(4);
+        let keys = skill_keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let kind = named(&SKILLS, "terraria").unwrap();
+        let fake = Fake::new(skill_doc(&k, SKILLS.domain, &skill_manifest(1, 1)));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(s.take(&kind));
+        let Found::File(path) = found_in(&s, &kind) else { panic!("no file") };
+        assert_eq!(path, root.join("skills").join("terraria").join("1").join("model.bin"));
+        assert_eq!(std::fs::read(&path).unwrap(), BODY);
+        assert_eq!(s.named_here(), vec![named(&SKILLS, "terraria").unwrap()]);
+        // Withdrawn: removed at once, and its serial never comes back.
+        let w = serde_json::json!({ "format": 2, "name": "terraria", "version": 1, "serial": 2, "min_panoram": "0.5.0", "files": [], "withdrawn": true, "revoked": [1] });
+        *fake.doc.lock().unwrap() = Some(skill_doc(&k, SKILLS.domain, &w));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert_eq!(found_in(&s, &kind), Found::Withdrawn);
+        assert!(!root.join("skills").join("terraria").exists());
+        assert!(s.named_here().is_empty());
+        // The revoked serial, signed again with a newer serial number in the text: still refused.
+        let mut again = skill_manifest(2, 1);
+        again["serial"] = 1.into();
+        *fake.doc.lock().unwrap() = Some(skill_doc(&k, SKILLS.domain, &again));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").is_err());
+        // A newer signed version brings it back, still revoking 1.
+        let mut back = skill_manifest(2, 3);
+        back["revoked"] = serde_json::json!([1]);
+        *fake.doc.lock().unwrap() = Some(skill_doc(&k, SKILLS.domain, &back));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(s.take(&kind));
+        assert!(matches!(found_in(&s, &kind), Found::File(_)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_revoked_serial_in_use_stops_being_used() {
+        let (k, public) = key(5);
+        let keys = skill_keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let kind = named(&SKILLS, "terraria").unwrap();
+        let fake = Fake::new(skill_doc(&k, SKILLS.domain, &skill_manifest(1, 1)));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(s.take(&kind));
+        let g = generation();
+        // Version 2 revokes version 1's serial: 1 isn't used even before 2 is taken.
+        let mut next = skill_manifest(2, 2);
+        next["revoked"] = serde_json::json!([1]);
+        *fake.doc.lock().unwrap() = Some(skill_doc(&k, SKILLS.domain, &next));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(generation() > g);
+        assert_eq!(s.active(&kind), None);
+        assert!(s.take(&kind));
+        assert_eq!(s.active(&kind).map(|a| a.0), Some(2));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Documents projord-ai/training/sign_skill.mjs `skillDoc` made with a throwaway key (Dec 28,
+    /// 2026): a signed file for BODY, then its withdrawal. Both sides must agree on the format.
+    const SIGNER_PUBLIC: &str = "cRUaULteqQtsC2AoN2f1GNxbFsQ+j7dLJlVhy6SF2rs=";
+    const SIGNER_FILE: &str = r#"{"manifest":"{\"format\":2,\"name\":\"terraria\",\"version\":7,\"serial\":7,\"min_panoram\":\"0.5.2\",\"files\":[{\"name\":\"model.bin\",\"size\":30,\"sha256\":\"ebfadf336878b5bfe20fcde8b0ae9e9a67778ea935d486c499dbd92f4c90c7c2\"}],\"revoked\":[3]}","signature":"s1:oVDbhMnCv/cY1K72BFh2h/X9GESYQGssXs3nEKd73JFTVwidezjnU1VrqXFPn2ttXeyDQm94KthYt6KTaUSdDQ=="}"#;
+    const SIGNER_WITHDRAWN: &str = r#"{"manifest":"{\"format\":2,\"name\":\"terraria\",\"version\":8,\"serial\":8,\"min_panoram\":\"0.5.2\",\"files\":[],\"revoked\":[3,7],\"withdrawn\":true}","signature":"s1:5xNnSOjetx1ieHC3wX8+pXl1w5vBcCyLHObkXxI2JvIDWeT9Yk+/u4PXHz019DwHibZv9uYjtPycfsfl5Eb4Cg=="}"#;
+
+    #[test]
+    fn the_skill_signers_documents_are_taken() {
+        let keys = skill_keys(SIGNER_PUBLIC);
+        let kind = named(&SKILLS, "terraria").unwrap();
+        let Ok(Plan::Get(m)) = accept(SIGNER_FILE.as_bytes(), &keys, &kind, &Entry::default(), "0.5.2") else { panic!("refused") };
+        assert_eq!((m.version, m.serial, m.revoked.clone()), (7, 7, vec![3]));
+        assert_eq!(m.files[0].sha256, crate::fetch::hex(&Sha256::digest(BODY)));
+        let after = Entry { serial: 7, ..Entry::default() };
+        assert!(matches!(accept(SIGNER_WITHDRAWN.as_bytes(), &keys, &kind, &after, "0.5.2"), Ok(Plan::Withdraw(w)) if w.revoked == vec![3, 7]));
     }
 }

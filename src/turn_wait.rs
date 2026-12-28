@@ -30,7 +30,7 @@
 //! clips (tester/turn_clips.rs), which this judge cuts at each pause it decides on.
 //!
 //! **The starting point** is Projord's when it has sent one: `pauses-start.json`, rebuilt from
-//! members' pause counts and shipped as a signed model update (model_update.rs `TURN_WAIT`, taken at
+//! members' pause counts and shipped as a signed model update (updates.rs `TURN_WAIT`, taken at
 //! the next start); otherwise the paper's below.
 
 use crate::lock;
@@ -163,11 +163,11 @@ fn seed() -> Pauses {
     }
     static FROM_MEMBERS: std::sync::OnceLock<Option<Vec<Cell>>> = std::sync::OnceLock::new();
     let cells = FROM_MEMBERS.get_or_init(|| {
-        crate::model_update::take(&crate::model_update::TURN_WAIT);
-        let f = crate::model_update::file(&crate::model_update::TURN_WAIT, START_FILE)?;
+        crate::updates::take(&crate::updates::TURN_WAIT);
+        let f = crate::updates::file(&crate::updates::TURN_WAIT, START_FILE)?;
         let cells = start_cells(&std::fs::read(f).ok()?);
         if cells.is_none() {
-            crate::model_update::refuse(&crate::model_update::TURN_WAIT, &anyhow::anyhow!("its starting pauses don't read"));
+            crate::updates::refuse(&crate::updates::TURN_WAIT, &anyhow::anyhow!("its starting pauses don't read"));
         }
         cells
     });
@@ -177,7 +177,7 @@ fn seed() -> Pauses {
     }
 }
 
-/// The file of starting pauses Projord sends (model_update.rs `TURN_WAIT`).
+/// The file of starting pauses Projord sends (updates.rs `TURN_WAIT`).
 pub const START_FILE: &str = "pauses-start.json";
 
 /// The cells in a starting pauses file: `{"format":1, "frame_ms", "max_frames", "cells": [{"ends",
