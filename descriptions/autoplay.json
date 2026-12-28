@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool automates a game by launching it, optionally for a set time or until manual intervention, while checking for necessary software and security permissions before capturing the screen.",
+  "description": "This tool launches a game if available, either playing it immediately or scheduling an AI model to take over, while checking for anti-cheat restrictions and validating the target application.",
   "use": false,
   "sources": [
     {

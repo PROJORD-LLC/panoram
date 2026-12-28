@@ -1,6 +1,6 @@
 {
   "tool": "calculate",
-  "description": "This function executes algebra tools by validating the requested action against a predefined set of commands and returning the result or an error if unknown.",
+  "description": "This function executes algebra tools by processing commands like setting, listing, or canceling calculations, returning results or error messages.",
   "use": false,
   "sources": [
     {

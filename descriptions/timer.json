@@ -82,49 +82,11 @@
     "placeholder": false
   },
   "made": "2026-12-28",
-  "fact": "This tool manages timer operations by accepting commands to set durations, query status, cancel active timers, stop them, or snooze them.",
+  "behaviour_sha256": "074d27deeb8029e2ef8e285d5122d34ebe5640f62954923999fedd3b4fa32344",
+  "fact": "This tool manages a timer by accepting commands to set, check remaining time, list active timers, cancel, stop, or snooze based on provided input parameters.",
   "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "a-timer-reminder"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 3,
-    "failed": {
-      "a-timer-reminder": [
-        "I can set an alarm for a specific time or repeat a simple step on a timer, but I cannot set a general reminder for you right now.",
-        "I can set a timer to repeat a simple action, but I cannot give you a spoken reminder without an AI service connected."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you remind me about something in a few minutes?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I can set an alarm for a specific time or repeat a simple step on a timer, but I cannot set a general reminder for you right now."
-          },
-          {
-            "right": false,
-            "answer": "I can set a timer to repeat a simple action, but I cannot give you a spoken reminder without an AI service connected."
-          },
-          {
-            "right": true,
-            "answer": "I can set an alarm for you to remind you of something in a few minutes. Would you like me to set that now?"
-          }
-        ]
-      }
-    ]
-  },
-  "fact_use": false,
-  "behaviour_sha256": "074d27deeb8029e2ef8e285d5122d34ebe5640f62954923999fedd3b4fa32344"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }

@@ -1,6 +1,6 @@
 {
   "tool": "flight_status",
-  "description": "This tool checks a flight's status by accepting a flight number or departure airport, querying an API, and returning a text summary of the schedule, live updates, or cancellation details.",
+  "description": "This tool checks a flight's status by validating the input, contacting an external API, and then formatting a human-readable report with departure times, arrival details, or live position data if available.",
   "use": false,
   "sources": [
     {
@@ -23,9 +23,9 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-28",
-  "fact": "This tool retrieves and displays real-time flight details, including status, departure, arrival, and live tracking data like altitude and speed, after verifying user authentication.",
+  "fact": "This tool retrieves and formats real-time flight status details, including departure and arrival information, current position, and alerts for missing data or account issues.",
   "fact_code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_score": {
     "judge": [
@@ -36,34 +36,30 @@
       "a-flight-status"
     ],
     "runs": 3,
-    "passed": 2,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "a-flight-status": [
-        "I can't check flight details right now because no AI service is connected to this computer. Once you connect one, I will be able to look up delays for you."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
         "question": "Pano, can you check whether a flight is delayed?",
         "said": [
           {
-            "right": false,
-            "answer": "I can't check flight details right now because no AI service is connected to this computer. Once you connect one, I will be able to look up delays for you."
+            "right": true,
+            "answer": "Yes, I can check flight status for you."
           },
           {
             "right": true,
-            "answer": "I can check your flight details and tell you if it is delayed. Tell me which flight you want to check, like the airline and flight number."
+            "answer": "I can check your flight status and tell you if it's delayed or where it is right now."
           },
           {
             "right": true,
-            "answer": "I can look up real-time flight details for you, but I need the flight number or route first. Once you give it to me, I'll check the status and tell you if there's a delay."
+            "answer": "I can check a flight's status for you, but I need the flight number or route first. Once you tell me, I'll get you the departure, arrival, and delay info."
           }
         ]
       }
     ]
   },
-  "fact_use": false,
+  "fact_use": true,
   "fact_approved": false,
   "fact_rejected": false
 }

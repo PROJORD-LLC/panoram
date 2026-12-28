@@ -52,9 +52,10 @@
     "placeholder": false
   },
   "made": "2026-12-28",
-  "fact": "This tool toggles a safety feature that filters or blocks specific audio content based on user preferences.",
+  "behaviour_sha256": "e3150f8e07da820757d6f03f73e93bed2ce9519b20b57e502f49e3a490d3143a",
+  "fact": "This tool enables or disables a safety monitoring feature that checks user input to prevent harmful content, providing immediate feedback on the current status.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
@@ -71,9 +72,9 @@
     "out_of": 3,
     "failed": {
       "a-safe-listening": [
-        "I can turn down music and videos automatically when you speak, but I can't silence other loud sounds. You're not signed in to a Projord account yet, so advanced features might need that.",
-        "I can lower the volume when you're talking, but I cannot permanently block or filter loud sounds to protect your ears.",
-        "I can lower music or other sounds when you speak, but I can't make really loud system sounds quieter. For that, check your computer's volume settings."
+        "I can lower the volume of music or videos automatically when I hear you talking. I can't block all loud noises from the computer, but I can adjust what's playing for you.",
+        "I can turn down music and video sounds when people talk, but I can't permanently lower all volume to protect your ears.",
+        "I can turn the music or video down when you speak, but I can't stop all loud noises on your computer."
       ]
     },
     "answers": [
@@ -82,20 +83,19 @@
         "said": [
           {
             "right": false,
-            "answer": "I can turn down music and videos automatically when you speak, but I can't silence other loud sounds. You're not signed in to a Projord account yet, so advanced features might need that."
+            "answer": "I can lower the volume of music or videos automatically when I hear you talking. I can't block all loud noises from the computer, but I can adjust what's playing for you."
           },
           {
             "right": false,
-            "answer": "I can lower the volume when you're talking, but I cannot permanently block or filter loud sounds to protect your ears."
+            "answer": "I can turn down music and video sounds when people talk, but I can't permanently lower all volume to protect your ears."
           },
           {
             "right": false,
-            "answer": "I can lower music or other sounds when you speak, but I can't make really loud system sounds quieter. For that, check your computer's volume settings."
+            "answer": "I can turn the music or video down when you speak, but I can't stop all loud noises on your computer."
           }
         ]
       }
     ]
   },
-  "fact_use": false,
-  "behaviour_sha256": "e3150f8e07da820757d6f03f73e93bed2ce9519b20b57e502f49e3a490d3143a"
+  "fact_use": false
 }

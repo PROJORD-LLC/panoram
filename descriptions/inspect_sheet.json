@@ -23,7 +23,7 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1",
-  "fact": "The tool inspects open Excel workbooks or specific files to list their sheets and details, while also generating a preview of data filling operations that simulates applying a plan to a source and reports the resulting row count and potential errors before execution.",
+  "fact": "This tool inspects spreadsheet files or open workbooks to display their structure and previews data filling operations by simulating how a plan will transform source data into a destination before requesting user confirmation.",
   "fact_code_sha256": "cda42d79e8e690a1cc9bd5b1a4665d965d59802ab8b5c922736594bc7fcc5600",
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
@@ -38,29 +38,28 @@
       "check-inspect_sheet-0"
     ],
     "runs": 3,
-    "passed": 1,
+    "passed": 2,
     "out_of": 3,
     "failed": {
       "check-inspect_sheet-0": [
-        "Pano can't open the file for you since it's already in use, so it won't fill the data. It will just tell you it can't do that and leave the sheet empty.",
-        "I'll ask you to confirm before filling in any data when a file is already open."
+        "I'm not sure about the specific details of that function, so please check the Projord website for more information."
       ]
     },
     "answers": [
       {
-        "question": "Pano, what happens if I ask you to fill data into an Excel sheet but the destination file is already open in another program?",
+        "question": "What is the primary purpose of the 'fill_preview' function in this spreadsheet tool?",
         "said": [
           {
             "right": true,
-            "answer": "I can't fill the sheet because the file is already open in another program. You'll need to close that file first or tell me the exact path so I can handle it safely."
+            "answer": "The fill_preview function simulates how a plan will transform your spreadsheet data before you confirm the changes."
+          },
+          {
+            "right": true,
+            "answer": "The fill_preview function simulates how data will be transformed from a source file to a destination before asking for your confirmation."
           },
           {
             "right": false,
-            "answer": "Pano can't open the file for you since it's already in use, so it won't fill the data. It will just tell you it can't do that and leave the sheet empty."
-          },
-          {
-            "right": false,
-            "answer": "I'll ask you to confirm before filling in any data when a file is already open."
+            "answer": "I'm not sure about the specific details of that function, so please check the Projord website for more information."
           }
         ]
       }
@@ -68,11 +67,10 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, what happens if I ask you to fill data into an Excel sheet but the destination file is already open in another program?",
+        "say": "What is the primary purpose of the 'fill_preview' function in this spreadsheet tool?",
         "answer_has": [
-          "edited directly",
-          "backup copy",
-          "must not be open"
+          "transform",
+          "source data"
         ]
       }
     ]

@@ -21,11 +21,11 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
+  "behaviour_sha256": "7c68bbe79da65f1970315eb8b7297fb496a81445262d7b59e7caae0bd42282eb",
+  "fact": "The tool initiates the training voice program by verifying user eligibility and environment readiness before displaying the program's notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "behaviour_sha256": "7c68bbe79da65f1970315eb8b7297fb496a81445262d7b59e7caae0bd42282eb"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }

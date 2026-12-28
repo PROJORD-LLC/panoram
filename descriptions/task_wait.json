@@ -18,61 +18,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "This tool monitors a specific task identifier to detect when it has finished, released its resources, or been forcibly stopped.",
+  "behaviour_sha256": "d5f70546b38f2a1549f045734096a4c3c6333c315af247c871b48987e2ae7623",
+  "fact": "This tool monitors the state of a specific task ID and returns a message indicating whether the task has ended, released its resources, or was stopped.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-task_wait-0"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "check-task_wait-0": [
-        "I'm not sure about the specific details of that tool. You can find more information on the Panoram website.",
-        "I'm not sure what that specific tool is, but I can tell you about the others.",
-        "I'm not sure what the WAIT_TOOL monitors, so please check projord.com/panoram for more details."
-      ]
-    },
-    "answers": [
-      {
-        "question": "What does the WAIT_TOOL monitor for?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure about the specific details of that tool. You can find more information on the Panoram website."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure what that specific tool is, but I can tell you about the others."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure what the WAIT_TOOL monitors, so please check projord.com/panoram for more details."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What does the WAIT_TOOL monitor for?",
-        "answer_has": [
-          "finished",
-          "released",
-          "stopped"
-        ]
-      }
-    ]
-  },
-  "fact_use": false,
-  "behaviour_sha256": "d5f70546b38f2a1549f045734096a4c3c6333c315af247c871b48987e2ae7623"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }
