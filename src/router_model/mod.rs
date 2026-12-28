@@ -462,10 +462,11 @@ mod tests {
     /// The router model named by `PANORAM_ROUTER_MODEL`, routing the rows in `PANORAM_GRADE_ROWS`
     /// (jsonl: set, system, user, want, the intent wanted): each row's most likely intent among
     /// every intent the rows want. Prints `grade json: {"<set>":{"n":..,"right":..}}`. Skipped when
-    /// either is unset.
+    /// either is unset. Gate's router setup runs it (gate/router_setup.py `_grade_one`).
     ///
-    /// `cargo test --profile quick router_model::tests::grade_routes -- --nocapture`
+    /// `cargo test --profile quick router_model::tests::grade_routes -- --ignored --nocapture`
     #[test]
+    #[ignore]
     fn grade_routes() {
         let (Ok(model), Ok(rows)) = (std::env::var("PANORAM_ROUTER_MODEL"), std::env::var("PANORAM_GRADE_ROWS")) else { return };
         let rows: Vec<serde_json::Value> =
