@@ -374,6 +374,8 @@ fn source_name(s: &Source) -> Option<String> {
             return None;
         }
     }
+    // "www." and "m." name no site: "www.gov.uk" is "gov.uk".
+    let h = h.trim_start_matches("www.").trim_start_matches("m.");
     let parts: Vec<&str> = h.split('.').filter(|p| !p.is_empty()).collect();
     if parts.len() < 2 {
         return None;
@@ -381,7 +383,11 @@ fn source_name(s: &Source) -> Option<String> {
     // "bbc.co.uk", "abc.net.au": the name is before the two-part ending.
     let n = parts.len();
     let second_level = matches!(parts[n - 2], "co" | "com" | "net" | "org" | "gov" | "ac");
-    let label = if second_level && n >= 3 { parts[n - 3] } else { parts[n - 2] };
+    if second_level && n == 2 {
+        // The site is the ending itself ("gov.uk"): its address is its name.
+        return Some(h.to_string());
+    }
+    let label = if second_level { parts[n - 3] } else { parts[n - 2] };
     const KNOWN: &[(&str, &str)] = &[
         ("wikipedia", "Wikipedia"),
         ("reuters", "Reuters"),
@@ -642,6 +648,11 @@ mod tests {
         let (a, sources) = finish("It's privately held.", &q, Some(&found)).unwrap();
         assert_eq!(a, "It's privately held. That's from Wikipedia.");
         assert_eq!(sources.len(), 1);
+        // A site whose address is a two-part ending is named by its address, never "Www".
+        let gov = Source { url: "https://www.gov.uk/government/ministers/prime-minister".into(), title: "Prime Minister".into() };
+        assert_eq!(source_name(&gov).as_deref(), Some("gov.uk"));
+        let bbc = Source { url: "https://www.bbc.co.uk/news".into(), title: String::new() };
+        assert_eq!(source_name(&bbc).as_deref(), Some("the BBC"));
         // No search: said plainly.
         let (a, _) = finish("It's privately held.", &q, None).unwrap();
         assert!(a.ends_with(NO_WEB), "{a}");
@@ -892,3 +903,68 @@ pub fn follow_up_check(rounds: usize) -> Result<String> {
     );
     Ok(out)
 }
+
+/// The web questions with what a right answer contains (any one word, case ignored): those in
+/// tests/questions.json and the checked ones in tests/search-questions.json.
+fn web_set() -> Vec<(String, Vec<String>)> {
+    let strings = |x: &Value| x.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for (file, all_web) in [(include_str!("../tests/questions.json"), false), (include_str!("../tests/search-questions.json"), true)] {
+        let v: Value = serde_json::from_str(file).unwrap_or_default();
+        for c in v["cases"].as_array().into_iter().flatten() {
+            if all_web || (c["want"] == "question" && c["web"] == true) {
+                out.push((c["say"].as_str().unwrap_or_default().to_string(), strings(&c["answer_has"])));
+            }
+        }
+    }
+    out
+}
+
+/// `Panoram --search-check`: every web question ([`web_set`]) through Projord's search and
+/// Projord's AI, signed in, as Pano answers them. Prints each answer, how many checked answers are
+/// right, how many searches failed, and the times. About 36 searches and answers.
+pub fn search_check() -> Result<String> {
+    use std::fmt::Write as _;
+    let cfg = crate::config::Config::load();
+    if !cfg.terms_confirmed() {
+        bail!("{}", crate::gate::WAITING);
+    }
+    // As at start (agreement::check_at_start): Projord confirmed this copy's agreement.
+    crate::agreement::set_confirmed(true);
+    let s = cfg.run_settings();
+    let mut out = String::new();
+    let (mut right, mut checked, mut no_web) = (0, 0, 0);
+    let (mut search_ms, mut times) = (Vec::new(), Vec::new());
+    for (say, has) in web_set() {
+        let q = Question { text: say.clone(), web: true, about_pano: false, context: vec![] };
+        let t = std::time::Instant::now();
+        let found = found_for(&q)?;
+        let searched = t.elapsed().as_millis();
+        match &found {
+            Some(_) => search_ms.push(searched),
+            None => no_web += 1,
+        }
+        let (a, _, _) = answer_on_counted(&s, &q, found.as_ref())?;
+        let ms = t.elapsed().as_millis();
+        times.push(ms);
+        let ok = has.iter().any(|w| a.to_lowercase().contains(&w.to_lowercase()));
+        if !has.is_empty() {
+            checked += 1;
+            right += ok as usize;
+        }
+        let mark = if has.is_empty() { " " } else if ok { "+" } else { "x" };
+        let _ = writeln!(out, "{mark} {searched:>5} / {ms:>5} ms  {say} -> {a}");
+    }
+    let med = |v: &mut Vec<u128>| {
+        v.sort();
+        (v.get(v.len() / 2).copied().unwrap_or(0), v.get(v.len() * 9 / 10).copied().unwrap_or(0))
+    };
+    let ((sm, s90), (am, a90)) = (med(&mut search_ms), med(&mut times));
+    let _ = writeln!(
+        out,
+        "\nRight {right} of {checked} checked answers; searches that failed {no_web}. Search median {sm} ms \
+(slowest tenth {s90} ms); whole answer median {am} ms (slowest tenth {a90} ms)."
+    );
+    Ok(out)
+}
+

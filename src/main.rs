@@ -559,6 +559,13 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--search-check") {
+        match ask::search_check() {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("search check failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--speech-filter-check") {
         let folders: Vec<String> = std::env::args().skip(2).collect();
         match voice_check::filter_check(&folders) {
