@@ -205,6 +205,13 @@ pub fn tell(id: u64, words: &str) -> bool {
     }
 }
 
+/// Whether words wait for this thread's lane, left for [`take_told`] to read (game.rs: play hands
+/// back so the main model reads them).
+pub fn told_waiting() -> bool {
+    let Some(id) = here() else { return false };
+    state().lanes.iter().any(|l| l.id == id && !l.told.is_empty())
+}
+
 /// The words handed to this thread's lane since it last looked.
 pub fn take_told() -> Vec<String> {
     let Some(id) = here() else { return vec![] };

@@ -4,8 +4,11 @@
 //! instruction and how long to try. projord-game then plays on this computer with no AI calls: a
 //! step every 50 ms from the newest frame, each step giving the next few sub-steps 10 ms apart, so
 //! a key or mouse change can go out every 10 ms. It hands back on events, never on a timer of its
-//! own: the time given is up, the screen stops changing, its game-state check sees a menu, map,
-//! inventory or death screen, the game leaves the front, or the person takes over or says stop.
+//! own. Open-ended play (no `secs`) goes on until the person takes over or says stop, the game
+//! leaves the front, or play fails; menus, maps, inventories and death screens are played like the
+//! rest of the game, and loading screens are waited through (owner, Dec 27, 2026). A task with an
+//! end also hands back when its time is up, the screen stops changing or loading lasts past
+//! [`LOADING`], so the main model can judge whether it's done.
 //! agent.rs then gives the main model one screenshot and the reason.
 //!
 //! The model is an ONNX graph run by Panoram's engine (neural/), with the instruction turned into
@@ -39,8 +42,6 @@ pub const TEXT_DIM: usize = 768;
 const LAST_DIM: usize = 64;
 /// The screen unchanged this long: hand back.
 const UNCHANGED: Duration = Duration::from_secs(4);
-/// A menu, map, inventory or death screen this long: hand back.
-const OFF_PLAY: Duration = Duration::from_secs(1);
 /// A loading screen is waited through for up to this long.
 const LOADING: Duration = Duration::from_secs(30);
 /// The game out of the front this long: hand back.
@@ -447,6 +448,8 @@ pub fn model() -> Option<PathBuf> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Why {
     TimeUp,
+    /// The user's new words for this task (task_tell): the main model reads them and steers.
+    Told,
     Unchanged,
     Screen(String),
     NotInFront,
@@ -471,6 +474,7 @@ impl HandBack {
     pub fn words(&self) -> String {
         let why = match &self.why {
             Why::TimeUp => "the time you gave is up".to_string(),
+            Why::Told => "new words came for this task".to_string(),
             Why::Unchanged => format!("the screen stopped changing for {} s", UNCHANGED.as_secs()),
             Why::Screen(s) => format!("its game-state check saw a {s} screen"),
             Why::NotInFront => "the game left the front".to_string(),
@@ -565,13 +569,14 @@ fn step_time(net: &mut Net, ui: &crate::ui_state::UiHandle) -> Option<Duration> 
     Some(took)
 }
 
-/// Plays the game `t` with projord-game following `instruction` for up to `secs` seconds, until a
-/// hand-back event. Keys and buttons are let go whenever it pauses and when it ends.
+/// Plays the game `t` with projord-game following `instruction`, for up to `secs` seconds when
+/// given (a task with an end) or with no limit (open-ended play), until a hand-back event. Keys
+/// and buttons are let go whenever it pauses and when it ends.
 ///
 /// Where it plays comes from a measurement: when a step with the model here takes too long, it
 /// plays from Projord's servers (game_remote.rs) with a signed-in account and usage or
 /// credits left; when they can't be used, it plays here anyway and says why.
-pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+pub fn play(path: &Path, instruction: &str, secs: Option<f64>, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
     if !crate::input_gate::allowed() {
         bail!("the keyboard and mouse aren't used under tests");
     }
@@ -607,7 +612,7 @@ pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &Atom
     if let Some(task) = crate::actor::running_task() {
         crate::actor::note_task_actor(task, &actor);
     }
-    let secs = secs.clamp(1.0, MAX_SECONDS);
+    let secs = secs.map(|s| s.clamp(1.0, MAX_SECONDS));
     let took = step_time(net, ui);
     let mut place = String::new();
     let remote = match took {
@@ -777,21 +782,24 @@ mod imp {
         judged: Option<(String, bool)>,
         seen: Option<Vec<u8>>,
         changed_at: Instant,
-        off_play: Option<(usize, Instant)>,
+        /// When the current loading screen began.
+        loading: Option<Instant>,
         away: Option<Instant>,
+        /// Open-ended play: a still screen or a long load never hands back.
+        open: bool,
     }
 
     /// What one decision's game-state check means for play.
     enum Screen {
         Play,
-        /// A menu or loading screen not yet long enough to hand back: keys let go, play waits.
+        /// A loading screen not yet long enough to hand back: keys let go, play waits.
         Wait,
         Back(Why),
     }
 
     impl Watch {
-        fn new() -> Watch {
-            Watch { judged: None, seen: None, changed_at: Instant::now(), off_play: None, away: None }
+        fn new(open: bool) -> Watch {
+            Watch { judged: None, seen: None, changed_at: Instant::now(), loading: None, away: None, open }
         }
 
         /// The game's picture area when it's in front and its window can't buy or send; else None
@@ -826,10 +834,11 @@ mod imp {
             }
         }
 
-        /// A new frame: hands back once the screen hasn't changed for [`UNCHANGED`].
+        /// A new frame: in a task with an end, hands back once the screen hasn't changed for
+        /// [`UNCHANGED`].
         fn frame(&mut self, rgb: &[u8]) -> Option<Why> {
             match &self.seen {
-                Some(p) if crate::recorder::change(p, rgb) < 1.5 => (self.changed_at.elapsed() >= UNCHANGED).then_some(Why::Unchanged),
+                Some(p) if crate::recorder::change(p, rgb) < 1.5 => (!self.open && self.changed_at.elapsed() >= UNCHANGED).then_some(Why::Unchanged),
                 _ => {
                     self.changed_at = Instant::now();
                     self.seen = Some(rgb.to_vec());
@@ -838,23 +847,17 @@ mod imp {
             }
         }
 
-        /// The game-state check: menus and the like hand back; loading is waited through.
+        /// The game-state check: a loading screen is waited through with the keys let go (in a task
+        /// with an end, for up to [`LOADING`]); every other screen (menus, maps, inventories, death)
+        /// is played.
         fn screen(&mut self, d: &Decision, m: &Manifest) -> Screen {
-            let Some(s) = d.state.filter(|s| m.states.get(*s).is_some_and(|n| n != "play")) else {
-                self.off_play = None;
+            let Some(s) = d.state.filter(|s| m.states.get(*s).is_some_and(|n| n == "loading")) else {
+                self.loading = None;
                 return Screen::Play;
             };
-            let since = match self.off_play {
-                Some((was, at)) if was == s => at,
-                _ => {
-                    let now = Instant::now();
-                    self.off_play = Some((s, now));
-                    now
-                }
-            };
-            let name = &m.states[s];
-            if (name != "loading" && since.elapsed() >= OFF_PLAY) || since.elapsed() >= LOADING {
-                Screen::Back(Why::Screen(name.clone()))
+            let since = *self.loading.get_or_insert_with(Instant::now);
+            if !self.open && since.elapsed() >= LOADING {
+                Screen::Back(Why::Screen(m.states[s].clone()))
             } else {
                 Screen::Wait
             }
@@ -870,7 +873,7 @@ mod imp {
         }
     }
 
-    pub fn run(net: &mut Net, mut filler: Option<&mut Filler>, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+    pub fn run(net: &mut Net, mut filler: Option<&mut Filler>, secs: Option<f64>, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
         if !crate::input_gate::allowed() {
             bail!("the keyboard and mouse aren't used under tests");
         }
@@ -881,18 +884,21 @@ mod imp {
         let step = Duration::from_millis(m.step_ms.clamp(10, 250));
         let sub = Duration::from_millis(m.chunk_ms.clamp(1, 250));
         let started = Instant::now();
-        let end = started + Duration::from_secs_f64(secs);
+        let end = secs.map(|s| started + Duration::from_secs_f64(s));
         let (mut steps, mut slow) = (0u64, 0u64);
         let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
-        let mut watch = Watch::new();
+        let mut watch = Watch::new(secs.is_none());
         let mut next = Instant::now();
         ui.status("Playing · stop me anytime");
         let why = loop {
             if cancel.load(Ordering::Relaxed) {
                 break stopped();
             }
-            if Instant::now() >= end {
+            if end.is_some_and(|e| Instant::now() >= e) {
                 break Why::TimeUp;
+            }
+            if crate::lanes::told_waiting() {
+                break Why::Told;
             }
             let (rect, careful) = watch.rect(t);
             let Some(rect) = rect else {
@@ -999,7 +1005,7 @@ mod imp {
     /// last keys stay held and the gap filler carries the mouse on for up to [`GAP_MOVE`] steps;
     /// with no answer for [`GAP_RELEASE`] steps everything is let go. A broken connection is
     /// opened again once; then play hands back.
-    pub fn run_remote(remote: &mut crate::game_remote::Remote, mut filler: Option<&mut Filler>, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+    pub fn run_remote(remote: &mut crate::game_remote::Remote, mut filler: Option<&mut Filler>, secs: Option<f64>, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
         if !crate::input_gate::allowed() {
             bail!("the keyboard and mouse aren't used under tests");
         }
@@ -1007,10 +1013,10 @@ mod imp {
         let mut held = Held::default();
         let mut grabber = crate::recorder::Grabber::at(120);
         let started = Instant::now();
-        let end = started + Duration::from_secs_f64(secs);
+        let end = secs.map(|s| started + Duration::from_secs_f64(s));
         let (mut steps, mut slow) = (0u64, 0u64);
         let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
-        let mut watch = Watch::new();
+        let mut watch = Watch::new(secs.is_none());
         let mut send_at = Instant::now();
         let mut chunk: Option<Chunk> = None;
         let mut answered = Instant::now();
@@ -1028,8 +1034,11 @@ mod imp {
             if cancel.load(Ordering::Relaxed) {
                 break stopped();
             }
-            if Instant::now() >= end {
+            if end.is_some_and(|e| Instant::now() >= e) {
                 break Why::TimeUp;
+            }
+            if crate::lanes::told_waiting() {
+                break Why::Told;
             }
             let mut failed: Option<anyhow::Error> = None;
             if Instant::now() >= send_at {
@@ -1163,6 +1172,58 @@ mod imp {
         ));
         Ok(back)
     }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn decision(state: usize) -> Decision {
+            Decision { steps: vec![], state: Some(state) }
+        }
+
+        fn states() -> Manifest {
+            let mut m = crate::game::tests::manifest();
+            m.states = ["play", "menu", "map", "inventory", "death", "loading"].iter().map(|s| s.to_string()).collect();
+            m
+        }
+
+        /// Menus, maps, inventories and death screens are played, whether play is open-ended or
+        /// a task with an end (owner, Dec 27, 2026).
+        #[test]
+        fn every_screen_but_loading_is_played() {
+            let m = states();
+            for open in [true, false] {
+                let mut w = Watch::new(open);
+                for s in 0..5 {
+                    assert!(matches!(w.screen(&decision(s), &m), Screen::Play), "{} (open {open})", m.states[s]);
+                }
+            }
+        }
+
+        /// A long load hands back only in a task with an end; open-ended play waits it out.
+        #[test]
+        fn open_ended_play_waits_out_a_long_load() {
+            let m = states();
+            for (open, back) in [(true, false), (false, true)] {
+                let mut w = Watch::new(open);
+                w.loading = Some(Instant::now() - LOADING - Duration::from_secs(1));
+                let got = w.screen(&decision(5), &m);
+                assert_eq!(matches!(got, Screen::Back(_)), back, "open {open}");
+                assert!(back || matches!(got, Screen::Wait));
+            }
+        }
+
+        /// A still screen hands back only in a task with an end.
+        #[test]
+        fn open_ended_play_goes_on_through_a_still_screen() {
+            for (open, back) in [(true, false), (false, true)] {
+                let mut w = Watch::new(open);
+                let frame = vec![7u8; 8 * 8 * 3];
+                assert!(w.frame(&frame).is_none());
+                w.changed_at = Instant::now() - UNCHANGED - Duration::from_secs(1);
+                assert_eq!(w.frame(&frame).is_some(), back, "open {open}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1185,7 +1246,7 @@ mod tests {
         assert!(instruction("  !? ").iter().all(|x| *x == 0.0));
     }
 
-    fn manifest() -> Manifest {
+    pub(super) fn manifest() -> Manifest {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         Manifest {
             arch: 4,

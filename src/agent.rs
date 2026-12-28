@@ -1002,11 +1002,13 @@ fn execute_batch(
             "autoplay" if crate::game::model().is_some() => {
                 // Open-ended play goes on until the user says stop; one task with an end ("sort my
                 // chests") may finish once it's done, as the AI judges (owner, Dec 27, 2026).
-                if !call.input["until_done"].as_bool().unwrap_or(false) {
+                // Open-ended play has no time limit: it plays until the user takes over or says stop.
+                let until_done = call.input["until_done"].as_bool().unwrap_or(false);
+                if !until_done {
                     plan.ongoing = true;
                 }
                 let instruction = call.input["instruction"].as_str().unwrap_or("").trim().to_string();
-                let secs = call.input["for_seconds"].as_f64().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0);
+                let secs = until_done.then(|| call.input["for_seconds"].as_f64().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0));
                 match (crate::game::model(), crate::game::target()) {
                     (_, None) => Ok(ToolOut { text: "There's no game in front to play. Bring it to the front first.".into(), images: vec![], is_error: true }),
                     (None, _) => Ok(ToolOut { text: "projord-game isn't on this computer any more.".into(), images: vec![], is_error: true }),
@@ -1016,7 +1018,10 @@ fn execute_batch(
                             stats.actions += 1;
                             // The task's line names the game, for the user and for other tasks.
                             ctx.ui.caption(format!("Playing {}", t.name));
-                            ctx.ui.log(format!("projord-game plays {} for up to {secs:.0} s: {instruction}", t.name));
+                            ctx.ui.log(match secs {
+                                Some(secs) => format!("projord-game plays {} for up to {secs:.0} s: {instruction}", t.name),
+                                None => format!("projord-game plays {} until you take over or say stop: {instruction}", t.name),
+                            });
                             let back = crate::game::play(&path, &instruction, secs, &t, &ctx.cancel, &ctx.ui);
                             view.acted = true;
                             match (back, screen::capture()) {
