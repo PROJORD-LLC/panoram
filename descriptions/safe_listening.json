@@ -1,6 +1,6 @@
 {
   "tool": "safe_listening",
-  "description": "This function toggles a safe listening mode on or off based on user input, returning a confirmation message about its current status.",
+  "description": "This function toggles safe listening on or off, returning a confirmation message, while other tools handle music volume and smart home connections.",
   "use": false,
   "sources": [
     {
@@ -21,8 +21,6 @@
   "fact": "This tool toggles the safe listening feature and confirms whether the setting is currently enabled or disabled.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
-  "fact_approved": false,
-  "fact_rejected": false,
   "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
   "fact_score": {
     "judge": [
@@ -61,5 +59,7 @@
       }
     ]
   },
-  "fact_use": false
+  "fact_use": false,
+  "fact_approved": false,
+  "fact_rejected": false
 }
