@@ -6,9 +6,10 @@
 //! sentence about each look is written by the open model from that code (projord-ai
 //! `python -m steer write look`), never by Claude, and kept in `assets/looks/facts.json` with the
 //! fingerprint of the code it was written from, as the sounds' are in `assets/sounds/facts.json`.
-//! A test fails when a look has no sentence written for its current code, and the same for the
-//! sounds ([`tests`]). Pano's fact sheet (about.rs) uses the sentences once the owner approved
-//! every look's.
+//! A sentence is used only once the owner approved it and while it was written for the code in
+//! this build (descriptions.rs `fresh`); releases never wait on the writing (owner, Dec 28, 2026).
+//! Pano's fact sheet (about.rs) uses the looks' sentences once every look has one like that, and
+//! each sound's that has one.
 
 use serde_json::Value;
 
@@ -54,17 +55,38 @@ fn approved(r: &Value) -> Option<String> {
     (r["approved"] == true && r["rejected"] != true && !fact.is_empty()).then(|| fact.to_string())
 }
 
-/// Pano's sentences about every look, in [`LOOKS`] order, once the owner approved each one;
-/// None while any look has none (about.rs then keeps its built-in paragraph).
-pub fn look_facts() -> Option<Vec<String>> {
-    let all: Value = serde_json::from_str(LOOK_FACTS).ok()?;
-    LOOKS.iter().map(|l| approved(&all[l.name])).collect()
+/// A record's sentence once the owner approved it, while it was written for the code in this build.
+fn usable(r: &Value) -> Option<String> {
+    approved(r).filter(|_| crate::descriptions::fresh(&crate::descriptions::sources_in(r), r["code_sha256"].as_str()))
 }
 
-/// Pano's approved sentences about its sounds, in the order the file keeps them.
-pub fn sound_facts() -> Vec<String> {
+/// A look's sentence, when it's [`usable`] and was written for the code [`LOOKS`] names for it.
+fn look_fact(all: &Value, l: &Look) -> Option<String> {
+    let r = &all[l.name];
+    let named: Vec<(String, String)> = l.sources.iter().map(|(f, s)| (f.to_string(), s.to_string())).collect();
+    (crate::descriptions::sources_in(r) == named).then(|| usable(r)).flatten()
+}
+
+/// Pano's sentences about every look, in [`LOOKS`] order, once each one is usable; None while
+/// any look has none (about.rs then keeps its built-in paragraph).
+pub fn look_facts() -> Option<Vec<String>> {
+    let all: Value = serde_json::from_str(LOOK_FACTS).ok()?;
+    LOOKS.iter().map(|l| look_fact(&all, l)).collect()
+}
+
+/// Pano's usable sentences about its chimes (chime.rs `ALL`), in that order, and the names of the
+/// chimes that have none.
+pub fn sound_facts() -> (Vec<String>, Vec<String>) {
     let all: Value = serde_json::from_str(SOUND_FACTS).unwrap_or_default();
-    all.as_object().map(|m| m.values().filter_map(approved).collect()).unwrap_or_default()
+    let (mut facts, mut none) = (Vec::new(), Vec::new());
+    for s in crate::chime::ALL {
+        let name = format!("{s:?}");
+        match usable(&all[name.as_str()]) {
+            Some(f) => facts.push(f),
+            None => none.push(name),
+        }
+    }
+    (facts, none)
 }
 
 #[cfg(test)]
@@ -92,26 +114,49 @@ mod tests {
             .collect()
     }
 
-    /// Every look has a sentence written from its code as it is now. A new look, or a look whose
-    /// code changed, needs one written by the open model before this passes.
+    /// Whether a record was written for its code as it is in this checkout, read from the files.
+    fn written_for_code_here(r: &Value) -> bool {
+        let src = record_sources(r);
+        !src.is_empty() && code_sha(&src).is_some_and(|h| Some(h.as_str()) == r["code_sha256"].as_str())
+    }
+
+    /// Nothing written for other code reaches users: the looks' sentences are used only when every
+    /// look's was written for its code as it is now, and a sound's only when its own was. The rest
+    /// are left out until the open model writes new ones, so releases never wait on the writing.
     #[test]
-    fn every_look_has_a_fact_for_its_code() {
-        let all: Value = serde_json::from_str(LOOK_FACTS).unwrap();
-        let mut missing = Vec::new();
-        for l in LOOKS {
-            let r = &all[l.name];
-            let ok = r["fact"].as_str().is_some_and(|f| !f.trim().is_empty())
-                && record_sources(r) == sources_of(l)
-                && code_sha(&sources_of(l)).is_some_and(|h| Some(h.as_str()) == r["code_sha256"].as_str());
-            if !ok {
-                missing.push(l.name);
+    fn only_sentences_written_for_this_code_are_used() {
+        let looks: Value = serde_json::from_str(LOOK_FACTS).unwrap();
+        let all_fresh = LOOKS.iter().all(|l| {
+            let r = &looks[l.name];
+            approved(r).is_some() && record_sources(r) == sources_of(l) && written_for_code_here(r)
+        });
+        assert!(all_fresh || look_facts().is_none(), "a look's sentence written for other code would be used");
+
+        let sounds: Value = serde_json::from_str(SOUND_FACTS).unwrap();
+        let (used, none) = sound_facts();
+        for s in crate::chime::ALL {
+            let name = format!("{s:?}");
+            let r = &sounds[name.as_str()];
+            if let Some(f) = approved(r).filter(|_| !written_for_code_here(r)) {
+                assert!(!used.contains(&f), "{name}: its sentence was written for other code");
+                assert!(none.contains(&name), "{name}: not named among the sounds with no sentence");
             }
         }
-        assert!(
-            missing.is_empty(),
-            "\nThese looks have no sentence for their code as it is now: {missing:?}.\n\
-             Have the open model write them (projord-ai): cd training && .venv\\Scripts\\python.exe -m steer write look --changed\n"
-        );
+        assert_eq!(used.len() + none.len(), crate::chime::ALL.len());
+    }
+
+    /// Every chime Panoram plays is in chime.rs `ALL`, so each one's sentence is used or named
+    /// as missing.
+    #[test]
+    fn every_chime_is_listed() {
+        let text = std::fs::read_to_string(root().join("src/chime.rs")).unwrap();
+        let body = crate::descriptions::code_of(&text, "let wav = match self {").unwrap();
+        let sounds: Vec<&str> = body.lines().filter_map(|l| l.trim().strip_prefix("Sound::")?.split(' ').next()).collect();
+        assert!(!sounds.is_empty());
+        let listed: Vec<String> = crate::chime::ALL.iter().map(|s| format!("{s:?}")).collect();
+        for s in sounds {
+            assert!(listed.iter().any(|l| l == s), "chime.rs: Sound::{s} isn't in ALL");
+        }
     }
 
     /// Every look's code is found, and no name is listed twice.
@@ -142,32 +187,6 @@ mod tests {
             }
             assert!(starts.iter().any(|s| s.starts_with(&format!("pub fn {name}("))), "orb::{name} shows something but no look in LOOKS points at it");
         }
-    }
-
-    /// Every sound Panoram plays has a sentence written from its code as it is now.
-    #[test]
-    fn every_sound_has_a_fact_for_its_code() {
-        let all: Value = serde_json::from_str(SOUND_FACTS).unwrap();
-        let text = std::fs::read_to_string(root().join("src/chime.rs")).unwrap();
-        let body = crate::descriptions::code_of(&text, "let wav = match self {").unwrap();
-        let sounds: Vec<&str> = body.lines().filter_map(|l| l.trim().strip_prefix("Sound::")?.split(' ').next()).collect();
-        assert!(!sounds.is_empty());
-        let mut missing = Vec::new();
-        for s in &sounds {
-            let r = &all[*s];
-            let src = record_sources(r);
-            let ok = r["fact"].as_str().is_some_and(|f| !f.trim().is_empty())
-                && !src.is_empty()
-                && code_sha(&src).is_some_and(|h| Some(h.as_str()) == r["code_sha256"].as_str());
-            if !ok {
-                missing.push(*s);
-            }
-        }
-        assert!(
-            missing.is_empty(),
-            "\nThese sounds have no sentence for their code as it is now: {missing:?}.\n\
-             Have the open model write them (projord-ai): cd training && .venv\\Scripts\\python.exe -m steer write sound <names>\n"
-        );
     }
 
     #[test]

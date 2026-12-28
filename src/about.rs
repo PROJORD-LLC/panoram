@@ -5,7 +5,10 @@
 //! version and commit from build.rs, the AI service from config.json, the tools from brain.rs.
 //! What each tool lets Pano do is one sentence in [`CAPABILITIES`]; a test fails when a tool has
 //! none, and the drift check ([`CHECKED_TOOLS`]) fails when a tool's description changes until
-//! someone has re-read those sentences.
+//! someone has re-read those sentences. Since the owner's Dec 28, 2026 decision that check only
+//! prints, for Gate's publish, and never fails. The fact sheet uses an open-model sentence only
+//! while it was written for its code as it is (descriptions.rs `fresh`), and names the tools,
+//! sounds and looks it has no sentence for instead of guessing.
 
 use crate::config::Config;
 use std::sync::Mutex;
@@ -142,11 +145,15 @@ const CHECKED_TOOLS: &str = "1cc693e5379cbea6";
 /// whisper.rs once the model loads.
 static SPEECH: Mutex<Option<String>> = Mutex::new(None);
 
-/// The sentence for a CAPABILITIES entry: the open model's fact sentences once the owner approved
-/// one for every tool in it (descriptions.rs), else the built-in one.
-fn capability(names: &[&str], sentence: &str) -> String {
+/// The mark a CAPABILITIES entry carries until the open model writes its sentence.
+const NOT_WRITTEN: &str = "(sentence not written yet)";
+
+/// The sentence for a CAPABILITIES entry: the open model's fact sentences once one is in use for
+/// every tool in it, written for its code as it is (descriptions.rs `fact`), else the built-in one,
+/// else None while the entry has only [`NOT_WRITTEN`].
+fn capability(names: &[&str], sentence: &str) -> Option<String> {
     let facts: Option<Vec<String>> = names.iter().map(|n| crate::descriptions::fact(n)).collect();
-    facts.map(|f| f.join(" ")).unwrap_or_else(|| sentence.to_string())
+    facts.map(|f| f.join(" ")).or_else(|| (sentence != NOT_WRITTEN).then(|| sentence.to_string()))
 }
 
 /// Called by whisper.rs when the speech model has loaded.
@@ -211,10 +218,14 @@ pub fn facts() -> String {
     ));
     line(format!("Built in Rust, with {}.", env!("PANORAM_LIBS")));
     line("Sounds: the intro chime that plays the first time Panoram starts is a nod to \"Daisy Bell\" (Harry Dacre, 1892), the first song sung by a computer, at Bell Labs in 1961. Pano can sing its chorus in an old computer voice when asked for a song.".into());
-    // Pano's approved sentences about each of its sounds (looks.rs).
-    let sounds = crate::looks::sound_facts();
+    // Pano's approved sentences about each of its sounds written for their code as it is (looks.rs),
+    // and the sounds it has none for.
+    let (sounds, unknown) = crate::looks::sound_facts();
     if !sounds.is_empty() {
         line(sounds.join(" "));
+    }
+    if !unknown.is_empty() {
+        line(format!("No description yet for these sounds: {}.", unknown.join(", ")));
     }
     let speech = SPEECH.lock().ok().and_then(|s| s.clone());
     line(match speech {
@@ -252,10 +263,18 @@ pub fn facts() -> String {
 
     out.push_str("What Pano can do with the AI:\n");
     let tools: Vec<&'static str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();
+    let mut unknown: Vec<&str> = Vec::new();
     for (names, sentence) in CAPABILITIES {
         if names.iter().any(|n| tools.contains(n)) {
-            out.push_str(&format!("- {}\n", capability(names, sentence)));
+            match capability(names, sentence) {
+                Some(c) => out.push_str(&format!("- {c}\n")),
+                None => unknown.extend(names.iter().filter(|n| tools.contains(n))),
+            }
         }
+    }
+    unknown.extend(tools.iter().filter(|t| !CAPABILITIES.iter().any(|(names, _)| names.contains(t))));
+    if !unknown.is_empty() {
+        out.push_str(&format!("- No description yet for these tools: {}.\n", unknown.join(", ")));
     }
     out.push_str("Things Pano handles on this computer, with no AI, in whatever words people use:\n");
     for (sentence, example) in VOICE {
@@ -562,13 +581,19 @@ mod tests {
         assert_eq!(spoken_date("unknown"), "unknown");
     }
 
-    /// Every tool the AI has is described in CAPABILITIES once, and every name there is a real tool.
+    /// No tool the AI has is in two CAPABILITIES entries, and every name there is a real tool. A
+    /// tool in none is named among those with no description yet ([`facts`]) until it has one.
     #[test]
-    fn every_tool_described() {
+    fn every_tool_described_once_at_most() {
         let tools: Vec<&str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();
         for t in &tools {
             let n = CAPABILITIES.iter().filter(|(names, _)| names.contains(t)).count();
-            assert_eq!(n, 1, "the tool {t} needs exactly one sentence in CAPABILITIES (src/about.rs), saying what it lets Pano do");
+            assert!(n <= 1, "the tool {t} is in {n} entries of CAPABILITIES (src/about.rs); keep it in one");
+        }
+        let f = facts();
+        let unlisted: Vec<&&str> = tools.iter().filter(|t| !CAPABILITIES.iter().any(|(names, _)| names.contains(t))).collect();
+        for t in unlisted {
+            assert!(f.contains(*t), "the tool {t} is in no CAPABILITIES entry and isn't named in the fact sheet");
         }
         for (names, sentence) in CAPABILITIES {
             assert!(!sentence.trim().is_empty(), "CAPABILITIES in src/about.rs has no sentence for {names:?}");
@@ -664,6 +689,41 @@ mod tests {
         }
     }
 
+    /// What users get carries no open-model sentence written for other code and no unwritten
+    /// mark: Pano's fact sheet and the descriptions the AI's tools are sent with. Releases never
+    /// wait on the writing (owner, Dec 28, 2026), so this holds whatever the open model has written.
+    #[test]
+    fn nothing_stale_or_unwritten_reaches_users() {
+        let f = facts();
+        assert!(!f.contains(NOT_WRITTEN), "the fact sheet shows an unwritten mark:\n{f}");
+        let tools = crate::brain::tool_list();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let files = crate::descriptions::FILES.iter().chain(crate::descriptions::SUBJECT_FILES);
+        for (name, text) in files {
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            let src = crate::descriptions::sources_in(&v);
+            let here = crate::descriptions::code_sha256(&src, |p| std::fs::read_to_string(root.join(p)).ok());
+            if !src.is_empty() && here.as_deref() == v["code_sha256"].as_str() {
+                continue;
+            }
+            if let Some(d) = v["description"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
+                assert!(!tools.iter().any(|(n, sent)| n == name && sent.trim() == d), "{name}: a description written for other code is sent");
+            }
+            if let Some(fact) = v["fact"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                assert!(!f.contains(fact), "{name}: a sentence written for other code is in the fact sheet");
+            }
+        }
+    }
+
+    /// Prints the message when the two differ, and passes either way.
+    macro_rules! report_if_differs {
+        ($now:expr, $checked:expr, $($msg:tt)+) => {
+            if $now != $checked {
+                println!($($msg)+);
+            }
+        };
+    }
+
     /// FNV-1a: a small, fixed hash, the same on every computer and Rust version.
     fn fnv(data: &str) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -674,16 +734,17 @@ mod tests {
         format!("{h:016x}")
     }
 
-    /// The drift check: when a tool is added, removed or its description changes, this fails until
+    /// The drift check, only a report since the owner's Dec 28, 2026 decision: it prints the value
+    /// for Gate's publish (projord-ai steer/publish.py) and never fails. It no longer waits until
     /// someone re-reads CAPABILITIES against the tools and updates CHECKED_TOOLS.
     #[test]
     fn tools_checked() {
         let all: String = crate::brain::tool_list().iter().map(|(n, d)| format!("{n}\n{d}\n\n")).collect();
         let now = fnv(&all.replace("\r\n", "\n"));
-        assert_eq!(
+        report_if_differs!(
             now, CHECKED_TOOLS,
-            "\nThe AI's tools changed since Pano's fact sheet was last checked.\n\
-             Re-read CAPABILITIES in src/about.rs against the tool descriptions (brain.rs, sheets.rs)\n\
+            "\nFor Gate's publish only: the AI's tools changed since Pano's fact sheet was last checked.\n\
+             Only Gate's publish (projord-ai steer/publish.py) re-reads CAPABILITIES against them\n\
              so every sentence is still true, then set CHECKED_TOOLS to \"{now}\".\n"
         );
     }

@@ -49,8 +49,63 @@ fn list_descriptions() {
         }
         s.push_str("];\n");
     }
+    s.push_str(&code_now());
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out.join("descriptions.rs"), s).expect("writing the descriptions list");
+}
+
+// The same code fingerprint src/descriptions.rs uses.
+#[path = "src/descriptions/code.rs"]
+mod code;
+
+/// `CODE_NOW`: the fingerprint of the code behind every sentence the open model wrote (tools,
+/// subjects, messages, looks, sounds), as that code is in this build, by its sources
+/// (`code::sources_key`). Panoram uses a sentence only while the fingerprint it was written for is
+/// this one (src/descriptions.rs `fresh`).
+fn code_now() -> String {
+    let root = manifest_dir();
+    let read_json = |p: &std::path::Path| -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok() };
+    let sources_of = |v: &serde_json::Value| -> Vec<(String, String)> {
+        v["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| Some((s["file"].as_str()?.to_string(), s["start"].as_str()?.to_string())))
+            .collect()
+    };
+    let mut lists: Vec<Vec<(String, String)>> = Vec::new();
+    let dir = root.join("descriptions");
+    for d in [dir.clone(), dir.join("subjects"), dir.join("messages")] {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            if e.path().extension().is_some_and(|x| x == "json") {
+                lists.extend(read_json(&e.path()).map(|v| sources_of(&v)));
+            }
+        }
+    }
+    for f in ["assets/looks/facts.json", "assets/sounds/facts.json"] {
+        if let Some(serde_json::Value::Object(m)) = read_json(&root.join(f)) {
+            lists.extend(m.values().map(sources_of));
+        }
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    let mut files = std::collections::BTreeSet::new();
+    for l in lists.into_iter().filter(|l| !l.is_empty()) {
+        files.extend(l.iter().map(|(f, _)| f.clone()));
+        let sha = code::code_sha256(&l, |f| std::fs::read_to_string(root.join(f)).ok());
+        if let Some(sha) = sha {
+            seen.insert(code::sources_key(&l), sha);
+        }
+    }
+    // Only files that exist: cargo reruns this script on every build for a missing one.
+    for f in files.into_iter().filter(|f| root.join(f).is_file()) {
+        println!("cargo:rerun-if-changed={f}");
+    }
+    let mut s = String::from("pub static CODE_NOW: &[(&str, &str)] = &[\n");
+    for (key, sha) in seen {
+        s.push_str(&format!("    ({key:?}, {sha:?}),\n"));
+    }
+    s.push_str("];\n");
+    s
 }
 
 /// The crate being built, read when the script runs: a build script compiled for one checkout is

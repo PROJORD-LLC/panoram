@@ -212,8 +212,8 @@ fn rise(end: f32, secs: f32) -> f32 {
     start + (end - start) * t * t * (3.0 - 2.0 * t)
 }
 
-/// Every chime, for comparing levels.
-const ALL: [Sound; 8] = [
+/// Every chime, for comparing levels and for Pano's sentences about them (looks.rs).
+pub(crate) const ALL: [Sound; 8] = [
     Sound::Intro,
     Sound::Start,
     Sound::Quit,

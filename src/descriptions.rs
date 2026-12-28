@@ -8,8 +8,13 @@
 //! Pano's fact sentence replaces the built-in one in about.rs the same way: when Pano answered
 //! every question the task set asks about the tool rightly with it (`"fact_use": true`), or the
 //! owner approved it, and only for the code it was written from (owner's decisions, Dec 22,
-//! 2026). The test below fails when the code behind a description or fact sentence in use changes,
-//! so it's written again from the new code.
+//! 2026).
+//!
+//! Every one of these is used only while it was written for the code Panoram runs: its
+//! `code_sha256` is the fingerprint build.rs takes of its sources in this build ([`fresh`]).
+//! Otherwise Panoram uses its built-in text, or leaves the sentence out, until the open model
+//! writes a new one and Gate publishes it. Releases never wait on that writing (owner, Dec 28,
+//! 2026); the tests check that a sentence written for other code is never used.
 //!
 //! Fact sentences about things that aren't one tool (such as which models Projord's AI uses) are
 //! kept the same way in `descriptions/subjects/<subject>.json` (projord-ai `describe.subjects`)
@@ -17,24 +22,45 @@
 //!
 //! Lines the acting AI reads that aren't a tool's description (a refusal a tool call gets back, a
 //! line of its instructions) are kept in `descriptions/messages/<message>.json` (projord-ai
-//! `python -m steer write message`) and used once the owner approved them ([`message`]).
+//! `python -m steer write message`) and used once the owner approved them ([`message`]), by the
+//! same rule.
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+mod code;
+pub use code::{code_of, code_sha256};
+
 // FILES: each descriptions/<tool>.json, by tool name; SUBJECT_FILES: each
 // descriptions/subjects/<subject>.json, by subject; MESSAGE_FILES: each
-// descriptions/messages/<message>.json, by message (build.rs).
+// descriptions/messages/<message>.json, by message; CODE_NOW: the fingerprint of each sentence's
+// code in this build, by its sources (build.rs).
 include!(concat!(env!("OUT_DIR"), "/descriptions.rs"));
+
+/// The fingerprint of `sources`' code as it is in this build, when its code was found.
+pub fn code_now(sources: &[(String, String)]) -> Option<&'static str> {
+    let key = code::sources_key(sources);
+    CODE_NOW.iter().find(|(k, _)| *k == key).map(|(_, sha)| *sha)
+}
+
+/// Whether a sentence written for the code with fingerprint `written_for` was written for the
+/// code in this build. Every sentence of the open model Panoram uses passes this first.
+pub fn fresh(sources: &[(String, String)], written_for: Option<&str>) -> bool {
+    !sources.is_empty() && written_for.is_some_and(|w| code_now(sources) == Some(w))
+}
+
+/// The sources a sentence file names ({"sources": [{"file", "start"}]}).
+pub fn sources_in(v: &Value) -> Vec<(String, String)> {
+    sources_of(v).unwrap_or_default()
+}
 
 struct Entry {
     tool: String,
     description: String,
     used: bool,
-    sources: Vec<(String, String)>,
-    code_sha256: String,
+    /// Written for the code in this build ([`fresh`]).
+    fresh: bool,
     /// Pano's fact sentence, when it's in use for this code (passed its questions, or approved).
     fact: Option<String>,
 }
@@ -46,13 +72,13 @@ fn entries() -> &'static [Entry] {
             .iter()
             .filter_map(|(tool, text)| {
                 let v: Value = serde_json::from_str(text).ok()?;
+                let sources = sources_of(&v)?;
                 Some(Entry {
                     tool: tool.to_string(),
+                    fresh: fresh(&sources, v["code_sha256"].as_str()),
                     description: v["description"].as_str()?.trim().to_string(),
                     // Chosen by the task set, or approved by the owner in the Gate panel.
                     used: (v["use"] == true || v["approved"] == true) && v["rejected"] != true,
-                    sources: sources_of(&v)?,
-                    code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
                     fact: used_fact(&v),
                 })
             })
@@ -63,8 +89,8 @@ fn entries() -> &'static [Entry] {
 /// A subject's fact sentence (`descriptions/subjects/<subject>.json`).
 struct SubjectEntry {
     subject: String,
-    sources: Vec<(String, String)>,
-    code_sha256: String,
+    /// Written for the code in this build ([`fresh`]).
+    fresh: bool,
     /// In use for this code (passed its questions, or approved), as for a tool's.
     fact: Option<String>,
 }
@@ -76,10 +102,10 @@ fn subject_entries() -> &'static [SubjectEntry] {
             .iter()
             .filter_map(|(subject, text)| {
                 let v: Value = serde_json::from_str(text).ok()?;
+                let sources = sources_of(&v)?;
                 Some(SubjectEntry {
                     subject: subject.to_string(),
-                    sources: sources_of(&v)?,
-                    code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
+                    fresh: fresh(&sources, v["code_sha256"].as_str()),
                     fact: used_fact(&v),
                 })
             })
@@ -115,12 +141,13 @@ pub fn trial_from_env() {
 }
 
 /// The description to send for `tool`: a candidate on trial, else the open model's once the
-/// task set chose it, else None (the built-in one stays).
+/// task set chose it and while it was written for this build's code, else None (the built-in one
+/// stays).
 pub fn get(tool: &str) -> Option<String> {
     if let Some(d) = TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(tool).cloned())) {
         return Some(d);
     }
-    entries().iter().find(|e| e.tool == tool && e.used && !e.description.is_empty()).map(|e| e.description.clone())
+    entries().iter().find(|e| e.tool == tool && e.used && e.fresh && !e.description.is_empty()).map(|e| e.description.clone())
 }
 
 /// A file's fact sentence, if it passed every question the task set asks Pano about the tool
@@ -134,94 +161,37 @@ fn used_fact(v: &Value) -> Option<String> {
 }
 
 /// Pano's fact sentence about `tool` in place of the built-in one (about.rs): one on trial, else
-/// the open model's once it's in use.
+/// the open model's once it's in use, while it was written for this build's code.
 pub fn fact(tool: &str) -> Option<String> {
     if let Some(f) = FACT_TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(tool).cloned())) {
         return Some(f);
     }
-    entries().iter().find(|e| e.tool == tool).and_then(|e| e.fact.clone())
+    entries().iter().find(|e| e.tool == tool && e.fresh).and_then(|e| e.fact.clone())
 }
 
 /// Pano's fact sentence about `subject` (such as "projord_ai") in place of the built-in one
 /// (about.rs): one on trial (`PANORAM_FACTS`, by subject), else the open model's once it's in use,
-/// by the same rule as a tool's ([`used_fact`]).
+/// by the same rule as a tool's ([`used_fact`], [`fresh`]).
 pub fn subject_fact(subject: &str) -> Option<String> {
     if let Some(f) = FACT_TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(subject).cloned())) {
         return Some(f);
     }
-    subject_entries().iter().find(|e| e.subject == subject).and_then(|e| e.fact.clone())
+    subject_entries().iter().find(|e| e.subject == subject && e.fresh).and_then(|e| e.fact.clone())
 }
 
 /// A line the AI reads in place of the built-in one (`descriptions/messages/<message>.json`): the
-/// open model's, once the owner approved it. A test fails when an approved one's code changes, so
-/// it's written again from the new code.
+/// open model's, once the owner approved it, while it was written for this build's code.
 pub fn message(name: &str) -> Option<String> {
-    MESSAGE_FILES
-        .iter()
-        .filter(|(n, _)| *n == name)
-        .find_map(|(_, text)| used_message(&serde_json::from_str(text).ok()?))
+    MESSAGE_FILES.iter().filter(|(n, _)| *n == name).find_map(|(_, text)| {
+        let v: Value = serde_json::from_str(text).ok()?;
+        fresh(&sources_in(&v), v["code_sha256"].as_str()).then(|| used_message(&v)).flatten()
+    })
 }
 
 /// A message file's text when the owner approved it and hasn't rejected it.
 fn used_message(v: &Value) -> Option<String> {
     let text = v["text"].as_str()?.trim();
     (v["approved"] == true && v["rejected"] != true && !text.is_empty()).then(|| text.to_string())
-}
-
-/// The code from the first line containing `start` to the end of the block it opens, without
-/// comment lines. training/describe/code.py `code_of` is the same: change both together.
-pub fn code_of(text: &str, start: &str) -> Option<String> {
-    let text = text.replace("\r\n", "\n");
-    let lines: Vec<&str> = text.split('\n').collect();
-    let first = lines.iter().position(|l| l.contains(start))?;
-    let (mut depth, mut opened, mut in_str) = (0i64, false, false);
-    let mut out = Vec::new();
-    for line in &lines[first..] {
-        let c: Vec<char> = line.chars().collect();
-        let mut i = 0;
-        while i < c.len() {
-            let ch = c[i];
-            if in_str {
-                if ch == '\\' {
-                    i += 1;
-                } else if ch == '"' {
-                    in_str = false;
-                }
-            } else if ch == '/' && c.get(i + 1) == Some(&'/') {
-                break;
-            } else if ch == '"' {
-                in_str = true;
-            } else if ch == '\'' {
-                if c.get(i + 1) == Some(&'\\') {
-                    i += 2;
-                    while i < c.len() && c[i] != '\'' {
-                        i += 1;
-                    }
-                } else if c.get(i + 2) == Some(&'\'') {
-                    i += 2;
-                }
-            } else if ch == '{' {
-                depth += 1;
-                opened = true;
-            } else if ch == '}' {
-                depth -= 1;
-            }
-            i += 1;
-        }
-        if !line.trim_start().starts_with("//") {
-            out.push(*line);
-        }
-        if (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';')) {
-            break;
-        }
-    }
-    Some(out.join("\n"))
-}
-
-/// The fingerprint of a description's code: its sources, in order, joined by a blank line.
-pub fn code_sha256(sources: &[(String, String)], read: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let parts: Option<Vec<String>> = sources.iter().map(|(file, start)| code_of(&read(file)?, start)).collect();
-    Some(Sha256::digest(parts?.join("\n\n").as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]
@@ -255,44 +225,6 @@ mod tests {
         assert_eq!(used_fact(&rejected), None);
     }
 
-    /// A subject's fact sentence in use, whose code changed: it may be wrong now. One not in use
-    /// is left alone (the built-in sentence is used), and is written again by `--changed`.
-    #[test]
-    fn subject_facts_match_their_code() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let stale: Vec<&str> = subject_entries()
-            .iter()
-            .filter(|e| e.fact.is_some())
-            .filter(|e| code_sha256(&e.sources, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != Some(e.code_sha256.as_str()))
-            .map(|e| e.subject.as_str())
-            .collect();
-        assert!(
-            stale.is_empty(),
-            "\nThe code behind Pano's sentences about {stale:?} changed.\n\
-             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m describe.subjects --changed\n"
-        );
-    }
-
-    /// An approved message whose code changed: it may be wrong now.
-    #[test]
-    fn messages_match_their_code() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let stale: Vec<&str> = MESSAGE_FILES
-            .iter()
-            .filter(|(_, text)| {
-                let v: Value = serde_json::from_str(text).unwrap();
-                used_message(&v).is_some()
-                    && code_sha256(&sources_of(&v).unwrap(), |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != v["code_sha256"].as_str()
-            })
-            .map(|(n, _)| *n)
-            .collect();
-        assert!(
-            stale.is_empty(),
-            "\nThe code behind these lines the AI reads changed: {stale:?}.\n\
-             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m steer write message --changed\n"
-        );
-    }
-
     #[test]
     fn a_message_counts_once_the_owner_approved_it() {
         let v = |approved: bool, rejected: bool| serde_json::json!({ "message": "m", "text": " A line. ", "approved": approved, "rejected": rejected });
@@ -311,22 +243,73 @@ mod tests {
         assert_eq!(subject_fact("no_such_subject"), None);
     }
 
-    /// A described tool's code changed: its description or fact sentence in use may be wrong now.
-    /// One not in use is left alone (the built-in text is used), and is written again by
-    /// `--changed`, as for a subject.
-    #[test]
-    fn descriptions_match_their_code() {
+    /// Whether a sentence file was written for its code as it is in this checkout, read from the
+    /// files themselves rather than build.rs's fingerprints.
+    fn written_for_code_here(v: &Value) -> bool {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let stale: Vec<&str> = entries()
+        let src = sources_in(v);
+        !src.is_empty() && code_sha256(&src, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() == v["code_sha256"].as_str()
+    }
+
+    fn all_files() -> impl Iterator<Item = (&'static str, &'static str, Value)> {
+        FILES
             .iter()
-            .filter(|e| e.used || e.fact.is_some())
-            .filter(|e| code_sha256(&e.sources, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != Some(e.code_sha256.as_str()))
-            .map(|e| e.tool.as_str())
-            .collect();
-        assert!(
-            stale.is_empty(),
-            "\nThe code behind these tools' descriptions changed: {stale:?}.\n\
-             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m describe --changed\n"
-        );
+            .map(|(n, t)| ("tool", *n, t))
+            .chain(SUBJECT_FILES.iter().map(|(n, t)| ("subject", *n, t)))
+            .chain(MESSAGE_FILES.iter().map(|(n, t)| ("message", *n, t)))
+            .map(|(kind, n, t)| (kind, n, serde_json::from_str(t).unwrap()))
+    }
+
+    /// Nothing written for other code reaches users: every description, fact sentence and line
+    /// the AI reads that Panoram would use was written for its code as it is now. One written for
+    /// other code is left out (the built-in text is used, or none) until a new one is published,
+    /// so releases never wait on the writing (owner, Dec 28, 2026).
+    #[test]
+    fn only_sentences_written_for_this_code_are_used() {
+        let mut used_stale = Vec::new();
+        for (kind, name, v) in all_files() {
+            if written_for_code_here(&v) {
+                continue;
+            }
+            let used = match kind {
+                "tool" => get(name).is_some() || fact(name).is_some(),
+                "subject" => subject_fact(name).is_some(),
+                _ => message(name).is_some(),
+            };
+            if used {
+                used_stale.push(format!("{kind} {name}"));
+            }
+        }
+        assert!(used_stale.is_empty(), "sentences written for other code would be used: {used_stale:?}");
+    }
+
+    /// build.rs's fingerprints are those of the code in this checkout, so the check above holds in
+    /// the program too.
+    #[test]
+    fn build_fingerprints_match_the_code() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (kind, name, v) in all_files() {
+            let src = sources_in(&v);
+            if src.is_empty() {
+                continue;
+            }
+            let here = code_sha256(&src, |f| std::fs::read_to_string(root.join(f)).ok());
+            assert_eq!(code_now(&src), here.as_deref(), "{kind} {name}: build.rs fingerprinted other code");
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_fresh_only_for_the_code_it_was_written_for() {
+        let (tool, text) = FILES.first().expect("at least one description");
+        let v: Value = serde_json::from_str(text).unwrap();
+        let src = sources_in(&v);
+        let now = code_now(&src).map(str::to_string);
+        if let Some(now) = &now {
+            assert!(fresh(&src, Some(now)), "{tool}");
+        }
+        assert!(!fresh(&src, Some("written for other code")), "{tool}");
+        assert!(!fresh(&src, None), "{tool}");
+        assert!(!fresh(&[], now.as_deref()));
+        assert!(!fresh(&[("src/no_such_file.rs".into(), "fn a(".into())], now.as_deref()));
     }
 }
