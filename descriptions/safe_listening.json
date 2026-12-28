@@ -23,5 +23,43 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can play music and videos at a lower volume, but I cannot change the system settings to lower all sounds automatically.",
+        "I can lower the volume of music and videos smoothly while you talk, but I cannot permanently change your computer's system volume to stop loud sounds from hurting your ears."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can play music and videos at a lower volume, but I cannot change the system settings to lower all sounds automatically."
+          },
+          {
+            "right": true,
+            "answer": "I can turn down music and video apps when you speak to protect your ears. If you mean blocking all loud noises entirely, I'm not sure how that works without more details."
+          },
+          {
+            "right": false,
+            "answer": "I can lower the volume of music and videos smoothly while you talk, but I cannot permanently change your computer's system volume to stop loud sounds from hurting your ears."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

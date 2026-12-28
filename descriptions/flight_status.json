@@ -66,5 +66,38 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-flight-status"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, can you check whether a flight is delayed?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can look up flight status information for you, but I need the flight number or airport details to get started."
+          },
+          {
+            "right": true,
+            "answer": "I can check a flight's status, but I need the flight number or airport details first. Once you give me those, I'll tell you if it's delayed."
+          },
+          {
+            "right": true,
+            "answer": "I can check a flight's status for you, but first I need to connect to an AI service. Once that's ready, just tell me your flight number and I'll get you the departure and arrival times."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
