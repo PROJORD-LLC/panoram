@@ -23,5 +23,53 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-read_maths-0"
+    ],
+    "runs": 3,
+    "passed": 2,
+    "out_of": 3,
+    "failed": {
+      "check-read_maths-0": [
+        "The maths reader finds numbers on your screen and turns them into equations you can use."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What is the primary function of the maths reader tool?",
+        "said": [
+          {
+            "right": false,
+            "answer": "The maths reader finds numbers on your screen and turns them into equations you can use."
+          },
+          {
+            "right": true,
+            "answer": "The maths reader extracts equations from your screen using text detection or image analysis, then runs algebraic commands like setting or stopping calculations."
+          },
+          {
+            "right": true,
+            "answer": "The maths reader tool finds equations on your screen to make them readable."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What is the primary function of the maths reader tool?",
+        "answer_has": [
+          "extract",
+          "mathematical expressions",
+          "LaTeX"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

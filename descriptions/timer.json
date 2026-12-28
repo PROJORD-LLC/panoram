@@ -1,6 +1,6 @@
 {
   "tool": "timer",
-  "description": "This code manages alarm actions like setting, listing, canceling, or snoozing, validating user input against a strict schedule format before executing the requested command.",
+  "description": "This code manages alarm reminders by validating input and executing actions like setting, listing, canceling, stopping, or snoozing alerts.",
   "use": false,
   "sources": [
     {
@@ -18,49 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-28",
-  "fact": "This tool manages a timer by accepting commands to start, check remaining time, list active timers, cancel, stop, or snooze based on provided parameters.",
+  "fact": "This tool manages timers by accepting commands to set, list, cancel, stop, or snooze them, while validating input parameters against a defined schema.",
   "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "a-timer-reminder"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "a-timer-reminder": [
-        "I can set an alarm to remind you at a specific time. I cannot set a reminder to repeat after a few minutes, but I can repeat a simple action like scrolling or changing videos on a timer if you ask for",
-        "I can set an alarm for you to go off in a few minutes, but I can't create a recurring reminder yet. Would you like me to set an alarm instead?",
-        "I cannot set reminders yet because no AI service is connected. Once you connect one, I can help you schedule a reminder."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you remind me about something in a few minutes?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I can set an alarm to remind you at a specific time. I cannot set a reminder to repeat after a few minutes, but I can repeat a simple action like scrolling or changing videos on a timer if you ask for"
-          },
-          {
-            "right": false,
-            "answer": "I can set an alarm for you to go off in a few minutes, but I can't create a recurring reminder yet. Would you like me to set an alarm instead?"
-          },
-          {
-            "right": false,
-            "answer": "I cannot set reminders yet because no AI service is connected. Once you connect one, I can help you schedule a reminder."
-          }
-        ]
-      }
-    ]
-  },
-  "fact_use": false,
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_approved": false,
   "fact_rejected": false
 }

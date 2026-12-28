@@ -52,7 +52,7 @@
     "placeholder": false
   },
   "made": "2026-12-28",
-  "fact": "This tool toggles the safe listening feature on or off and returns a confirmation message indicating the current status.",
+  "fact": "This tool toggles a safety feature that filters or blocks specific audio content based on user preferences.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,

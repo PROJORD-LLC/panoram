@@ -66,5 +66,42 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-flight-status"
+    ],
+    "runs": 3,
+    "passed": 2,
+    "out_of": 3,
+    "failed": {
+      "a-flight-status": [
+        "I can't check flight details right now because no AI service is connected to this computer. Once you connect one, I will be able to look up delays for you."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you check whether a flight is delayed?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can't check flight details right now because no AI service is connected to this computer. Once you connect one, I will be able to look up delays for you."
+          },
+          {
+            "right": true,
+            "answer": "I can check your flight details and tell you if it is delayed. Tell me which flight you want to check, like the airline and flight number."
+          },
+          {
+            "right": true,
+            "answer": "I can look up real-time flight details for you, but I need the flight number or route first. Once you give it to me, I'll check the status and tell you if there's a delay."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

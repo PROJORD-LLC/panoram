@@ -18,56 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "It monitors a specific task's status by checking if it has finished, released its resources, or been forcibly stopped, and reports the corresponding result.",
+  "fact": "This tool monitors a specific task identifier to determine if it has completed, been released, or was forcibly stopped while waiting.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-task_wait-0"
-    ],
-    "runs": 3,
-    "passed": 2,
-    "out_of": 3,
-    "failed": {
-      "check-task_wait-0": [
-        "I don't know what the WAIT_TOOL does."
-      ]
-    },
-    "answers": [
-      {
-        "question": "What does the WAIT_TOOL do when a task ends, is freed, or is stopped?",
-        "said": [
-          {
-            "right": true,
-            "answer": "It checks if the task is finished, has released its resources, or was forcibly stopped, and then tells you the result."
-          },
-          {
-            "right": false,
-            "answer": "I don't know what the WAIT_TOOL does."
-          },
-          {
-            "right": true,
-            "answer": "It checks if the task has finished, released its resources, or been forcibly stopped, then reports the result to you."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What does the WAIT_TOOL do when a task ends, is freed, or is stopped?",
-        "answer_has": [
-          "ended"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }
