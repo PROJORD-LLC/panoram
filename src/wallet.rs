@@ -195,6 +195,26 @@ pub fn with_default_card(question: String) -> String {
     ask_with(&question, &card.spoken)
 }
 
+/// The question as the AI reads it back after a no: a card's last four digits left out ("your Visa
+/// ending in 4242" becomes "your Visa"). The AI only needs to know what was declined.
+pub fn without_digits(question: &str) -> String {
+    let mut out = String::with_capacity(question.len());
+    let mut rest = question;
+    while let Some(i) = rest.find(" ending in ") {
+        let after = &rest[i + " ending in ".len()..];
+        let digits = after.chars().take_while(char::is_ascii_digit).count();
+        if digits == 4 {
+            out.push_str(&rest[..i]);
+            rest = &after[digits..];
+        } else {
+            out.push_str(&rest[..i + " ending in ".len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn ask_with(question: &str, spoken: &str) -> String {
     match question.strip_suffix('?') {
         Some(q) => format!("{q}, with your {spoken}?"),
@@ -205,6 +225,13 @@ fn ask_with(question: &str, spoken: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn the_ai_never_reads_a_cards_digits() {
+        let q = ask_with("Should I subscribe to Pro by the month?", "Visa ending in 4242");
+        assert_eq!(without_digits(&q), "Should I subscribe to Pro by the month, with your Visa?");
+        assert_eq!(without_digits("Delete the file ending in .txt?"), "Delete the file ending in .txt?");
+    }
 
     // GET /api/wallet as projord-accounts answers it (worker/wallet.js, shared/wallet-look.js).
     pub(crate) fn sample() -> Wallet {

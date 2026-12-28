@@ -591,8 +591,9 @@ pub(super) fn ask_until(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc
             ui.log("No answer, so it wasn't done.");
             ui.message("No answer, so I didn't.");
             Err(NotDone(format!(
-                "Not done: this would {}. Panoram asked the user \u{201c}{q}\u{201d} and they didn't answer, which counts as no. Don't try it another way; tell the user it wasn't done.",
-                doing
+                "Not done: this would {}. Panoram asked the user \u{201c}{}\u{201d} and they didn't answer, which counts as no. Don't try it another way; tell the user it wasn't done.",
+                doing,
+                crate::wallet::without_digits(&q)
             ))
             .into())
         }
@@ -600,7 +601,7 @@ pub(super) fn ask_until(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc
             crate::actor::note_said_no();
             ui.log("You said no: it wasn't done.");
             ui.message("Okay, I won't.");
-            Err(NotDone(said_no_line(doing, &q)).into())
+            Err(NotDone(said_no_line(doing, &crate::wallet::without_digits(&q))).into())
         }
         None => Err(NotDone("Not done: the user stopped the task.".into()).into()),
     }
