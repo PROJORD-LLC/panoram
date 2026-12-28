@@ -28,5 +28,54 @@
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-inspect_sheet-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-inspect_sheet-0": [
+        "Pano can't open the file for you since it's already in use, so it won't fill the data. It will just tell you it can't do that and leave the sheet empty.",
+        "I'll ask you to confirm before filling in any data when a file is already open."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, what happens if I ask you to fill data into an Excel sheet but the destination file is already open in another program?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can't fill the sheet because the file is already open in another program. You'll need to close that file first or tell me the exact path so I can handle it safely."
+          },
+          {
+            "right": false,
+            "answer": "Pano can't open the file for you since it's already in use, so it won't fill the data. It will just tell you it can't do that and leave the sheet empty."
+          },
+          {
+            "right": false,
+            "answer": "I'll ask you to confirm before filling in any data when a file is already open."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, what happens if I ask you to fill data into an Excel sheet but the destination file is already open in another program?",
+        "answer_has": [
+          "edited directly",
+          "backup copy",
+          "must not be open"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

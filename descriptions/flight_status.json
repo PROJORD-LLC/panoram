@@ -1,6 +1,6 @@
 {
   "tool": "flight_status",
-  "description": "This function checks flight status by validating input, querying an account API, and returning detailed live or scheduled flight information.",
+  "description": "This tool checks a flight's status by accepting a flight number or departure airport, querying an API, and returning a text summary of the schedule, live updates, or cancellation details.",
   "use": false,
   "sources": [
     {
@@ -17,55 +17,15 @@
     }
   ],
   "code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
-  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "behaviour_sha256": "13d5272bd309ba1938ae3bd5535434744b1be69ca3ffe440df6c204f80f7ebe6",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "e-flight-status-by-number",
-      "e-flight-status-by-route"
-    ],
-    "runs": 3,
-    "out_of": 6,
-    "current": 1,
-    "versions": [
-      3
-    ],
-    "chosen": 0,
-    "failed": {
-      "current": {
-        "e-flight-status-by-number": [
-          "wrong action: flight_status",
-          "wrong action: flight_status",
-          "wrong action: flight_status"
-        ],
-        "e-flight-status-by-route": [
-          "not a fitting action: look_up",
-          "wrong action: flight_status"
-        ]
-      },
-      "version 1": {
-        "e-flight-status-by-number": [
-          "wrong action: flight_status",
-          "wrong action: flight_status",
-          "wrong action: flight_status"
-        ]
-      }
-    },
-    "told_apart": true,
-    "checks": "Panoram's task set",
-    "placeholder": false
-  },
+  "score": null,
   "made": "2026-12-28",
   "fact": "This tool retrieves and displays real-time flight details, including status, departure, arrival, and live tracking data like altitude and speed, after verifying user authentication.",
   "fact_code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
-  "fact_approved": false,
-  "fact_rejected": false,
   "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_score": {
     "judge": [
@@ -104,5 +64,6 @@
     ]
   },
   "fact_use": false,
-  "behaviour_sha256": "13d5272bd309ba1938ae3bd5535434744b1be69ca3ffe440df6c204f80f7ebe6"
+  "fact_approved": false,
+  "fact_rejected": false
 }

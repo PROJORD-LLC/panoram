@@ -1,6 +1,6 @@
 {
   "tool": "calculate",
-  "description": "This function executes specific math or utility tasks like setting values, listing data, or canceling jobs, returning the result or an error message.",
+  "description": "This function executes algebra tools by validating the requested action against a predefined set of commands and returning the result or an error if unknown.",
   "use": false,
   "sources": [
     {
@@ -13,55 +13,11 @@
     }
   ],
   "code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
-  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "behaviour_sha256": "fbb16809577d9fa6c7e2c34feed147ff4d29813f8232edeefac1684c9707f4c4",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "s-sum-heard-as-a-phone",
-      "s-one-plus-two"
-    ],
-    "runs": 3,
-    "out_of": 6,
-    "current": 0,
-    "versions": [
-      0
-    ],
-    "chosen": 0,
-    "failed": {
-      "current": {
-        "s-sum-heard-as-a-phone": [
-          "finished early: OnePlus 2 is a budget smartphone from OnePlus, released in 2014. It features a 5-inch display, MediaTek MT6735 processor, 2GB RAM, and runs Android 4.4 KitKat. ",
-          "finished early: OnePlus 2 is a smartphone released by OnePlus in 2014 as part of their second generation of devices. It was known for its flagship specs at a mid-range price, f",
-          "finished early: OnePlus 2 is the second smartphone released by OnePlus, launched in 2013. It features a 5-inch display, a Qualcomm Snapdragon 800 processor, and runs on Android"
-        ],
-        "s-one-plus-two": [
-          "finished early: One plus two is three.",
-          "finished early: One plus two is three.",
-          "finished early: One plus two equals three."
-        ]
-      },
-      "version 1": {
-        "s-sum-heard-as-a-phone": [
-          "finished early: OnePlus 2 is the second smartphone released by OnePlus, launched in 2013 as a premium device with a 5-inch display, Snapdragon 800 processor, and 2GB of RAM. It",
-          "finished early: OnePlus 2 is an Android smartphone released by OnePlus in 2015, known for its premium design, fast performance, and clean software. It was the company's first d",
-          "finished early: OnePlus 2 is an older smartphone model released by OnePlus in 2014. It featured a 5-inch display, Qualcomm Snapdragon 801 processor, 2GB RAM, 16GB storage (expa"
-        ],
-        "s-one-plus-two": [
-          "finished early: The result is 3.",
-          "finished early: One plus two is three.",
-          "finished early: One plus two equals three."
-        ]
-      }
-    },
-    "told_apart": false,
-    "checks": "Panoram's task set",
-    "placeholder": false
-  },
+  "score": null,
   "made": "2026-12-28",
   "fact": "This tool executes specific algebraic commands like setting, listing, or stopping calculations, returning the result or an error message.",
   "fact_code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
@@ -112,6 +68,5 @@
   },
   "fact_use": true,
   "fact_approved": false,
-  "fact_rejected": false,
-  "behaviour_sha256": "fbb16809577d9fa6c7e2c34feed147ff4d29813f8232edeefac1684c9707f4c4"
+  "fact_rejected": false
 }

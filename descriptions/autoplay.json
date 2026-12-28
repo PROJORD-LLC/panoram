@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This system plays a foreground game with user consent, captures the screen, and manages game model downloads or autoplay scheduling.",
+  "description": "This tool automates a game by launching it, optionally for a set time or until manual intervention, while checking for necessary software and security permissions before capturing the screen.",
   "use": false,
   "sources": [
     {
@@ -37,35 +37,16 @@
     }
   ],
   "code_sha256": "f50198d2c94fa1b73d2cbeba39a95b6e9a21d2cf4be9a00c49a7e028e83bfc10",
-  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "behaviour_sha256": "784ca62004913e4d7fdb30997d79f37bda786487eff41a3e6f3d3b61eb48a889",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "s-play-game"
-    ],
-    "runs": 3,
-    "out_of": 3,
-    "current": 3,
-    "versions": [
-      3
-    ],
-    "chosen": 0,
-    "failed": {},
-    "told_apart": true,
-    "checks": "Panoram's task set",
-    "placeholder": false
-  },
+  "score": null,
   "made": "2026-12-28",
   "fact": "The tool initiates automatic gameplay by launching the game model, capturing the resulting screen state, and managing the status of the AI model when it is unavailable or downloading.",
   "fact_code_sha256": "f50198d2c94fa1b73d2cbeba39a95b6e9a21d2cf4be9a00c49a7e028e83bfc10",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
   "fact_approved": false,
-  "fact_rejected": false,
-  "behaviour_sha256": "784ca62004913e4d7fdb30997d79f37bda786487eff41a3e6f3d3b61eb48a889"
+  "fact_rejected": false
 }
