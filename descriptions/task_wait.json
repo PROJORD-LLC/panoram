@@ -18,10 +18,60 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "This tool monitors a specific task's lifecycle state to determine when it has finished, released resources, or been forcibly stopped.",
+  "fact": "This tool monitors a specific task ID within a state system until it completes, is released, is stopped, or disappears from the active lanes.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
-  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
+  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-task_wait-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-task_wait-0": [
+        "I'm not sure what that tool is, but you can find details about Pano's capabilities on projord.com/panoram.",
+        "I'm not sure exactly what the WAIT_TOOL does, but you can find more details at projord.com/panoram.",
+        "I'm not sure about the specific details of that tool, and you might find more information on projord.com/panoram."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the WAIT_TOOL do?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure what that tool is, but you can find details about Pano's capabilities on projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly what the WAIT_TOOL does, but you can find more details at projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the specific details of that tool, and you might find more information on projord.com/panoram."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the WAIT_TOOL do?",
+        "answer_has": [
+          "monitors",
+          "task",
+          "complete"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
