@@ -23,7 +23,7 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1",
-  "fact": "This tool inspects open Excel workbooks or specific files to display their structure and previews data filling operations by simulating plan application and reporting row counts, filtered results, and potential errors before requesting user confirmation.",
+  "fact": "The tool inspects open Excel workbooks or specific files to list their sheets and details, while also generating a preview of data filling operations that simulates applying a plan to a source and reports the resulting row count and potential errors before execution.",
   "fact_code_sha256": "cda42d79e8e690a1cc9bd5b1a4665d965d59802ab8b5c922736594bc7fcc5600",
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,

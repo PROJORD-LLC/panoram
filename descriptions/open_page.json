@@ -40,11 +40,11 @@
   "approved_on": "2026-12-22",
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
-  "fact": "This tool validates a URL, attempts to open it in a browser, and captures a screenshot of the resulting page to provide visual feedback or error messages.",
+  "behaviour_sha256": "b7ad7de096b3056071a24af966ac0651d7e1d7d8ce20a4a554a2e7acad61b20a",
+  "fact": "This tool opens a provided web address, verifies it contains no sensitive data, captures the resulting screen, and returns a visual report of any changes detected compared to the previous view.",
   "fact_code_sha256": "c7e2fe95a68f05433d1ee10a6121f587a6298c96271df7dde138e2ed56bfcde4",
-  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
-  "behaviour_sha256": "b7ad7de096b3056071a24af966ac0651d7e1d7d8ce20a4a554a2e7acad61b20a"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }
