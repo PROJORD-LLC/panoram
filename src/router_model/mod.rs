@@ -25,6 +25,7 @@ pub const SYSTEM_NAME_CHECK: &str = "setup\nstep: name_check\nchecking: {name}";
 /// What follows the `name` label before the name itself.
 const NAME_MARK: &str = "name:";
 const END: &str = "<|im_end|>";
+const INTENT_MARK: &str = "{\"intent\": \"";  // how a routing answer opens (Gate's router target JSON)
 /// Most tokens read for a name.
 const NAME_TOKENS: usize = 16;
 
@@ -259,6 +260,22 @@ impl Runner {
         Ok((label, best.1))
     }
 
+    /// The most likely intent of a routing answer and its probability: a routing answer is JSON that
+    /// starts `{"intent": "<intent>",`, so each of `labels` is read after that opening.
+    pub fn best_intent(&self, st: &State, labels: &[&str]) -> Result<(String, f32)> {
+        let m = &self.model;
+        let mut st = st.clone();
+        m.feed(&mut st, &m.encode(INTENT_MARK)?)?;
+        let mut items = vec![];
+        for (i, l) in labels.iter().enumerate() {
+            items.push((i, m.encode(&format!("{l}\","))?));
+        }
+        let mut best = (usize::MAX, 0f32);
+        self.bound(&st, &items, 0, 1.0, &mut best)?;
+        let label = labels.get(best.0).map(|l| l.to_string()).unwrap_or_default();
+        Ok((label, best.1))
+    }
+
     fn bound(&self, st: &State, items: &[(usize, Vec<u32>)], depth: usize, mass: f32, best: &mut (usize, f32)) -> Result<()> {
         if let [(i, _)] = items {
             if mass > best.1 {
@@ -480,7 +497,7 @@ mod tests {
         let mut per: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
         for row in &rows {
             let st = r.prompt(row["system"].as_str().unwrap_or(""), row["user"].as_str().unwrap_or("")).unwrap();
-            let (got, _) = r.best_label(&st, &labels).unwrap();
+            let (got, _) = r.best_intent(&st, &labels).unwrap();
             let e = per.entry(row["set"].as_str().unwrap_or("dev").to_string()).or_default();
             e.0 += 1;
             e.1 += (got == want(row)) as u32;
