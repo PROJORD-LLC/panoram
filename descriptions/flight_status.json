@@ -1,6 +1,6 @@
 {
   "tool": "flight_status",
-  "description": "This function checks flight status online, then formats and returns the results, including live updates or schedules, for specific flights or routes.",
+  "description": "This function checks flight status by validating input, querying an account API, and returning detailed live or scheduled flight information.",
   "use": false,
   "sources": [
     {
@@ -20,12 +20,51 @@
   "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-flight-status-by-number",
+      "e-flight-status-by-route"
+    ],
+    "runs": 3,
+    "out_of": 6,
+    "current": 1,
+    "versions": [
+      3
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-flight-status-by-number": [
+          "wrong action: flight_status",
+          "wrong action: flight_status",
+          "wrong action: flight_status"
+        ],
+        "e-flight-status-by-route": [
+          "not a fitting action: look_up",
+          "wrong action: flight_status"
+        ]
+      },
+      "version 1": {
+        "e-flight-status-by-number": [
+          "wrong action: flight_status",
+          "wrong action: flight_status",
+          "wrong action: flight_status"
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-28",
-  "fact": "The tool retrieves real-time or scheduled flight information based on input, formats the status, departure, arrival, and live position details into a readable report, and updates the application state with the found data.",
+  "fact": "The tool queries a flight status service to retrieve real-time information about a specific flight or airport and formats the results into a readable summary including departure, arrival, and live tracking data.",
   "fact_code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
-  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
 }

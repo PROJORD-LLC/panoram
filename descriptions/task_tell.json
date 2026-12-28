@@ -18,57 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "It adds a specific set of words to the command queue for a designated task, ensuring the task will execute them in its next step.",
+  "fact": "The tool adds specific words to the queue of a designated task, ensuring the task can process them during its next execution step.",
   "fact_code_sha256": "b70733c318dbd35a3c845d8b133e96cc8d946afdc4a65b70d07e0acb0f1d2850",
-  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-task_tell-0"
-    ],
-    "runs": 3,
-    "passed": 2,
-    "out_of": 3,
-    "failed": {
-      "check-task_tell-0": [
-        "I am not sure about the exact technical steps, but more details are on projord.com/panoram."
-      ]
-    },
-    "answers": [
-      {
-        "question": "How does the tool add words to the command queue?",
-        "said": [
-          {
-            "right": true,
-            "answer": "Pano adds words to the queue by placing specific instructions in a designated list so the task can execute them during its next step."
-          },
-          {
-            "right": false,
-            "answer": "I am not sure about the exact technical steps, but more details are on projord.com/panoram."
-          },
-          {
-            "right": true,
-            "answer": "Pano adds words to the command queue by including specific instructions in a list that a designated task will run in its next step."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "How does the tool add words to the command queue?",
-        "answer_has": [
-          "task",
-          "next step"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8"
 }

@@ -1,6 +1,6 @@
 {
   "tool": "weather",
-  "description": "This function retrieves current and forecasted weather data for a specific location, converts temperatures to the user's preferred scale, and formats a detailed textual report including wind, rain, and daily highs.",
+  "description": "This tool checks current and forecasted weather by verifying the user's account, fetching location data from the internet, and formatting the results with temperature, wind, and precipitation details.",
   "use": false,
   "sources": [
     {
