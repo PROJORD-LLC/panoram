@@ -22,11 +22,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool retrieves spreadsheet data for inspection or generates a preview of planned changes by filtering, mapping, and validating rows before asking for user confirmation.",
+  "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1",
+  "fact": "This tool inspects open Excel workbooks or specific files to display their structure and previews data filling operations by simulating plan application and reporting row counts, filtered results, and potential errors before requesting user confirmation.",
   "fact_code_sha256": "cda42d79e8e690a1cc9bd5b1a4665d965d59802ab8b5c922736594bc7fcc5600",
-  "fact_examples_sha256": "472d563541889d526cf534f48027b90978e2c37048904c30c5812649245168d3",
+  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }
