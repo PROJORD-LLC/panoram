@@ -21,9 +21,9 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool grants permission for a specific service to interrupt the user's attention while the system is in sleep mode by verifying eligibility and obtaining explicit approval.",
+  "fact": "This tool verifies an item's eligibility and user approval to grant it permission to interrupt the system while it is idle.",
   "fact_code_sha256": "986f671de83f911573fac7d104d31cf03b0bf88b1ac7c3f7e3fb61ed3907cfc5",
-  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"

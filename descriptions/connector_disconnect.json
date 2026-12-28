@@ -35,5 +35,47 @@
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707"
+  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-connector_disconnect-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How do I disconnect a service I'm using?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Say \"disconnect service name\" to stop it."
+          },
+          {
+            "right": true,
+            "answer": "You can ask me to disconnect a specific service, and I'll handle it for you."
+          },
+          {
+            "right": true,
+            "answer": "Just ask me to disconnect the service by name, and I will open the browser to sign you out of it."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How do I disconnect a service I'm using?",
+        "answer_has": [
+          "connector_disconnect"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

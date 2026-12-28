@@ -40,10 +40,10 @@
   "approved_on": "2026-12-22",
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
-  "fact": "This tool validates and opens web URLs while implementing security checks, then captures and returns a processed screenshot of the resulting page.",
-  "fact_code_sha256": "c440d18a2fdc7a70826581233b5c9a9d08d30d17dd09a50dc1ba86a03a6a862a",
-  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact": "This tool validates a URL, attempts to open it in a browser, and captures a screenshot of the resulting page to provide visual feedback or error messages.",
+  "fact_code_sha256": "c7e2fe95a68f05433d1ee10a6121f587a6298c96271df7dde138e2ed56bfcde4",
+  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
 }

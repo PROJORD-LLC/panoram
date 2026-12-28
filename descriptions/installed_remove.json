@@ -26,5 +26,49 @@
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707"
+  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-installed_remove-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How do I securely delete an installed item?",
+        "said": [
+          {
+            "right": true,
+            "answer": "To securely delete an item, ask Pano to remove it by name after confirming you want the action."
+          },
+          {
+            "right": true,
+            "answer": "You can't delete items directly by voice yet. Ask Pano to show the system facts, then use the on-screen options to remove the specific item after you confirm."
+          },
+          {
+            "right": true,
+            "answer": "To securely delete an item, tell me its name and I will confirm the action with you before removing it."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How do I securely delete an installed item?",
+        "answer_has": [
+          "remove_named",
+          "confirm",
+          "remove"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

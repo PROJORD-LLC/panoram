@@ -22,10 +22,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-23",
-  "fact": "This tool executes a predefined job by locating a matching saved configuration, resolving the required source file (either provided or inferred), and generating a preview while updating the job's stored metadata with the latest source path.",
+  "fact": "This tool executes a saved job by locating its definition, matching it with the latest relevant source file, and running the associated preview.",
   "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
 }
