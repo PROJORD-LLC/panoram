@@ -58,7 +58,7 @@
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
     "TERMS_PUBLISHED": "2026-12-24",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577",
+    "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577,1421162f4b2014196a9e241669f40cb261589ed3310e1550faf9e3075317c607",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "8",
     // The oldest Training Terms version joining records still get a receipt for, while copies of

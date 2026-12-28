@@ -35,7 +35,7 @@ pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 pub const SERVICE: &str = crate::local_servers::AGREEMENT_URL;
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 7;
+pub const NOTICE_VERSION: u32 = 8;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -61,8 +61,18 @@ fn receipt_key(key_id: &str) -> Option<&'static str> {
     RECEIPT_KEYS.iter().find(|(id, _)| *id == key_id).map(|(_, k)| *k)
 }
 
-/// The only clickable words in the bar.
-pub const LINKS: Links = &[("Terms of Use", config::TERMS_URL), ("Privacy Policy", config::PRIVACY_URL)];
+/// The only clickable words in the bar. Projord's pages come last: a later label's words win
+/// (overlay/text.rs), so "Projord's Privacy Policy" links to Projord's page, not Panoram's.
+pub const LINKS: Links = &[
+    ("Terms of Use", config::TERMS_URL),
+    ("Privacy Policy", config::PRIVACY_URL),
+    ("Projord's Terms of Use", PROJORD_TERMS_URL),
+    ("Projord's Privacy Policy", PROJORD_PRIVACY_URL),
+];
+/// Projord's own pages, agreed to with Panoram's for the Projord account Panoram works through
+/// (Terms of Use v6: "for the Projord account Panoram works through").
+pub const PROJORD_TERMS_URL: &str = "https://projord.com/terms";
+pub const PROJORD_PRIVACY_URL: &str = "https://projord.com/privacy";
 
 /// Projord confirmed the agreement. Set at start from config and when a receipt arrives.
 static CONFIRMED: AtomicBool = AtomicBool::new(false);
@@ -129,7 +139,7 @@ pub fn terms_steps() -> Vec<String> {
 pub const HEAR: &str = "I agree. I don't agree. Can you repeat that?";
 
 pub fn question() -> String {
-    "Before we start, do you agree to Panoram's Terms of Use and Privacy Policy? Your answer is recorded as proof. Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
+    "Before we start, do you agree to Panoram's Terms of Use and Privacy Policy, and, for your Projord account, Projord's Terms of Use and Projord's Privacy Policy? Your answer is recorded as proof. Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
 }
 
 /// Everything shown and said before asking, in order: what the record's fingerprint covers.
@@ -977,9 +987,14 @@ mod tests {
     #[test]
     fn the_notice_names_what_matters() {
         let n = notice();
-        for must in ["Terms of Use", "Privacy Policy", "recorded as proof", "I agree", "close Panoram"] {
+        for must in ["Terms of Use", "Privacy Policy", "Projord's Terms of Use", "Projord's Privacy Policy", "recorded as proof", "I agree", "close Panoram"] {
             assert!(n.contains(must), "notice is missing {must:?}");
         }
+        // Every page it names is a link to that page (the last label that matches wins, overlay/text.rs).
+        let last = |label: &str| LINKS.iter().rposition(|(l, _)| label.ends_with(l)).map(|i| LINKS[i].1);
+        assert_eq!(last("Projord's Privacy Policy"), Some(PROJORD_PRIVACY_URL));
+        assert_eq!(last("Projord's Terms of Use"), Some(PROJORD_TERMS_URL));
+        assert_eq!(last("Privacy Policy"), Some(config::PRIVACY_URL));
         assert_eq!(notice_fingerprint().len(), 64);
         // The agreement service accepts only notices on its list: a change here must be added there.
         let vars = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/cloud/agreement/wrangler.jsonc")).unwrap();
