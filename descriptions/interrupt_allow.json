@@ -26,5 +26,6 @@
   "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
+  "behaviour_sha256": "b294ab9642e8b1b128895367bf16703908617bd32a404cd95d2c0b154992f13e"
 }

@@ -66,5 +66,6 @@
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "behaviour_sha256": "784ca62004913e4d7fdb30997d79f37bda786487eff41a3e6f3d3b61eb48a889"
 }

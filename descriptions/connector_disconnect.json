@@ -77,5 +77,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "behaviour_sha256": "24536b8fc10741212fa8ec79894e1934ec9f3783fef49c9fc965e66c207c8522"
 }

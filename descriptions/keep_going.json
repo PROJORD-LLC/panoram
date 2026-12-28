@@ -8,14 +8,14 @@
       "start": "\"keep_going\" =>"
     }
   ],
-  "code_sha256": "5dc7b2fd6f81a9305f4597bdcd52a20d1592ee43562b52f989c2439bf18f22d6",
+  "code_sha256": "ccda269c1266afa6894840f79558b03dcf894f294574ea0e667175e653b2169e",
   "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
   "fact": "The tool enables an ongoing mode that removes step limits, allowing the AI to continue acting indefinitely until the user explicitly commands it to stop.",
-  "fact_code_sha256": "5dc7b2fd6f81a9305f4597bdcd52a20d1592ee43562b52f989c2439bf18f22d6",
+  "fact_code_sha256": "ccda269c1266afa6894840f79558b03dcf894f294574ea0e667175e653b2169e",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": true,
   "fact_rejected": false,
@@ -63,5 +63,6 @@
     ]
   },
   "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "behaviour_sha256": "48b5f330a652d0108228d2660a070cd10508ed540ec1c20e2112267fef4393af"
 }

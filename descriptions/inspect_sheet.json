@@ -16,7 +16,7 @@
       "start": "fn preview("
     }
   ],
-  "code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
+  "code_sha256": "cda42d79e8e690a1cc9bd5b1a4665d965d59802ab8b5c922736594bc7fcc5600",
   "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
@@ -27,5 +27,6 @@
   "fact_examples_sha256": "472d563541889d526cf534f48027b90978e2c37048904c30c5812649245168d3",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1"
 }

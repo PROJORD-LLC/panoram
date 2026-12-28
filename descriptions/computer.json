@@ -74,5 +74,6 @@
     ]
   },
   "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "behaviour_sha256": "ef2f8891cb60ab6fdc036a1ca661bb5e05288489bb1062c9fcb0846aff209b3e"
 }

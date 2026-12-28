@@ -12,7 +12,7 @@
       "start": "fn preview("
     }
   ],
-  "code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
+  "code_sha256": "3b5bad3a68a6e92c5b5246ec1d43bc585aa8cbbfbb044184efd76699da42f249",
   "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
@@ -22,7 +22,7 @@
   "rejected": false,
   "approved_on": "2026-12-23",
   "fact": "The tool previews a data filling operation by simulating the application of a plan to a source file and mapping it to a destination, then reporting the row count, filtered results, and potential errors before requesting user confirmation.",
-  "fact_code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
+  "fact_code_sha256": "3b5bad3a68a6e92c5b5246ec1d43bc585aa8cbbfbb044184efd76699da42f249",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": true,
   "fact_rejected": false,
@@ -71,5 +71,6 @@
     ]
   },
   "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "behaviour_sha256": "62d0873512691dcac5bd8587d3508af55f3b75ecd7acc806eb6ce95e0ccb0a54"
 }

@@ -70,5 +70,6 @@
   "fact_approved_on": "2026-12-24",
   "approved": true,
   "rejected": false,
-  "approved_on": "2026-12-24"
+  "approved_on": "2026-12-24",
+  "behaviour_sha256": "dd4a60a58afd5a15cdfd9c7c2ed2a062758743511430a73d060ddf817b451816"
 }

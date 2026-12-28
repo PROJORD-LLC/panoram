@@ -12,14 +12,14 @@
       "start": "fn look_up("
     }
   ],
-  "code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
+  "code_sha256": "26a3ea2b26c99f7b77d9617ae2f4baabe240fc666e63f9d22bd9eb209caa6696",
   "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
   "fact": "This tool retrieves web-based answers to user questions, optionally searching the internet, and dynamically updates the application's task queue with relevant web pages found during the lookup.",
-  "fact_code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
+  "fact_code_sha256": "26a3ea2b26c99f7b77d9617ae2f4baabe240fc666e63f9d22bd9eb209caa6696",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": true,
   "fact_rejected": false,
@@ -92,5 +92,6 @@
     ]
   },
   "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "behaviour_sha256": "ff7d871b96e726a970c711a86c14b8fe829ee46d268c6bd04b8ae8394d1ab319"
 }

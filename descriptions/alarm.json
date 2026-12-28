@@ -109,5 +109,6 @@
   },
   "fact_use": true,
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "behaviour_sha256": "e87b0ba9366408082a71524cc4db7f28631ba5fd4b4d4f00dbf40ce18125afc5"
 }

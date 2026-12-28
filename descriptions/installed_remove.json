@@ -70,5 +70,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "behaviour_sha256": "59a2228355b2bd31bd8a516d9fd68cd3002689b020687cce73d695edff071a20"
 }
