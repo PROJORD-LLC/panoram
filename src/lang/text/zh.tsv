@@ -472,3 +472,11 @@ Just so you know, {} only reads text, so I won't be able to see your screen with
 I couldn't start {}.	我无法启动 {}。
 Pairing {}	正在配对 {}
 Checking the key with {}	正在用 {} 检查密钥
+Panoram uses Projord's AI, through the free Projord account made when you agreed to the terms, unless you choose your own. With Projord's AI, I pick a good model for each request. The Free plan has some use every day, and paid plans have more.	Panoram 使用 Projord 的 AI，通过你同意条款时创建的免费 Projord 账户，除非你选择自己的 AI。使用 Projord 的 AI 时，我会为每个请求挑选合适的模型。Free 套餐每天有一定的用量，付费套餐有更多。
+You can use your own key from Anthropic, OpenAI, Google or OpenRouter, or a model on this computer. Right after the terms, I'll ask whether you'd like Projord's AI or your own, and you can change it any time.	你可以使用自己的 Anthropic、OpenAI、Google 或 OpenRouter 密钥，或者这台电脑上的模型。同意条款之后，我会马上问你要用 Projord 的 AI 还是你自己的，你随时都可以更改。
+Setup and my own controls work on this computer. Anything else you ask goes to the AI you choose: Projord's AI, the service whose key you add, or a model on this computer.	设置和我自己的控制都在这台电脑上运行。你让我做的其他事情会交给你选择的 AI：Projord 的 AI、你添加了密钥的服务，或者这台电脑上的模型。
+Projord's AI has a Free plan with some use every day, and paid plans for more. With your own key, the service bills you for what you use, and a model on this computer costs nothing.	Projord 的 AI 有 Free 套餐，每天有一定的用量，付费套餐用量更多。使用你自己的密钥时，由该服务按你的用量收费；这台电脑上的模型不收费。
+What you say becomes text on this computer. Once setup is done, that text and pictures of your screen go to the AI you choose when you ask me for something: Projord's AI, the service whose key you add, or a model on this computer. Until then, what you say stays here.	你说的话会在这台电脑上转成文字。设置完成后，当你让我做事时，这些文字和你屏幕的画面会发送给你选择的 AI：Projord 的 AI、你添加了密钥的服务，或者这台电脑上的模型。在那之前，你说的话都留在这里。
+Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.	设置完成后，你让我做事时，我可以替你操作这台电脑：打开程序和网页、点击、打字，以及回答问题。
+This version can't use the AI you set up before, so I've removed it. You can choose Projord's AI or your own again any time.	这个版本无法使用你之前设置的 AI，所以我已经把它移除了。你随时可以重新选择 Projord 的 AI 或你自己的。
+This version can't use the AI you set up before, so I've removed it and made you a free Projord account. If you already have one, I can use that one instead.	这个版本无法使用你之前设置的 AI，所以我已经把它移除，并为你创建了一个免费的 Projord 账户。如果你已经有账户，我可以改用那个。
