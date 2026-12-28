@@ -110,8 +110,9 @@ pub const PANORAM_OWNS: &[&str] = &[
     "safe-listening.json", "own_words.json", "pauses.json", "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt.new", ".download-code", "download-code-used", "accounts-before.json",
 ];
 
-/// What Panoram itself keeps inside `widgets/` (not any one widget's).
-const WIDGETS_OWN: &[&str] = &["revoked.json", "revoked.sig", "versions.json"];
+/// What Panoram itself keeps inside `widgets/` (not any one widget's): nothing since widgets came
+/// through the update path (Dec 28, 2026), so the old revocation list and versions file are swept.
+const WIDGETS_OWN: &[&str] = &[];
 
 /// Folders swept inside, besides the top: only items live there.
 const SWEPT_INSIDE: &[&str] = &["widgets", "interrupts"];
@@ -562,7 +563,10 @@ fn undo(item: &Item) -> Result<()> {
     match item.kind {
         Kind::Connector => crate::connectors::remove_item(item),
         Kind::Widget => {
-            crate::widgets::addon::close_named(item.id.trim_start_matches("widget:"));
+            let name = item.id.trim_start_matches("widget:");
+            crate::widgets::addon::close_named(name);
+            // The update path forgets it, so no check brings it back.
+            crate::updates::forget_widget(name);
             Ok(())
         }
         _ => Ok(()),
@@ -938,8 +942,9 @@ pub(crate) mod tests {
         std::fs::create_dir_all(root.join("old-cache")).unwrap();
         let mut gone = sweep_in(&root);
         gone.sort();
-        assert_eq!(gone, vec!["left-behind.json", "old-cache", "widgets/other"]);
-        for keep in ["models/voice/x.bin", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json", "widgets/sketch/w.wasm", "items.json"] {
+        // widgets/versions.json was Panoram's own before widgets came through the update path.
+        assert_eq!(gone, vec!["left-behind.json", "old-cache", "widgets/other", "widgets/versions.json"]);
+        for keep in ["models/voice/x.bin", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/sketch/w.wasm", "items.json"] {
             assert!(root.join(keep).exists(), "{keep} was swept");
         }
     }
@@ -995,7 +1000,6 @@ pub(crate) mod tests {
             ("training/clip.wav", b"x"),
             ("widgets/sketch/1.0.0/w.wasm", b"x"),
             ("widgets/sketch/saved.bin", b"x"),
-            ("widgets/versions.json", b"{}"),
         ];
         for (f, b) in files {
             let p = root.join(f);

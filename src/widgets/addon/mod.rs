@@ -2,15 +2,16 @@
 //! first time it's used, as a connector does, signed by Projord and run in a sandbox, so Panoram
 //! stays small and a widget can't reach anything Panoram doesn't hand it.
 //!
-//! - [`manifest`]: what's trusted. Projord's signature over the manifest, every file's SHA-256,
-//!   expiry, minimum Panoram version, no rollback, the revocation list.
+//! - [`manifest`]: what's trusted. It arrives through Panoram's one update path (updates.rs
+//!   `WIDGETS`): Projord's signature over every file's SHA-256, no rollback, minimum Panoram
+//!   version, revoked serials and withdrawal; then the manifest's own checks.
 //! - [`sandbox`]: how it runs. A WebAssembly interpreter with no WASI. A widget is isolated:
 //!   Panoram hands it inputs and reads its outputs, checked against what the manifest declared,
 //!   and Panoram decides whether to act on each. It can't call tools, other widgets or anything of
 //!   Panoram's. Capped memory and work per frame.
 //! - [`AddOn`]: the widget in the bubble. It draws only shapes in the style set's colours and the
 //!   one text style, inside its own rect. A crash or a limit hit stops this widget only, and Pano
-//!   says so; a widget revoked while it runs is stopped too.
+//!   says so; a widget revoked or withdrawn while it runs is stopped at the next check too.
 //!
 //! The widgets built in (the list, the Wallet card, the player, the checkout) stay native code:
 //! they're needed offline, or carry money and legal flows that mustn't depend on a download.
@@ -25,124 +26,17 @@ pub mod sandbox;
 use super::{At, Kind, Widget};
 use crate::bar_style::{corner_for, look, LINE, TEXT_PX};
 use crate::overlay::{layout, over, TextBlock};
-use anyhow::{bail, Context, Result};
-use manifest::{Manifest, Revoked, Trust};
+use anyhow::{bail, Result};
+use manifest::Manifest;
 use sandbox::{Declared, Output, Sandbox, Shape};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Where downloaded widgets come from: `<SOURCE>/<name>/manifest.json` and its files, and the
-/// signed revocation list `<SOURCE>/revoked.json`.
-pub const SOURCE: &str = "https://builds.projord.com/widgets"; // gate: an address; signed and checked below
 
 /// What Pano says when a downloaded widget stops by itself.
 pub const STOPPED: &str = "That widget stopped working, so I closed it.";
-
-fn root() -> PathBuf {
-    crate::config::app_dir().join("widgets")
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-// --- The revocation list ------------------------------------------------------------------------
-
-/// The newest signed list seen, and a number that changes with it (running widgets check it).
-static REVOKED: Mutex<Option<Revoked>> = Mutex::new(None);
-static REVOKED_GEN: AtomicU64 = AtomicU64::new(0);
-
-fn revoked_now() -> Revoked {
-    REVOKED.lock().ok().and_then(|r| r.clone()).unwrap_or_default()
-}
-
-/// Takes a signed list in if it checks out and isn't older than the one held. Returns whether it
-/// was taken.
-pub fn take_revoked(list: &[u8], sig: &[u8], keys: &[(&str, &str)]) -> bool {
-    let Some(r) = manifest::read_revoked(list, sig, keys) else { return false };
-    let Ok(mut held) = REVOKED.lock() else { return false };
-    if held.as_ref().is_some_and(|h| h.issued > r.issued) {
-        return false;
-    }
-    *held = Some(r);
-    REVOKED_GEN.fetch_add(1, Ordering::SeqCst);
-    true
-}
-
-/// Reads the cached list, then Projord's current one (kept when it checks out).
-pub fn refresh_revoked() {
-    let dir = root();
-    if let (Ok(l), Ok(s)) = (std::fs::read(dir.join("revoked.json")), std::fs::read(dir.join("revoked.sig"))) {
-        take_revoked(&l, &s, manifest::KEYS);
-    }
-    let get = |name: &str| -> Option<Vec<u8>> {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(6))).build().into();
-        let mut res = agent.get(&format!("{SOURCE}/{name}")).call().ok()?; // gate: an address; the list is signed
-        res.body_mut().with_config().limit(1 << 20).read_to_vec().ok()
-    };
-    if let (Some(l), Some(s)) = (get("revoked.json"), get("revoked.sig")) {
-        if take_revoked(&l, &s, manifest::KEYS) {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(dir.join("revoked.json"), &l);
-            let _ = std::fs::write(dir.join("revoked.sig"), &s);
-        }
-    }
-}
-
-// --- Versions accepted (no rollback) ------------------------------------------------------------
-
-fn versions_file(root: &Path) -> PathBuf {
-    root.join("versions.json")
-}
-
-fn highest(root: &Path, name: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(versions_file(root)).ok()?).ok()?;
-    v[name].as_str().map(str::to_string)
-}
-
-fn remember(root: &Path, m: &Manifest) {
-    let mut v: serde_json::Value = std::fs::read(versions_file(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
-    let newer = highest(root, &m.name).and_then(|h| manifest::version(&h)).is_none_or(|h| manifest::version(&m.version).is_some_and(|n| n > h));
-    if newer {
-        v[&m.name] = m.version.clone().into();
-        let _ = std::fs::create_dir_all(root);
-        let _ = std::fs::write(versions_file(root), v.to_string());
-    }
-}
-
-// --- Installing ---------------------------------------------------------------------------------
-
-/// Downloads `name`'s current version into `<root>/<name>/<version>/`: the manifest and its
-/// signature first, checked before anything else is fetched, then its files through the one
-/// downloader with the manifest's SHA-256s. Returns the folder.
-pub fn install_from(source: &str, root: &Path, name: &str, keys: &[(&str, &str)]) -> Result<PathBuf> {
-    let get = |file: &str| -> Result<Vec<u8>> {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-        let mut res = agent.get(&format!("{source}/{name}/{file}")).call().with_context(|| format!("{file} didn't download"))?; // gate: an address; signed and checked
-        Ok(res.body_mut().with_config().limit(1 << 20).read_to_vec()?)
-    };
-    let (bytes, sig) = (get("manifest.json")?, get("manifest.sig")?);
-    let s: manifest::Signature = serde_json::from_slice(&sig).context("the signature file isn't readable")?;
-    manifest::check_signature(&bytes, &s, keys)?;
-    let m: Manifest = serde_json::from_slice(&bytes)?;
-    if manifest::version(&m.version).is_none() || m.name != name {
-        bail!("the manifest isn't {name}'s");
-    }
-    let dir = root.join(name).join(&m.version);
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("manifest.json"), &bytes)?;
-    std::fs::write(dir.join("manifest.sig"), &sig)?;
-    let files: Vec<crate::fetch::File> = std::iter::once(&m.module).chain(&m.assets).map(|f| crate::fetch::File::new(&f.file, dir.join(&f.file), &f.sha256)).collect();
-    if files.iter().any(|f| f.name.contains(['/', '\\']) || f.name.starts_with('.')) {
-        bail!("a file name in the manifest isn't plain");
-    }
-    let src = format!("{source}/{name}");
-    crate::fetch::get(&format!("the {name} widget"), &[src.as_str()], &files, &std::sync::atomic::AtomicBool::new(false), &|_| {})?;
-    Ok(dir)
-}
 
 // --- The widget ---------------------------------------------------------------------------------
 
@@ -157,8 +51,11 @@ pub struct AddOn {
     fitted: HashMap<(u32, usize, usize), crate::widgets::Fitted>,
     /// Its rect's scale: the display's, times how far it was shrunk to fit the room.
     scale: f32,
-    revoked_gen: u64,
-    key_id: String,
+    /// What the update path had when it started ([`crate::updates::generation`]).
+    gen: u64,
+    /// Its folder, when it came through the update path: checked again whenever what's in use
+    /// changes, so a revoked or withdrawn version stops.
+    home: Option<PathBuf>,
     /// Lines for Pano to say (the widget's own, or that it stopped).
     said: Vec<String>,
     /// Its own files' bytes, for the clips Panoram plays when it asks.
@@ -178,9 +75,8 @@ const SAY_EVERY: f32 = 2.0;
 
 impl AddOn {
     /// Checks a widget's folder and starts it, sized to fit `room`.
-    pub fn load(dir: &Path, t: &Trust, dpi: f32, room: f32) -> Result<AddOn> {
-        let m = manifest::verify(dir, t)?;
-        let sig: manifest::Signature = serde_json::from_slice(&std::fs::read(dir.join("manifest.sig"))?)?;
+    pub fn load(dir: &Path, dpi: f32, room: f32) -> Result<AddOn> {
+        let m = manifest::verify(dir, env!("CARGO_PKG_VERSION"))?;
         let module = std::fs::read(dir.join(&m.module.file))?;
         let assets: Vec<Vec<u8>> = m.assets.iter().map(|a| std::fs::read(dir.join(&a.file))).collect::<std::io::Result<_>>()?;
         // Re-checked as read: the files can't change between the check and the start.
@@ -202,8 +98,8 @@ impl AddOn {
             pictures,
             fitted: HashMap::new(),
             scale: dpi * fit,
-            revoked_gen: REVOKED_GEN.load(Ordering::SeqCst),
-            key_id: sig.key_id,
+            gen: crate::updates::generation(),
+            home: None,
             said: vec![],
             assets: assets.into_iter().map(Arc::new).collect(),
             saved,
@@ -225,13 +121,14 @@ impl AddOn {
         }
     }
 
-    /// Runs one frame of it. Stops it on any error or limit, or when it's been revoked.
+    /// Runs one frame of it. Stops it on any error or limit, or when Projord revoked or withdrew
+    /// the version running.
     pub fn step(&mut self, t: f32) {
-        let gen = REVOKED_GEN.load(Ordering::SeqCst);
-        if gen != self.revoked_gen {
-            self.revoked_gen = gen;
-            if revoked_now().revokes(&self.manifest, &self.key_id) {
-                self.stop("revoked");
+        let gen = crate::updates::generation();
+        if gen != self.gen {
+            self.gen = gen;
+            if self.home.is_some() && crate::updates::widget_dir(&self.manifest.name) != self.home {
+                self.stop("revoked or withdrawn by Projord");
                 return;
             }
         }
@@ -482,15 +379,18 @@ pub(crate) fn take_to_open() -> Option<String> {
     TO_OPEN.lock().ok().and_then(|mut n| n.take())
 }
 
-/// Starts an installed widget from its folder, checked as at any start (signature, revocation,
-/// versions), fetching nothing.
+/// Starts an installed widget from the folder of its version in use, checked as at any start,
+/// fetching nothing.
 pub fn open_installed(name: &str, dpi: f32, room: f32) -> Result<AddOn> {
     let (dir, _) = installed(name).ok_or_else(|| anyhow::anyhow!("{name} isn't installed"))?;
-    let root = root();
-    let revoked = revoked_now();
-    let high = highest(&root, name);
-    let t = Trust { keys: manifest::KEYS, revoked: &revoked, highest: high.as_deref(), now: now(), panoram: env!("CARGO_PKG_VERSION") };
-    AddOn::load(&dir, &t, dpi, room)
+    started(&dir, dpi, room)
+}
+
+/// Starts the widget in `dir`, a folder of the update path's, watched for revocation.
+fn started(dir: &Path, dpi: f32, room: f32) -> Result<AddOn> {
+    let mut w = AddOn::load(dir, dpi, room)?;
+    w.home = Some(dir.to_path_buf());
+    Ok(w)
 }
 
 /// For the bar: a widget newly handed over, and whether the one showing should close.
@@ -499,11 +399,10 @@ pub(crate) fn take() -> (Option<AddOn>, bool) {
     (new, CLOSE.swap(false, Ordering::SeqCst))
 }
 
-/// The installed manifest of the widget `name` (its newest accepted version), as signed. None when
-/// it isn't installed.
+/// The installed manifest of the widget `name` (its version in use). None when it isn't installed,
+/// or Projord revoked or withdrew it.
 pub fn installed(name: &str) -> Option<(PathBuf, Manifest)> {
-    let root = root();
-    let dir = root.join(name).join(highest(&root, name)?);
+    let dir = crate::updates::widget_dir(name)?;
     let m: Manifest = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
     (m.name == name).then_some((dir, m))
 }
@@ -533,46 +432,33 @@ pub fn alert_sound(name: &str, alert: &str) -> Option<Vec<u8>> {
     (manifest::sha256_hex(&b) == r.sha256.to_lowercase()).then_some(b)
 }
 
-/// Installs (the first time) and starts the downloaded widget `name`, with the current
-/// revocation list, refusing anything not trusted. For the code that shows it (games).
+/// Installs (the first time) or updates, and starts, the downloaded widget `name`, refusing
+/// anything not trusted. For the code that shows it (games).
 pub fn open(name: &str, dpi: f32, room: f32) -> Result<AddOn> {
-    refresh_revoked();
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
         bail!("{name} isn't a widget's name");
     }
     // Recorded as an item (items.rs) before anything is written: its folder takes its versions,
     // its saved state and anything else of it, so removing it leaves nothing.
     crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, name, &format!("widgets/{name}"))?;
-    let root = root();
-    let dir = install_from(SOURCE, &root, name, manifest::KEYS)?; // gate: an address; signed and checked
-    let revoked = revoked_now();
-    let high = highest(&root, name);
-    let t = Trust { keys: manifest::KEYS, revoked: &revoked, highest: high.as_deref(), now: now(), panoram: env!("CARGO_PKG_VERSION") };
-    let w = AddOn::load(&dir, &t, dpi, room)?;
-    remember(&root, &w.manifest);
-    Ok(w)
+    let dir = crate::updates::widget(name)?;
+    started(&dir, dpi, room)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::manifest::tests::{folder, Signer};
+    use super::manifest::tests::folder;
     use super::sandbox::tests::{wasm, DRAWS};
     use super::*;
-
-    fn trust<'a>(keys: &'a [(&'a str, &'a str)], revoked: &'a Revoked) -> Trust<'a> {
-        Trust { keys, revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" }
-    }
 
     fn at() -> At {
         At { t: 0.0, room: 600.0, reduce: false }
     }
 
     #[test]
-    fn a_signed_widget_draws_in_the_bubble() {
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
-        let dir = folder(&s, &wasm(DRAWS), "1.0.0", &["draw", "say"]);
-        let mut w = AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 1.0, 600.0).unwrap();
+    fn a_widget_draws_in_the_bubble() {
+        let dir = folder(&wasm(DRAWS), "1.0.0", &["draw", "say"]);
+        let mut w = AddOn::load(&dir, 1.0, 600.0).unwrap();
         w.step(0.0);
         assert_eq!(w.size(), (280.0, 160.0));
         assert_eq!(w.take_said(), vec!["hi".to_string()]);
@@ -584,18 +470,16 @@ mod tests {
         w.paint(200.0, 150.0, &at(), &mut c, &mut a, 1.0);
         assert!(a < 0.01);
         // Narrower room: it shrinks to fit, never past the room.
-        let w = AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 2.0, 300.0).unwrap();
+        let w = AddOn::load(&dir, 2.0, 300.0).unwrap();
         assert!((w.size().0 - 300.0).abs() < 0.01);
     }
 
     /// A widget stops when it crashes or runs over, and Pano says so; it draws nothing after.
     #[test]
     fn a_crash_stops_it_and_pano_says_so() {
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
         let crash = r#"(module (memory (export "memory") 1) (func (export "frame") (param f32) unreachable))"#;
-        let dir = folder(&s, &wasm(crash), "1.0.0", &["draw"]);
-        let mut w = AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 1.0, 600.0).unwrap();
+        let dir = folder(&wasm(crash), "1.0.0", &["draw"]);
+        let mut w = AddOn::load(&dir, 1.0, 600.0).unwrap();
         w.step(0.0);
         assert!(!w.running());
         assert_eq!(w.take_said(), vec![STOPPED.to_string()]);
@@ -603,62 +487,11 @@ mod tests {
     }
 
     /// A list revoking a running widget stops it at its next frame; an older list never replaces a
-    /// newer one, and an unsigned one is ignored.
-    #[test]
-    fn a_revoked_widget_is_stopped_while_it_runs() {
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
-        let dir = folder(&s, &wasm(DRAWS), "1.0.0", &["draw"]);
-        let mut w = AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 1.0, 600.0).unwrap();
-        w.step(0.0);
-        assert!(w.running());
-        let list = |issued: u64, names: &[&str]| {
-            serde_json::to_vec(&Revoked { issued, widgets: names.iter().map(|n| manifest::RevokedWidget { name: n.to_string(), version: String::new() }).collect(), keys: vec![] }).unwrap()
-        };
-        let other = Signer::new("w1");
-        assert!(!take_revoked(&list(10, &["sketch"]), &other.sign(&list(10, &["sketch"])), &keys), "unsigned by Projord");
-        assert!(take_revoked(&list(10, &["sketch"]), &s.sign(&list(10, &["sketch"])), &keys));
-        assert!(!take_revoked(&list(9, &[]), &s.sign(&list(9, &[])), &keys), "older");
-        w.step(1.0);
-        assert!(!w.running());
-        // And it doesn't start again.
-        assert!(AddOn::load(&dir, &trust(&keys, &revoked_now()) , 1.0, 600.0).is_err());
-        assert!(take_revoked(&list(11, &[]), &s.sign(&list(11, &[])), &keys));
-    }
-
     /// Installing fetches the manifest, checks its signature before anything else, then the files
-    /// by the manifest's SHA-256s; a file served wrong is never used.
-    #[test]
-    fn installing_checks_before_and_after() {
-        use std::collections::HashMap;
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
-        let src = folder(&s, &wasm(DRAWS), "1.0.0", &["draw"]);
-        let file = |n: &str| std::fs::read(src.join(n)).unwrap();
-        let mut served: HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "paper.bin"].iter().map(|n| (format!("/sketch/{n}"), file(n))).collect();
-        let server = crate::fetch::tests::serve(served.clone());
-        let root = crate::fetch::tests::temp();
-        let dir = install_from(&server.url, &root, "sketch", &keys).unwrap();
-        assert!(AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 1.0, 600.0).is_ok());
-        // Signed by someone else: nothing past the manifest is fetched.
-        let other = Signer::new("w1");
-        served.insert("/sketch/manifest.sig".into(), other.sign(&file("manifest.json")));
-        let server = crate::fetch::tests::serve(served.clone());
-        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "sketch", &keys).is_err());
-        assert!(!server.hits.lock().unwrap().iter().any(|h| h.ends_with("w.wasm")));
-        // A module swapped on the server: refused by its SHA-256.
-        served.insert("/sketch/manifest.sig".into(), file("manifest.sig"));
-        served.insert("/sketch/w.wasm".into(), b"\0asm\x01\0\0\0".to_vec());
-        let server = crate::fetch::tests::serve(served);
-        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "sketch", &keys).is_err());
-    }
-
     /// Panoram decides on each output: a line said at most every few seconds, an event kept as
     /// data, its state written to its own file and handed back the next time it starts.
     #[test]
     fn panoram_decides_what_its_outputs_do() {
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
         // Each frame: says "hi", reports a move, saves "7h".
         let w = r#"(module (import "pano" "emit" (func $e (param i32 i32 i32 i32) (result i32))) (memory (export "memory") 1)
             (data (i32.const 0) "sayhimove7hsave")
@@ -669,8 +502,8 @@ mod tests {
               (drop (call $e (i32.const 0) (i32.const 3) (i32.const 3) (i32.const 2)))
               (drop (call $e (i32.const 5) (i32.const 4) (i32.const 9) (i32.const 2)))
               (drop (call $e (i32.const 11) (i32.const 4) (i32.const 9) (i32.const 2)))))"#;
-        let dir = folder(&s, &wasm(w), "1.0.0", &["say", "move", "save", "saved"]);
-        let mut a = AddOn::load(&dir, &trust(&keys, &Revoked::default()), 1.0, 600.0).unwrap();
+        let dir = folder(&wasm(w), "1.0.0", &["say", "move", "save", "saved"]);
+        let mut a = AddOn::load(&dir, 1.0, 600.0).unwrap();
         a.step(0.0);
         a.step(0.5);
         a.step(SAY_EVERY + 0.1);
@@ -678,32 +511,28 @@ mod tests {
         assert_eq!(a.events, vec!["7h"; 3]);
         assert_eq!(std::fs::read(dir.parent().unwrap().join("saved.bin")).unwrap(), b"7h");
         // Next start: its saved state comes back as an input.
-        let a = AddOn::load(&dir, &trust(&keys, &Revoked::default()), 1.0, 600.0).unwrap();
+        let a = AddOn::load(&dir, 1.0, 600.0).unwrap();
         let sb = a.sandbox.as_ref().unwrap();
         assert!(sb.host().refused.is_empty());
         let _ = std::fs::remove_file(dir.parent().unwrap().join("saved.bin"));
     }
 
     /// Removed through the one list while it's in the bubble: it closes first, every file of it
-    /// and its saved state go, and asked for again it downloads fresh.
+    /// Removed through the one list while it's in the bubble: it closes first, and every file of
+    /// it and its saved state go.
     #[test]
-    fn removing_a_widget_closes_it_and_a_new_install_downloads_again() {
+    fn removing_a_widget_closes_it_and_leaves_nothing() {
         use crate::items::{self, Kind as ItemKind};
-        let s = Signer::new("w1");
-        let keys = [(s.id, s.public)];
-        let src = folder(&s, &wasm(DRAWS), "1.0.0", &["draw", "save"]);
-        let file = |n: &str| std::fs::read(src.join(n)).unwrap();
-        let served: std::collections::HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "paper.bin"].iter().map(|n| (format!("/sketch/{n}"), file(n))).collect();
-        let server = crate::fetch::tests::serve(served);
+        let src = folder(&wasm(DRAWS), "1.0.0", &["draw", "save"]);
         let data = items::tests::folder();
-        let install = || {
-            items::path_in(&data, "widget:sketch", ItemKind::Widget, "sketch", "widgets/sketch").unwrap();
-            install_from(&server.url, &data.join("widgets"), "sketch", &keys).unwrap()
-        };
-        let dir = install();
+        items::path_in(&data, "widget:sketch", ItemKind::Widget, "sketch", "widgets/sketch").unwrap();
+        let dir = data.join("widgets/sketch/1");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["manifest.json", "w.wasm", "paper.bin"] {
+            std::fs::copy(src.join(f), dir.join(f)).unwrap();
+        }
         std::fs::write(dir.parent().unwrap().join("saved.bin"), b"a game in progress").unwrap();
-        let w = AddOn::load(&dir, &trust(&keys, &Revoked::default()), 1.0, 600.0).unwrap();
-        show(w);
+        show(AddOn::load(&dir, 1.0, 600.0).unwrap());
         assert!(showing("sketch"));
         let undo = |i: &items::Item| -> Result<()> {
             close_named(i.id.trim_start_matches("widget:"));
@@ -714,30 +543,6 @@ mod tests {
         assert!(take().0.is_none(), "not handed to the bar after");
         assert!(!data.join("widgets/sketch").exists(), "its files and saved state are gone");
         assert!(items::list_in(&data).is_empty());
-        let hits = server.hits.lock().unwrap().iter().filter(|h| h.ends_with("w.wasm")).count();
-        let dir = install();
-        assert!(dir.join("w.wasm").exists());
-        assert_eq!(server.hits.lock().unwrap().iter().filter(|h| h.ends_with("w.wasm")).count(), hits + 1, "downloaded fresh");
         close();
-    }
-
-    #[test]
-    fn versions_only_go_up() {
-        let root = crate::fetch::tests::temp();
-        let m = |v: &str| Manifest {
-            name: "sketch".into(),
-            version: v.into(),
-            min_panoram: "0.1.0".into(),
-            expires: 1,
-            module: manifest::FileRef { file: "w.wasm".into(), sha256: String::new() },
-            assets: vec![],
-            inputs: vec![],
-            outputs: vec![],
-            size: [1.0, 1.0],
-            interrupt: None,
-        };
-        remember(&root, &m("1.2.0"));
-        remember(&root, &m("1.1.0"));
-        assert_eq!(highest(&root, "sketch").as_deref(), Some("1.2.0"));
     }
 }

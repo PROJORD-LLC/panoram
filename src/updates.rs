@@ -1,11 +1,12 @@
 //! Panoram's one update path for everything signed that changes without a Panoram release: better
-//! trained versions of the models that run on this computer, game skills (one per program) and, in
-//! the same shape, downloaded widgets. The app itself updates through updater.rs.
+//! trained versions of the models that run on this computer, game skills (one per program) and
+//! downloaded widgets. The app itself updates through updater.rs.
 //!
 //! **Groups.** Each group has its own keys and its own signing domain, so a signature for one group
 //! never passes for another, and one leaked key can't push everything ([`Group`]): models
-//! ([`MODELS`], format 1, at the address below, which older copies of Panoram read) and skills
-//! ([`SKILLS`], format 2, `https://builds.projord.com/updates/skills/<program>.json`). A group's items
+//! ([`MODELS`], format 1, at the address below, which older copies of Panoram read), skills
+//! ([`SKILLS`], format 2, `https://builds.projord.com/updates/skills/<program>.json`) and widgets
+//! ([`WIDGETS`], format 2, `.../updates/widgets/<name>.json`, kept in their item folder). A group's items
 //! are fixed ([`KINDS`]) or named when first asked for ([`named`]); a named item is checked again on
 //! every event once this computer has it. Format 2 adds `revoked` (serials refused from then on,
 //! kept per item) and `withdrawn` (no files: the item here is removed); its manifest names the item
@@ -99,6 +100,9 @@ pub struct Group {
     pub item_files: Files,
     pub item_max: u64,
     pub item_swaps: &'static str,
+    /// Where its items' folders are, when not in this store's own folder (widgets keep theirs in
+    /// their item folder, items.rs, so removing the item removes every version).
+    pub home: Option<fn() -> PathBuf>,
 }
 
 /// The models that run on this computer (format 1, kept for the copies of Panoram that read it).
@@ -111,6 +115,7 @@ pub const MODELS: Group = Group {
     item_files: Files::Only(&[]),
     item_max: 0,
     item_swaps: "",
+    home: None,
 };
 
 /// Game skills, one per program (skill.rs), signed with the offline skill key
@@ -124,10 +129,29 @@ pub const SKILLS: Group = Group {
     item_files: Files::Only(&["model.bin"]),
     item_max: 512 * MB,
     item_swaps: "when play next starts",
+    home: None,
 };
 
+/// Downloaded widgets (widgets/addon), signed only by the publish workflow's key (w1,
+/// scripts/sign-widget.mjs). Each lists its own manifest.json, module and assets by name.
+pub const WIDGETS: Group = Group {
+    name: "widgets",
+    domain: "panoram-widget-v2\n",
+    keys: crate::widgets::addon::manifest::KEYS,
+    base: "https://builds.projord.com/updates/widgets", // gate: an address; Server::get checks each request
+    format: 2,
+    item_files: Files::Plain(64),
+    item_max: 64 * MB,
+    item_swaps: "when it next opens",
+    home: Some(widgets_home),
+};
+
+fn widgets_home() -> PathBuf {
+    crate::config::app_dir().join("widgets")
+}
+
 /// Every group whose items can be named.
-const NAMED_GROUPS: &[&Group] = &[&SKILLS];
+const NAMED_GROUPS: &[&Group] = &[&SKILLS, &WIDGETS];
 
 /// The files an item may list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -522,32 +546,57 @@ impl Store {
         self.state.lock().is_ok_and(|s| s.contains_key(&kind.key()))
     }
 
-    /// The named items this computer has a version of, in use or ready.
+    /// The named items this computer has a version of in use, on disk. One whose folder went
+    /// (its item was removed) isn't checked, so nothing comes back by itself.
     fn named_here(&self) -> Vec<Kind> {
-        let Ok(s) = self.state.lock() else { return vec![] };
-        s.iter()
-            .filter(|(_, e)| e.active.is_some() || e.ready.is_some())
-            .filter_map(|(k, _)| {
+        let keys: Vec<String> = match self.state.lock() {
+            Ok(s) => s.keys().filter(|k| k.contains('/')).cloned().collect(),
+            Err(_) => return vec![],
+        };
+        keys.iter()
+            .filter_map(|k| {
                 let (g, name) = k.split_once('/')?;
                 let group = NAMED_GROUPS.iter().find(|x| x.name == g)?;
                 named(group, name)
             })
+            .filter(|kind| self.active(kind).is_some())
             .collect()
     }
 
     fn save(&self, kind: &Kind, e: Entry) -> Result<()> {
-        GENERATION.fetch_add(1, Ordering::SeqCst);
         let mut s = self.state.lock().map_err(|_| anyhow!("state lock"))?;
         s.insert(kind.key(), e);
+        self.write(&s)
+    }
+
+    /// Drops this computer's record of `kind` (its item was removed; its folder went with it).
+    fn forget(&self, kind: &Kind) -> Result<()> {
+        let mut s = self.state.lock().map_err(|_| anyhow!("state lock"))?;
+        if s.remove(&kind.key()).is_some() {
+            self.write(&s)?;
+        }
+        Ok(())
+    }
+
+    fn write(&self, s: &BTreeMap<String, Entry>) -> Result<()> {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
         std::fs::create_dir_all(&self.root)?;
         let tmp = self.root.join("state.json.part");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&*s)?)?;
+        std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
         std::fs::rename(tmp, self.root.join("state.json"))?;
         Ok(())
     }
 
+    /// The folder holding an item's versions.
+    fn item_dir(&self, kind: &Kind) -> PathBuf {
+        match kind.group.home {
+            Some(home) if !cfg!(test) => home().join(&*kind.name),
+            _ => self.root.join(kind.key()),
+        }
+    }
+
     fn folder(&self, kind: &Kind, version: u64) -> PathBuf {
-        self.root.join(kind.key()).join(version.to_string())
+        self.item_dir(kind).join(version.to_string())
     }
 
     /// Whether a version's files are all on disk with their signed sizes (their SHA-256 was
@@ -622,7 +671,7 @@ impl Store {
                 e.ready = None;
                 e.withdrawn = true;
                 self.save(kind, e)?;
-                let _ = std::fs::remove_dir_all(self.root.join(kind.key()));
+                let _ = std::fs::remove_dir_all(self.item_dir(kind));
                 log(&format!("{}: withdrawn by Projord (serial {})", kind.key(), m.serial));
                 return Ok(true);
             }
@@ -661,13 +710,14 @@ impl Store {
     }
 
     /// Removes the folders of versions neither in use nor ready (a file still open stays until
-    /// the next try).
+    /// the next try). Only version folders: anything else there (a widget's saved state) stays.
     fn tidy(&self, kind: &Kind) {
         let e = self.entry(kind);
         let keep: Vec<String> = [e.active, e.ready].into_iter().flatten().map(|v| v.version.to_string()).collect();
-        let Ok(dirs) = std::fs::read_dir(self.root.join(kind.key())) else { return };
+        let Ok(dirs) = std::fs::read_dir(self.item_dir(kind)) else { return };
         for d in dirs.flatten() {
-            if !keep.contains(&d.file_name().to_string_lossy().into_owned()) {
+            let name = d.file_name().to_string_lossy().into_owned();
+            if d.path().is_dir() && name.bytes().all(|b| b.is_ascii_digit()) && !keep.contains(&name) {
                 let _ = std::fs::remove_dir_all(d.path());
             }
         }
@@ -784,6 +834,44 @@ pub fn skill(slug: &str) -> Found {
     s.take(&kind);
     s.tidy(&kind);
     found_in(s, &kind)
+}
+
+/// The downloaded widget `name`: checks its signed manifest now (it's being opened, its safe
+/// point), downloads a newer version and puts it in use. Its folder, or why there's none. The
+/// caller records the widget as an item first (items.rs), since its files go in that item's folder.
+pub fn widget(name: &str) -> Result<PathBuf> {
+    let kind = named(&WIDGETS, name).ok_or_else(|| anyhow!("{name} isn't a widget's name"))?;
+    if cfg!(test) || WIDGETS.keys.is_empty() {
+        bail!("this build doesn't download widgets");
+    }
+    let s = store();
+    let checked = s.check(&kind, &Server::new(), WIDGETS.keys, env!("CARGO_PKG_VERSION"));
+    s.take(&kind);
+    s.tidy(&kind);
+    if let Some((_, dir)) = s.active(&kind) {
+        return Ok(dir);
+    }
+    if s.entry(&kind).withdrawn {
+        bail!("Projord withdrew the {name} widget");
+    }
+    checked?;
+    bail!("Projord has no widget called {name}")
+}
+
+/// The folder of the version of widget `name` in use, fetching nothing. None when it isn't here,
+/// or was revoked or withdrawn.
+pub fn widget_dir(name: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    store().active(&named(&WIDGETS, name)?).map(|(_, dir)| dir)
+}
+
+/// The widget `name` was removed (items.rs): this computer forgets it, so no check brings it back.
+pub fn forget_widget(name: &str) {
+    if let (false, Some(kind)) = (cfg!(test), named(&WIDGETS, name)) {
+        let _ = store().forget(&kind);
+    }
 }
 
 /// What the store has for a skill: its file, a withdrawal, or nothing.
@@ -1574,5 +1662,76 @@ mod tests {
         assert_eq!(m.files[0].sha256, crate::fetch::hex(&Sha256::digest(BODY)));
         let after = Entry { serial: 7, ..Entry::default() };
         assert!(matches!(accept(SIGNER_WITHDRAWN.as_bytes(), &keys, &kind, &after, "0.5.2"), Ok(Plan::Withdraw(w)) if w.revoked == vec![3, 7]));
+    }
+
+    fn widget_manifest(serial: u64, files: &[&str]) -> serde_json::Value {
+        let sha = crate::fetch::hex(&Sha256::digest(BODY));
+        let files: Vec<serde_json::Value> = files.iter().map(|f| serde_json::json!({ "name": f, "size": BODY.len(), "sha256": sha })).collect();
+        serde_json::json!({ "format": 2, "name": "sketch", "version": serial, "serial": serial, "min_panoram": "0.5.0", "files": files })
+    }
+
+    #[test]
+    fn a_widget_lists_its_own_plain_files() {
+        let (k, public) = key(6);
+        let keys = skill_keys(&public);
+        let kind = named(&WIDGETS, "sketch").unwrap();
+        let e = Entry::default();
+        let ok = widget_manifest(1, &["manifest.json", "w.wasm", "paper.bin"]);
+        assert!(matches!(accept(&skill_doc(&k, WIDGETS.domain, &ok), &keys, &kind, &e, "0.5.3"), Ok(Plan::Get(_))));
+        // A skill's signature isn't a widget's.
+        assert!(accept(&skill_doc(&k, SKILLS.domain, &ok), &keys, &kind, &e, "0.5.3").is_err());
+        for bad in [&["../evil.dll"][..], &["a/b.bin"], &[".hidden"], &["W.wasm"], &["a.bin", "a.bin"]] {
+            assert!(accept(&skill_doc(&k, WIDGETS.domain, &widget_manifest(1, bad)), &keys, &kind, &e, "0.5.3").is_err(), "{bad:?}");
+        }
+        let many: Vec<String> = (0..65).map(|i| format!("f{i}.bin")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(accept(&skill_doc(&k, WIDGETS.domain, &widget_manifest(1, &many)), &keys, &kind, &e, "0.5.3").is_err());
+    }
+
+    /// A new version replaces the old folder at its safe point; the widget's saved state beside the
+    /// versions stays.
+    #[test]
+    fn tidying_keeps_a_widgets_saved_state() {
+        let (k, public) = key(7);
+        let keys = skill_keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let kind = named(&WIDGETS, "sketch").unwrap();
+        let fake = Fake::new(skill_doc(&k, WIDGETS.domain, &widget_manifest(1, &["manifest.json", "w.wasm"])));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(s.take(&kind));
+        let saved = root.join("widgets").join("sketch").join("saved.bin");
+        std::fs::write(&saved, b"a game in progress").unwrap();
+        *fake.doc.lock().unwrap() = Some(skill_doc(&k, WIDGETS.domain, &widget_manifest(2, &["manifest.json", "w.wasm"])));
+        assert!(s.check(&kind, &fake, &keys, "0.5.3").unwrap());
+        assert!(s.take(&kind));
+        s.tidy(&kind);
+        assert!(!root.join("widgets").join("sketch").join("1").exists());
+        assert!(root.join("widgets").join("sketch").join("2").join("w.wasm").exists());
+        assert!(saved.exists());
+        // Forgotten (its item removed): no record, nothing checked again.
+        s.forget(&kind).unwrap();
+        assert!(!s.knows(&kind));
+        assert!(s.named_here().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Documents scripts/sign-widget.mjs made with a test-only key (32 bytes of 7; Dec 28, 2026):
+    /// a widget's three files, then its withdrawal. Both sides must agree on the format.
+    const WIDGET_SIGNER_PUBLIC: &str = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+    const WIDGET_SIGNER_FILE: &str = r#"{"manifest":"{\"format\":2,\"name\":\"fixture\",\"version\":4,\"serial\":4,\"min_panoram\":\"0.5.2\",\"files\":[{\"name\":\"manifest.json\",\"size\":332,\"sha256\":\"b5b615e049754c8b6754c087c2f1ec860d5bca4f2076ae0ebe38fcbb3694b376\"},{\"name\":\"w.wasm\",\"size\":30,\"sha256\":\"ebfadf336878b5bfe20fcde8b0ae9e9a67778ea935d486c499dbd92f4c90c7c2\"},{\"name\":\"paper.bin\",\"size\":5,\"sha256\":\"382635c9325bf3273d195ff1b8a44e5b11afd7d97addeb8863ea35feb98c1a07\"}],\"revoked\":[]}","signature":"test:t+cyEYfnuT6Twy6Pn9yplFDLvsrZg4ixdFJGP2MqP62Wy1Z2UEjHhtJ7LONVyLSZRGRIfF5xQ+D7MgU9gRIPAA=="}"#;
+    const WIDGET_SIGNER_WITHDRAWN: &str = r#"{"manifest":"{\"format\":2,\"name\":\"fixture\",\"version\":5,\"serial\":5,\"min_panoram\":\"0.5.2\",\"files\":[],\"revoked\":[4],\"withdrawn\":true}","signature":"test:Wi0V+ackHibDbFCqqfojemTfr3HjtLIqGv6FxzZcftrQpiFZ4AtUXA9guM/RaM6+l0OBURSGwQD2YBoWGd99DA=="}"#;
+
+    #[test]
+    fn the_widget_signers_documents_are_taken() {
+        let keys = vec![("test", WIDGET_SIGNER_PUBLIC)];
+        let kind = named(&WIDGETS, "fixture").unwrap();
+        let Ok(Plan::Get(m)) = accept(WIDGET_SIGNER_FILE.as_bytes(), &keys, &kind, &Entry::default(), "0.5.2") else { panic!("refused") };
+        let names: Vec<&str> = m.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!((m.serial, names), (4, vec!["manifest.json", "w.wasm", "paper.bin"]));
+        let after = Entry { serial: 4, ..Entry::default() };
+        assert!(matches!(accept(WIDGET_SIGNER_WITHDRAWN.as_bytes(), &keys, &kind, &after, "0.5.2"), Ok(Plan::Withdraw(w)) if w.revoked == vec![4]));
+        // The real key list doesn't hold the test key.
+        assert!(accept(WIDGET_SIGNER_FILE.as_bytes(), WIDGETS.keys, &kind, &Entry::default(), "0.5.2").is_err());
     }
 }

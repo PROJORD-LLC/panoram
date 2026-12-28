@@ -1,11 +1,13 @@
-# Publishes a downloaded widget, or the revocation list, to builds.projord.com/widgets: the only
-# place Projord's widget-signing key is used (docs/WIDGETS.md, "Downloaded widgets").
+# Publishes a downloaded widget, or withdraws one, on Panoram's one update path
+# (builds.projord.com/updates/widgets/): the only place Projord's widget-signing key is used
+# (docs/WIDGETS.md, "Downloaded widgets").
 #
 # Run by hand (Actions > widgets publish > Run workflow) from main:
 # - folder: a folder in this repo holding the widget's manifest.json and the files it names (the
-#   built .wasm module and its assets). The workflow fills in each file's SHA-256, signs the
-#   manifest (scripts/sign-widget.mjs) and uploads the folder to widgets/<name>/.
-# - or revoked: signs widgets/revoked.json in this repo and uploads it with revoked.sig.
+#   built .wasm module and its assets). The workflow fills in each file's SHA-256, signs the update
+#   document (scripts/sign-widget.mjs), uploads the files to updates/widgets/<name>/<serial>/ and
+#   then the document to updates/widgets/<name>.json.
+# - or withdraw: a widget's name. Signs a withdrawal that revokes the live serial and uploads it.
 #
 # Secrets: PROJORD_WIDGETS_SIGNING_KEY (made by projord-ops: npm run keys:apply -- --only
 # widgets-signing; its public half is in KEYS in src/widgets/addon/manifest.rs as "w1"),
@@ -18,10 +20,9 @@ on:
       folder:
         description: "Widget folder in this repo (manifest.json and its files)"
         required: false
-      revoked:
-        description: "Sign and upload widgets/revoked.json instead"
-        type: boolean
-        default: false
+      withdraw:
+        description: "Or: the name of a widget to withdraw"
+        required: false
 
 permissions:
   contents: read
@@ -43,7 +44,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_R2_RELEASES_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}"
           FOLDER: "${{ inputs.folder }}"
-          REVOKED: "${{ inputs.revoked }}"
+          WITHDRAW: "${{ inputs.withdraw }}"
         run: |
           set -euo pipefail
           SIGN="node scripts/sign-widget.mjs"
@@ -52,21 +53,21 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id)
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_DEFAULT_REGION=auto
           export AWS_SECRET_ACCESS_KEY=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d' ' -f1)
-          put() { aws s3 cp "$2" "s3://projord-builds/widgets/$1" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --cache-control "$3" --only-show-errors; }
-          if [ "$REVOKED" = true ]; then
-            $SIGN sign-list $KEY widgets/revoked.json
-            put revoked.json widgets/revoked.json "public, max-age=300"
-            put revoked.sig widgets/revoked.sig "public, max-age=300"
+          put() { aws s3 cp "$2" "s3://projord-builds/updates/widgets/$1" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --cache-control "$3" --only-show-errors; }
+          if [ -n "$WITHDRAW" ]; then
+            case "$WITHDRAW" in *[!a-z0-9-]*|"") echo "::error::withdraw takes a widget's name"; exit 1;; esac
+            $SIGN withdraw $KEY "$WITHDRAW" withdrawal.json
+            put "$WITHDRAW.json" withdrawal.json "public, max-age=300"
             exit 0
           fi
           case "$FOLDER" in ""|/*|*..*) echo "::error::folder must be a folder in this repo"; exit 1;; esac
           $SIGN sign $KEY "$FOLDER"
           NAME=$(jq -r .name "$FOLDER/manifest.json")
-          # The files first, then the manifest and its signature, so a copy never reads a manifest
-          # naming a file that isn't there yet.
-          for f in $(jq -r '.module.file, (.assets // [])[].file' "$FOLDER/manifest.json"); do
-            put "$NAME/$f" "$FOLDER/$f" "public, max-age=300"
+          SERIAL=$(jq -r '.manifest | fromjson | .serial' "$FOLDER/update.json")
+          # The files first, each version in its own folder, then the document that names them, so a
+          # copy never reads a document naming a file that isn't there yet.
+          for f in $(jq -r '.manifest | fromjson | .files[].name' "$FOLDER/update.json"); do
+            put "$NAME/$SERIAL/$f" "$FOLDER/$f" "public, max-age=31536000, immutable"
           done
-          put "$NAME/manifest.sig" "$FOLDER/manifest.sig" "public, max-age=300"
-          put "$NAME/manifest.json" "$FOLDER/manifest.json" "public, max-age=300"
-          echo "published $NAME $(jq -r .version "$FOLDER/manifest.json")"
+          put "$NAME.json" "$FOLDER/update.json" "public, max-age=300"
+          echo "published $NAME $(jq -r .version "$FOLDER/manifest.json") as serial $SERIAL"
