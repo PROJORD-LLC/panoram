@@ -18,12 +18,12 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool retrieves a specific or contextually matched sound file, validates its usage rights, plays it through the system player, and updates the conversation history to track playback.",
+  "fact": "This tool locates a sound file based on a user request or specific ID, checks it against usage limits, plays it through the audio system, and updates the conversation history to track the playback.",
   "fact_code_sha256": "4a122654c10f5179dcfc0498a671caf25e2c07ff30bf08a8522db2324a32a4a7",
-  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
-  "fact_approved": true,
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a",
   "fact_score": {
     "judge": [
       "local",
@@ -38,19 +38,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "What does the sound playback tool do?",
+        "question": "What is the primary function of the sound playback tool?",
         "said": [
           {
             "right": true,
-            "answer": "The sound tool plays music or songs you ask for, handles background noise while you talk, and stops music if another sound starts."
+            "answer": "The sound playback tool finds a sound file, checks if you've used your limit, and plays it while keeping track of what you've asked."
           },
           {
             "right": true,
-            "answer": "The sound playback tool finds a sound file, checks that it's safe to use, plays it for you, and saves that you heard it so you can track your requests."
+            "answer": "The sound playback tool finds a requested audio file, checks your usage limits, plays it through your speakers, and updates the system to track that it was played."
           },
           {
             "right": true,
-            "answer": "It plays sound files like the Daisy Bell song and manages volume when music is playing."
+            "answer": "The sound playback tool finds a sound file, checks your usage limits, plays it for you, and tracks the action in the conversation history."
           }
         ]
       }
@@ -58,15 +58,13 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What does the sound playback tool do?",
+        "say": "What is the primary function of the sound playback tool?",
         "answer_has": [
-          "retrieves",
-          "validates",
-          "plays"
+          "locate",
+          "usage limits"
         ]
       }
     ]
   },
-  "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_use": true
 }

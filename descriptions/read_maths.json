@@ -18,12 +18,12 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "The tool extracts mathematical content from a specified screen region by identifying LaTeX text or converting an image crop into readable text.",
+  "fact": "The tool extracts mathematical formulas from a specified screen region by first attempting to read existing text and then capturing and processing a cropped image if no text is found.",
   "fact_code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
-  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
+  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a",
   "fact_score": {
     "judge": [
       "local",
@@ -33,29 +33,24 @@
       "check-read_maths-0"
     ],
     "runs": 3,
-    "passed": 1,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-read_maths-0": [
-        "It finds math problems on the screen and reads them out loud.",
-        "It finds math formulas on your screen and reads them out to you."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "What does the maths reader tool do?",
+        "question": "What is the primary function of the maths reader tool?",
         "said": [
           {
             "right": true,
-            "answer": "The maths reader tool finds numbers and equations on your screen, whether they are written in math formulas or inside an image, and turns them into readable text. It can also handle specific math comm"
+            "answer": "The maths reader tool helps you set, list, or stop calculations, and it can also extract mathematical formulas from a specific area of your screen."
           },
           {
-            "right": false,
-            "answer": "It finds math problems on the screen and reads them out loud."
+            "right": true,
+            "answer": "The maths reader tool finds formulas on the screen, either by reading text or capturing an image if no text is found. It then runs algebra commands like setting, listing, or stopping calculations to g"
           },
           {
-            "right": false,
-            "answer": "It finds math formulas on your screen and reads them out to you."
+            "right": true,
+            "answer": "The maths reader finds formulas on your screen and extracts them for you. It tries to read text first and takes a picture of the area if it can't."
           }
         ]
       }
@@ -63,11 +58,11 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What does the maths reader tool do?",
+        "say": "What is the primary function of the maths reader tool?",
         "answer_has": [
-          "extracts",
-          "LaTeX",
-          "image crop"
+          "extract",
+          "formulas",
+          "screen region"
         ]
       }
     ]

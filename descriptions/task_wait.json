@@ -18,10 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "This tool monitors the state of a specific task lane to detect when it ends, releases resources, or gets stopped by a cancellation signal.",
+  "fact": "This tool monitors the status of a specific task by continuously checking if it has ended, been freed from resources, or been forcibly stopped.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
-  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
+  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a"
 }

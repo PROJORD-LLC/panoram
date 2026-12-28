@@ -42,12 +42,12 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool opens and previews the contents of a file, including its metadata and a sample of its data, while securely handling sensitive paths by prompting for permission before access.",
+  "fact": "The tool safely reads the contents of a specified file or spreadsheet, checks for sensitive security paths to prompt user confirmation, and returns a summarized preview of the data including headers and the first few rows.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
+  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_instruction_sha256": "2359f7c866411f8a811f561460807611e12c40ea3d3588261a253386050aaf9a",
   "fact_score": {
     "judge": [
       "local",
@@ -55,72 +55,54 @@
     ],
     "tasks": [
       "check-read_file-0",
-      "check-read_file-1",
-      "check-read_file-2"
+      "check-read_file-1"
     ],
     "runs": 3,
-    "passed": 4,
-    "out_of": 9,
+    "passed": 1,
+    "out_of": 6,
     "failed": {
       "check-read_file-0": [
-        "I don't know the exact name of that specific tool, but you can find more details on the official website.",
-        "I'm not sure about the specific tool names, but you can find more details at projord.com/panoram."
+        "I don't know the specific name of that tool, but you can find more details at projord.com/panoram.",
+        "I'm not sure which specific tool handles file contents and sensitive paths, but you can check the Projord website for more details."
       ],
       "check-read_file-1": [
-        "I am not sure about that specific function, and you can find the full list of capabilities on projord.com/panoram.",
-        "I'm not sure about that specific check. You might find more details on the Projord website at projord.com/panoram.",
-        "I am not sure about that specific function, and you can find more details at projord.com/panoram."
+        "I'm not sure about specific security paths detected by that function, and projord.com/panoram has more details.",
+        "I don't know which specific security paths are detected, and since my setup has no AI connected, I can't run that function for you.",
+        "I'm not sure about the specific security paths that function detects."
       ]
     },
     "answers": [
       {
-        "question": "What tool is used to preview file contents and handle sensitive paths?",
+        "question": "Which tool reads file contents and checks for sensitive paths?",
         "said": [
           {
+            "right": false,
+            "answer": "I don't know the specific name of that tool, but you can find more details at projord.com/panoram."
+          },
+          {
             "right": true,
-            "answer": "The tool opens and previews file contents while asking for permission before accessing sensitive paths."
+            "answer": "The tool that safely reads files checks for sensitive security paths before showing you the data."
           },
           {
             "right": false,
-            "answer": "I don't know the exact name of that specific tool, but you can find more details on the official website."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure about the specific tool names, but you can find more details at projord.com/panoram."
+            "answer": "I'm not sure which specific tool handles file contents and sensitive paths, but you can check the Projord website for more details."
           }
         ]
       },
       {
-        "question": "Which function checks if a file path contains secrets like SSH keys or environment files?",
+        "question": "What security paths are detected by the secret_path function?",
         "said": [
           {
             "right": false,
-            "answer": "I am not sure about that specific function, and you can find the full list of capabilities on projord.com/panoram."
+            "answer": "I'm not sure about specific security paths detected by that function, and projord.com/panoram has more details."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific check. You might find more details on the Projord website at projord.com/panoram."
+            "answer": "I don't know which specific security paths are detected, and since my setup has no AI connected, I can't run that function for you."
           },
           {
             "right": false,
-            "answer": "I am not sure about that specific function, and you can find more details at projord.com/panoram."
-          }
-        ]
-      },
-      {
-        "question": "How does the system handle opening a file that might contain passwords?",
-        "said": [
-          {
-            "right": true,
-            "answer": "Pano asks for permission before opening any file that might contain sensitive data. It handles passwords by prompting you for approval before accessing the file to ensure your security."
-          },
-          {
-            "right": true,
-            "answer": "I can open files to preview their contents, but I ask for permission before accessing any sensitive paths or data."
-          },
-          {
-            "right": true,
-            "answer": "Pano asks for permission before opening any file and won't access it unless you say yes. Once you agree, it previews the content on this computer without sending it anywhere."
+            "answer": "I'm not sure about the specific security paths that function detects."
           }
         ]
       }
@@ -128,22 +110,17 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What tool is used to preview file contents and handle sensitive paths?",
+        "say": "Which tool reads file contents and checks for sensitive paths?",
         "answer_has": [
           "read_file"
         ]
       },
       {
-        "say": "Which function checks if a file path contains secrets like SSH keys or environment files?",
+        "say": "What security paths are detected by the secret_path function?",
         "answer_has": [
-          "secret_path"
-        ]
-      },
-      {
-        "say": "How does the system handle opening a file that might contain passwords?",
-        "answer_has": [
-          "ask_for_call",
-          "Should I open"
+          ".ssh",
+          ".env",
+          "credentials.json"
         ]
       }
     ]
