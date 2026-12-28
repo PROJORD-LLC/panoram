@@ -26,5 +26,48 @@
   "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-interrupt_revoke-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How does the tool permanently disable a wake-up trigger?",
+        "said": [
+          {
+            "right": true,
+            "answer": "To permanently disable a wake-up trigger, the tool revokes its permission and updates its state to turned off."
+          },
+          {
+            "right": true,
+            "answer": "It permanently disables a wake-up trigger by revoking its permission and updating its state to \"turned-off.\""
+          },
+          {
+            "right": true,
+            "answer": "To permanently disable a wake-up trigger, Pano first checks that you approve the action and then revokes the permission it had to interrupt the system while you were idle. It also updates the system's"
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does the tool permanently disable a wake-up trigger?",
+        "answer_has": [
+          "revoke",
+          "turned-off"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

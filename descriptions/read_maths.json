@@ -23,5 +23,54 @@
   "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-read_maths-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-read_maths-0": [
+        "It finds math problems on the screen and reads them out loud.",
+        "It finds math formulas on your screen and reads them out to you."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the maths reader tool do?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The maths reader tool finds numbers and equations on your screen, whether they are written in math formulas or inside an image, and turns them into readable text. It can also handle specific math comm"
+          },
+          {
+            "right": false,
+            "answer": "It finds math problems on the screen and reads them out loud."
+          },
+          {
+            "right": false,
+            "answer": "It finds math formulas on your screen and reads them out to you."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the maths reader tool do?",
+        "answer_has": [
+          "extracts",
+          "LaTeX",
+          "image crop"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

@@ -47,5 +47,106 @@
   "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-read_file-0",
+      "check-read_file-1",
+      "check-read_file-2"
+    ],
+    "runs": 3,
+    "passed": 4,
+    "out_of": 9,
+    "failed": {
+      "check-read_file-0": [
+        "I don't know the exact name of that specific tool, but you can find more details on the official website.",
+        "I'm not sure about the specific tool names, but you can find more details at projord.com/panoram."
+      ],
+      "check-read_file-1": [
+        "I am not sure about that specific function, and you can find the full list of capabilities on projord.com/panoram.",
+        "I'm not sure about that specific check. You might find more details on the Projord website at projord.com/panoram.",
+        "I am not sure about that specific function, and you can find more details at projord.com/panoram."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What tool is used to preview file contents and handle sensitive paths?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool opens and previews file contents while asking for permission before accessing sensitive paths."
+          },
+          {
+            "right": false,
+            "answer": "I don't know the exact name of that specific tool, but you can find more details on the official website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the specific tool names, but you can find more details at projord.com/panoram."
+          }
+        ]
+      },
+      {
+        "question": "Which function checks if a file path contains secrets like SSH keys or environment files?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I am not sure about that specific function, and you can find the full list of capabilities on projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific check. You might find more details on the Projord website at projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I am not sure about that specific function, and you can find more details at projord.com/panoram."
+          }
+        ]
+      },
+      {
+        "question": "How does the system handle opening a file that might contain passwords?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Pano asks for permission before opening any file that might contain sensitive data. It handles passwords by prompting you for approval before accessing the file to ensure your security."
+          },
+          {
+            "right": true,
+            "answer": "I can open files to preview their contents, but I ask for permission before accessing any sensitive paths or data."
+          },
+          {
+            "right": true,
+            "answer": "Pano asks for permission before opening any file and won't access it unless you say yes. Once you agree, it previews the content on this computer without sending it anywhere."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What tool is used to preview file contents and handle sensitive paths?",
+        "answer_has": [
+          "read_file"
+        ]
+      },
+      {
+        "say": "Which function checks if a file path contains secrets like SSH keys or environment files?",
+        "answer_has": [
+          "secret_path"
+        ]
+      },
+      {
+        "say": "How does the system handle opening a file that might contain passwords?",
+        "answer_has": [
+          "ask_for_call",
+          "Should I open"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

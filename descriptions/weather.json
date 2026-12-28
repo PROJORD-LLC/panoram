@@ -26,10 +26,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "This tool retrieves current and forecasted weather data from a service, formats it into a readable string with local context, and updates the system state for future reference.",
-  "fact_code_sha256": "4c6008688529c3e1ef12f27c5fa726eb5a0e85ec0ef4bbb379de0febfd9c3448",
-  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact": "This tool retrieves current and forecasted weather data for a specific location, processes temperature units based on regional settings, and formats a detailed textual report including wind, precipitation, and daily outlooks.",
+  "fact_code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
+  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
 }
