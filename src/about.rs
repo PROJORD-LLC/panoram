@@ -686,4 +686,15 @@ mod tests {
              so every sentence is still true, then set CHECKED_TOOLS to \"{now}\".\n"
         );
     }
+
+    /// Each tool's own part of the drift check: one line per tool, the hash of its name and
+    /// description. Gate's publish (projord-ai steer/publish.py) reads these lines to certify each
+    /// tool when its open-model sentence is in use for its code, and sets the drift check's value
+    /// once every tool holds a certificate for the description it has now.
+    #[test]
+    fn tools_checked_each() {
+        for (n, d) in crate::brain::tool_list() {
+            println!("tool {n} {}", fnv(&format!("{n}\n{d}\n\n").replace("\r\n", "\n")));
+        }
+    }
 }
