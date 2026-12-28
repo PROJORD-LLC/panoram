@@ -240,11 +240,10 @@ fn fetch(f: &Found) -> Result<std::path::PathBuf> {
     if !sounds::allowed(&f.url) {
         bail!("that sound's address isn't one Panoram fetches from");
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = crate::net::builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
     let mut res = agent.get(&f.url).call().map_err(|_| anyhow!("the sound couldn't be downloaded"))?;

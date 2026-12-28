@@ -564,13 +564,13 @@ pub fn submit(rec: &Record) -> Outcome {
     // Connecting has its own limit, shared out over the server's addresses (IPv6 first): an
     // address that doesn't answer gives way in seconds, instead of taking most of the 30
     // (Dec 22, 2026: two stalled IPv6 addresses took 24 s, and the answer came after 30).
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = crate::net::builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .timeout_connect(Some(Duration::from_secs(8)))
         .http_status_as_error(false)
         .build()
         .into();
-    let res = match agent.post(&url).header("User-Agent", "Panoram").send_json(rec) {
+    let res = match agent.post(&url).send_json(rec) {
         Ok(r) => r,
         Err(_) => return if internet_works() { Outcome::ProjordDown } else { Outcome::Offline },
     };

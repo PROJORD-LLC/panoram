@@ -218,7 +218,7 @@ fn clip(s: &str, max: usize) -> String {
 /// A client that answers with the server's status rather than an error, and gives up after
 /// `timeout`.
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(timeout)).build().into()
+    crate::net::builder().http_status_as_error(false).timeout_global(Some(timeout)).build().into()
 }
 
 /// Inserts `row` into the table at `url` with the publishable key, asking for nothing back.

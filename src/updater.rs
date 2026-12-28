@@ -256,6 +256,12 @@ impl Updater {
         self.check(false);
     }
 
+    /// Checks now, outside [`RECHECK`]: a Projord server said this copy is too old (net.rs, which
+    /// limits how often). Still skipped while a check runs and once a version is installed.
+    pub fn check_now(&self) {
+        self.check(true);
+    }
+
     fn check(&self, first: bool) {
         if cfg!(debug_assertions) || std::env::var_os("PANORAM_NO_UPDATE").is_some_and(|v| v == "1") {
             return;

@@ -277,7 +277,7 @@ pub fn sent() -> (u64, u64, Option<String>) {
 }
 
 pub(super) fn agent(timeout_s: u64) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::net::builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(timeout_s)))
         .build()

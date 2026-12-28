@@ -517,7 +517,7 @@ mod tests {
         let crate::agreement::Outcome::Confirmed(receipt) = out else { panic!("not confirmed") };
         assert!(receipt.valid_for_training(&id) && !receipt.valid_for(&id));
 
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let agent: ureq::Agent = crate::net::builder().http_status_as_error(false).build().into();
         let join = |agreement: &serde_json::Value| {
             let mut res = agent
                 .post("https://panoram-tester.jmiller-08c.workers.dev/v1/join")

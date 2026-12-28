@@ -132,7 +132,7 @@ fn fetch(key: &str) {
     }
     let key = key.to_string();
     let _ = std::thread::Builder::new().name("icon".into()).spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let agent: ureq::Agent = crate::net::builder()
             .timeout_global(Some(Duration::from_secs(10)))
             .http_status_as_error(false)
             .build()

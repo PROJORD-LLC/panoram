@@ -48,11 +48,10 @@ fn renewing(
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
-        let cfg = ureq::Agent::config_builder()
+        let cfg = crate::net::builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(240)))
             .max_idle_age(Duration::from_secs(120))
-            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
             .build();
         ureq::Agent::new_with_config(cfg)
     })

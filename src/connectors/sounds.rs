@@ -212,11 +212,10 @@ pub fn search(sound: &str) -> Result<Vec<Found>> {
     if let Some(kept) = read_kept(&words) {
         return Ok(kept);
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = crate::net::builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(15)))
-        .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
     crate::gate::check(SERVICE)?;

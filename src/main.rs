@@ -3,6 +3,7 @@
 #![cfg_attr(any(not(debug_assertions), feature = "local-servers"), windows_subsystem = "windows")]
 
 mod about;
+mod net;
 mod computer_key;
 mod answering;
 mod actor;
@@ -845,6 +846,9 @@ impl App {
                 // Checked again when the computer is locked or unlocked (screen_lock.rs). Model
                 // updates follow the same events (model_update.rs).
                 let u = updater::Updater::spawn(cc.egui_ctx.clone());
+                // A Projord server that answers "too old" (426) starts a check at once (net.rs).
+                let now = u.clone();
+                net::on_too_old(move || now.check_now());
                 model_update::check(true);
                 let again = u.clone();
                 screen_lock::on_change(move || {

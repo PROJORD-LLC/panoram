@@ -83,7 +83,7 @@ mod tests {
     #[ignore]
     fn local_round_trip() {
         use crate::{account, agreement, projord, tester};
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let agent: ureq::Agent = crate::net::builder().http_status_as_error(false).build().into();
         let email = std::env::var("PANORAM_LOCAL_EMAIL").unwrap_or("local-test@example.com".into());
         let password = std::env::var("PANORAM_LOCAL_PASSWORD").unwrap_or("Panoram-Local-Test-2026".into());
 

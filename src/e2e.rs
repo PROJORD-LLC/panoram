@@ -227,7 +227,7 @@ fn api(method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serd
     let token = crate::account::access_token()?.ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
     let url = format!("{}{path}", crate::account::ACCOUNTS_URL);
     crate::gate::check(&url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(8))).build().into();
+    let agent: ureq::Agent = crate::net::builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(8))).build().into();
     let auth = format!("Bearer {token}");
     let mut res = match body {
         Some(b) => agent.post(&url).header("authorization", &auth).send_json(&b),
