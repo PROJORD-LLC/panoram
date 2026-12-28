@@ -23,7 +23,10 @@ screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
    agree" to close Panoram.
 3. Panoram makes your free Projord account, with no email or password to type. If you already have a
    Projord account, ask Pano to use it, and approve this computer on the page Pano opens.
-4. Tell Pano what to call you, choose whether to join the Training Program, and start talking.
+4. Choose the AI: Projord's AI, a key of your own from Anthropic, OpenAI, Google or OpenRouter, or a
+   model already on this computer in Ollama or LM Studio, which Pano finds and asks you to confirm.
+   Ask Pano to change it any time.
+5. Tell Pano what to call you, choose whether to join the Training Program, and start talking.
 
 The download from projord.com includes Pano's voice and its speech engine, so Panoram hears and
 speaks from the first start, even offline. Updates leave them out, and Panoram downloads them again
@@ -88,7 +91,8 @@ again, and "save that as the weekly orders job" lets you say "run the weekly ord
 
 Panoram is free. It uses Projord's AI through your free Projord account, which has a daily and a
 monthly usage limit; plans and credit packs at [accounts.projord.com](https://accounts.projord.com)
-add more. Ask Pano how much you have left.
+add more. Ask Pano how much you have left. With your own key, that service bills you for what you
+use, and a model on this computer costs nothing; neither counts against your Projord usage.
 
 - Listening uses almost none. Your words are turned into text on your computer, and a small AI reads
   each sentence to decide whether it was meant for Panoram (plain commands like "scroll down" go
@@ -120,9 +124,9 @@ Panoram works your real computer, so:
   encrypted with a key in your computer's credential store, and never sent anywhere. Ask Pano to
   forget your voice and it's deleted at once.
 - **Your screen:** while Panoram is on, it checks a tiny, low-detail copy of your screen a few times a
-  second to notice changes, and that stays on your computer. Screenshots go only to Projord's
-  AI, and only while it's working on something you asked for.
-- **What you say, as text,** goes to Projord's AI when Panoram needs to tell whether a sentence was
+  second to notice changes, and that stays on your computer. Screenshots go only to the AI you
+  chose, and only while it's working on something you asked for.
+- **What you say, as text,** goes to the AI you chose when Panoram needs to tell whether a sentence was
   meant for it, and with each request, along with a list of your open windows and the lessons for
   the app you're using.
 - **Your Projord account** signs in with a key Panoram makes for this computer: in the computer's
@@ -177,8 +181,10 @@ request:
 | **Ears** | Always-on mic with energy-based voice-activity detection and local Whisper (`base.en`, on the processor through candle) speech-to-text. A small text-only router model decides whether each utterance is meant for Panoram; obvious commands skip it (`router.rs`). | Local, plus a cheap router call per non-obvious utterance |
 | **Brain & Hands** | Wakes on a request with one screenshot plus the recent transcript, acts with mouse and keyboard, and goes back to sleep (`agent.rs`, `brain.rs`, `hands.rs`). While waiting for a page or download, it waits on an Eyes screen change in place of polling with screenshots. | Billed per step while working |
 
-Every AI request goes to Projord's AI through accounts.projord.com (`projord.rs`), signed in with
-the Projord account, and Projord picks the model for each request by how hard it is. All downloads
+Every AI request goes to the AI chosen: Projord's AI through accounts.projord.com (`projord/`),
+signed in with the Projord account, where Projord picks the model for each request by how hard it
+is; or the person's own (`own_ai.rs`), straight to the service whose key is in the credential
+store, or to a model on this computer (`local.rs`, `local_trust.rs`). All downloads
 go through `fetch.rs`; the full build's files are in `bundle.rs`.
 
 ### Settings for developers

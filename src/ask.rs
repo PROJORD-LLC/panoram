@@ -183,7 +183,7 @@ pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str
 /// [`answer_stream`], with the pages the answer drew on.
 fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<(String, Vec<Source>)> {
     let found = found_for(q)?;
-    if s.projord {
+    if s.projord || s.own.is_some() {
         return stream_on(s, q, found.as_ref(), on_text);
     }
     // The task check's own server: one piece.
@@ -276,7 +276,8 @@ pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u
 fn answer_on_counted(s: &RunSettings, q: &Question, found: Option<&crate::search::Found>) -> Result<(String, Vec<Source>, u64)> {
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let req = request(s, &system_prompt(&today(), q, found, &facts), &asked(q))?;
-    let v = llm::post(s, || Ok((req.url.clone(), req.headers.clone())), &req.body)?;
+    // Asked again for each try, so a renewed sign-in is used (llm.rs `post`).
+    let v = llm::post(s, || llm::endpoint(s), &req.body)?;
     let (a, sources) = finish(&llm::chat_text(&v), q, found)?;
     Ok((a, sources, found.is_some() as u64))
 }
@@ -344,7 +345,10 @@ struct Request {
 }
 
 fn request(s: &RunSettings, system: &str, question: &str) -> Result<Request> {
-    let body = llm::one_shot(&s.model, system, question);
+    let mut body = llm::one_shot(&s.model, system, question);
+    if let Some(own) = &s.own {
+        body = crate::own_ai::prepare(own, &body);
+    }
     let (url, headers) = llm::endpoint(s)?;
     Ok(Request { url, headers, body })
 }

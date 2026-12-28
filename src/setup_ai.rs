@@ -110,11 +110,11 @@ const CONTROLS: &[&str] = &[
 /// The answer to a question about Panoram during setup.
 pub fn answer_line(t: Topic) -> String {
     match t {
-        Topic::ProjordAi | Topic::WhichIsBest => "Panoram uses Projord's AI, through the free Projord account made when you agreed to the terms. I pick a good model for each request. The Free plan has some use every day, and paid plans have more.".into(),
-        Topic::Keys => "There's no key to add. Panoram uses Projord's AI, through your free Projord account.".into(),
-        Topic::ThisComputer => "Setup and my own controls work on this computer. Anything else you ask goes to Projord's AI, through your free Projord account.".into(),
-        Topic::Cost => "Projord's AI has a Free plan with some use every day, and paid plans for more.".into(),
-        Topic::Privacy => "What you say becomes text on this computer. Once setup is done, that text and pictures of your screen go to Projord's AI when you ask me for something. Until then, what you say stays here.".into(),
+        Topic::ProjordAi | Topic::WhichIsBest => "Panoram uses Projord's AI, through the free Projord account made when you agreed to the terms, unless you choose your own. With Projord's AI, I pick a good model for each request. The Free plan has some use every day, and paid plans have more.".into(),
+        Topic::Keys => "You can use your own key from Anthropic, OpenAI, Google or OpenRouter, or a model on this computer. Right after the terms, I'll ask whether you'd like Projord's AI or your own, and you can change it any time.".into(),
+        Topic::ThisComputer => "Setup and my own controls work on this computer. Anything else you ask goes to the AI you choose: Projord's AI, the service whose key you add, or a model on this computer.".into(),
+        Topic::Cost => "Projord's AI has a Free plan with some use every day, and paid plans for more. With your own key, the service bills you for what you use, and a model on this computer costs nothing.".into(),
+        Topic::Privacy => "What you say becomes text on this computer. Once setup is done, that text and pictures of your screen go to the AI you choose when you ask me for something: Projord's AI, the service whose key you add, or a model on this computer. Until then, what you say stays here.".into(),
         Topic::WhatPanoDoes => "Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.".into(),
     }
 }
@@ -486,13 +486,16 @@ mod tests {
         }
     }
 
-    /// Every answer is plain, tells the person nothing to say, and offers only Projord's AI.
+    /// Every answer is plain and tells the person nothing to say; one about the AI names both
+    /// choices, Projord's AI and the person's own.
     #[test]
     fn answers_are_plain() {
         for (_, t) in TOPICS {
             let a = answer_line(*t);
             assert!(!a.contains('"') && !a.contains('\u{201c}'), "{a}");
-            assert!(!a.contains("your own key") && !a.contains("model on this computer"), "{a}");
+            if a.contains("your own") || a.contains("your key") || a.contains("key you add") {
+                assert!(a.contains("Projord's AI"), "{a}");
+            }
         }
     }
 

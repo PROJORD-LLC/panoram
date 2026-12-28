@@ -445,3 +445,30 @@ Paused until {}	Pausado até {}
 {} left, back on {}	Resta {}, volta em {}
 You're signed in to Projord as {}. If that isn't you, I can use a different account.	Você entrou no Projord como {}. Se não for você, posso usar outra conta.
 This computer now uses your Projord account, {}. Your plan and credits moved with it.	Este computador agora usa sua conta do Projord, {}. Seu plano e seus créditos foram junto.
+Would you like to use Projord's AI, or your own?	Você quer usar a IA da Projord ou a sua?
+You can use a key from Anthropic, OpenAI, Google or OpenRouter, or a model on this computer. Which one?	Você pode usar uma chave da Anthropic, OpenAI, Google ou OpenRouter, ou um modelo neste computador. Qual?
+Sorry, I didn't catch that. Would you like Projord's AI, or your own?	Desculpe, não entendi. Você quer a IA da Projord ou a sua?
+Sorry, I didn't catch which one. Anthropic, OpenAI, Google, OpenRouter, or a model on this computer?	Desculpe, não entendi qual. Anthropic, OpenAI, Google, OpenRouter ou um modelo neste computador?
+Okay, I'll use Projord's AI.	Certo, vou usar a IA da Projord.
+Okay, I'll leave the AI as it is.	Certo, vou deixar a IA como está.
+Copy your key from the page I opened, and let me know when you have it.	Copie sua chave da página que abri e me avise quando estiver com ela.
+This computer has no safe place to keep a key, so I can't use one here.	Este computador não tem um lugar seguro para guardar uma chave, então não posso usar uma aqui.
+I couldn't find a model on this computer. You can use a key instead, or Projord's AI.	Não encontrei nenhum modelo neste computador. Você pode usar uma chave ou a IA da Projord.
+I couldn't find another model on this computer. You can use a key instead, or Projord's AI.	Não encontrei outro modelo neste computador. Você pode usar uma chave ou a IA da Projord.
+Looking for models on this computer	Procurando modelos neste computador
+I've opened Anthropic's page for making a key. Add credits under Billing first, since a Claude subscription doesn't include it. Copy the key, and let me know when you have it.	Abri a página da Anthropic para criar uma chave. Primeiro adicione créditos em Billing, porque uma assinatura do Claude não inclui isso. Copie a chave e me avise quando estiver com ela.
+I've opened OpenAI's page for making a key. Add a payment method under Billing first, since ChatGPT Plus doesn't include it. Copy the key, and let me know when you have it.	Abri a página da OpenAI para criar uma chave. Primeiro adicione uma forma de pagamento em Billing, porque o ChatGPT Plus não inclui isso. Copie a chave e me avise quando estiver com ela.
+I've opened Google's page for making a key. There's a free tier to start with. Copy the key, and let me know when you have it.	Abri a página do Google para criar uma chave. Há um nível gratuito para começar. Copie a chave e me avise quando estiver com ela.
+I've opened OpenRouter's page for making a key. Add credits for the best models. Copy the key, and let me know when you have it.	Abri a página da OpenRouter para criar uma chave. Adicione créditos para os melhores modelos. Copie a chave e me avise quando estiver com ela.
+I couldn't open a browser, so {}'s page for making a key is linked here. Copy the key, and let me know when you have it.	Não consegui abrir um navegador, então o link para a página de {} para criar uma chave está aqui. Copie a chave e me avise quando estiver com ela.
+I couldn't reach {} to check the key. Let me know when you're online, and I'll try again.	Não consegui falar com {} para verificar a chave. Me avise quando estiver online, e eu tento de novo.
+I don't have your {} key on this computer anymore. I can set it up again whenever you like.	Não tenho mais sua chave de {} neste computador. Posso configurar de novo quando você quiser.
+I'm already using Projord's AI.	Já estou usando a IA da Projord.
+I'm already using your {} key.	Já estou usando sua chave de {}.
+Is {} the one you'd like to pair?	{} é o que você quer parear?
+Starting {}.	Iniciando {}.
+Just so you know, {} only reads text, so I won't be able to see your screen with it.	Só para você saber, {} lê apenas texto, então não vou conseguir ver sua tela com ele.
+{} is on this computer, but it doesn't have any models yet.	{} está neste computador, mas ainda não tem nenhum modelo.
+I couldn't start {}.	Não consegui iniciar {}.
+Pairing {}	Pareando {}
+Checking the key with {}	Verificando a chave com {}

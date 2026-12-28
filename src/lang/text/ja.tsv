@@ -445,3 +445,30 @@ Paused until {}	{}まで停止中
 {} left, back on {}	残り{}、{}に戻ります
 You're signed in to Projord as {}. If that isn't you, I can use a different account.	Projordに{}としてサインインしています。ご本人でなければ、別のアカウントを使えます。
 This computer now uses your Projord account, {}. Your plan and credits moved with it.	このコンピューターは、あなたのProjordアカウント{}を使うようになりました。プランとクレジットも移りました。
+Would you like to use Projord's AI, or your own?	ProjordのAIを使いますか、それともご自分のAIを使いますか？
+You can use a key from Anthropic, OpenAI, Google or OpenRouter, or a model on this computer. Which one?	Anthropic、OpenAI、Google、OpenRouterのキー、またはこのコンピューターのモデルが使えます。どれにしますか？
+Sorry, I didn't catch that. Would you like Projord's AI, or your own?	すみません、聞き取れませんでした。ProjordのAIにしますか、それともご自分のAIにしますか？
+Sorry, I didn't catch which one. Anthropic, OpenAI, Google, OpenRouter, or a model on this computer?	すみません、どれか聞き取れませんでした。Anthropic、OpenAI、Google、OpenRouter、それともこのコンピューターのモデルですか？
+Okay, I'll use Projord's AI.	わかりました。ProjordのAIを使います。
+Okay, I'll leave the AI as it is.	わかりました。AIはそのままにしておきます。
+Copy your key from the page I opened, and let me know when you have it.	開いたページからキーをコピーして、できたら教えてください。
+This computer has no safe place to keep a key, so I can't use one here.	このコンピューターにはキーを安全に保管する場所がないので、ここではキーを使えません。
+I couldn't find a model on this computer. You can use a key instead, or Projord's AI.	このコンピューターにモデルが見つかりませんでした。代わりにキーか、ProjordのAIを使えます。
+I couldn't find another model on this computer. You can use a key instead, or Projord's AI.	このコンピューターにほかのモデルは見つかりませんでした。代わりにキーか、ProjordのAIを使えます。
+Looking for models on this computer	このコンピューターのモデルを探しています
+I've opened Anthropic's page for making a key. Add credits under Billing first, since a Claude subscription doesn't include it. Copy the key, and let me know when you have it.	Anthropicのキー作成ページを開きました。Claudeのサブスクリプションには含まれないので、先にBillingでクレジットを追加してください。キーをコピーして、できたら教えてください。
+I've opened OpenAI's page for making a key. Add a payment method under Billing first, since ChatGPT Plus doesn't include it. Copy the key, and let me know when you have it.	OpenAIのキー作成ページを開きました。ChatGPT Plusには含まれないので、先にBillingで支払い方法を追加してください。キーをコピーして、できたら教えてください。
+I've opened Google's page for making a key. There's a free tier to start with. Copy the key, and let me know when you have it.	Googleのキー作成ページを開きました。最初は無料枠があります。キーをコピーして、できたら教えてください。
+I've opened OpenRouter's page for making a key. Add credits for the best models. Copy the key, and let me know when you have it.	OpenRouterのキー作成ページを開きました。最良のモデルを使うにはクレジットを追加してください。キーをコピーして、できたら教えてください。
+I couldn't open a browser, so {}'s page for making a key is linked here. Copy the key, and let me know when you have it.	ブラウザーを開けなかったので、{}のキー作成ページへのリンクをここに表示しています。キーをコピーして、できたら教えてください。
+I couldn't reach {} to check the key. Let me know when you're online, and I'll try again.	キーを確認するために{}に接続できませんでした。オンラインになったら教えてください。もう一度試します。
+I don't have your {} key on this computer anymore. I can set it up again whenever you like.	このコンピューターにはもう{}のキーがありません。いつでもまた設定できます。
+I'm already using Projord's AI.	すでにProjordのAIを使っています。
+I'm already using your {} key.	すでに{}のキーを使っています。
+Is {} the one you'd like to pair?	ペアリングしたいのは{}ですか？
+Starting {}.	{}を起動しています。
+Just so you know, {} only reads text, so I won't be able to see your screen with it.	なお、{}はテキストしか読めないので、これでは画面を見ることができません。
+{} is on this computer, but it doesn't have any models yet.	{}はこのコンピューターにありますが、まだモデルがありません。
+I couldn't start {}.	{}を起動できませんでした。
+Pairing {}	{}をペアリングしています
+Checking the key with {}	{}でキーを確認しています

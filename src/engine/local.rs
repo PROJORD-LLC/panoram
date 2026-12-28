@@ -5,6 +5,7 @@
 //! what was said ends the turn. Anything none of them takes goes on to the router.
 
 use super::{offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn};
+use super::setup::{ai_by_voice, AiStart};
 use super::{away_from_what_is_in_front, change_name, learn_name_sound, waiting_for_yes};
 use crate::router;
 use crate::ui_state::UiHandle;
@@ -102,6 +103,7 @@ const HANDLERS: &[Handler] = &[
     chat,
     settings_list,
     projord_sign_in,
+    own_ai_switch,
     settings_models,
     settings_change,
     reopen,
@@ -701,6 +703,49 @@ fn projord_sign_in(l: &mut Local, s: &Said) -> Option<Flow> {
     if let SignedIn::Yes = sign_in_by_voice(l.ui, l.rx, &say, l.running) {
         l.ui.success(crate::connect::ACCOUNT_SWITCHED);
         say(crate::connect::ACCOUNT_SWITCHED);
+    }
+    DONE
+}
+
+/// "Use my own AI", "use my OpenAI key", "use Projord's AI", "pair a different model": the AI
+/// Pano uses (own_ai.rs). A key kept here already or Projord's AI switches at once; otherwise
+/// Pano asks which, and finds a model on this computer or takes a new key ([`ai_by_voice`]). The
+/// window keeps the choice and starts again with it, saying what it's connected to.
+fn own_ai_switch(l: &mut Local, s: &Said) -> Option<Flow> {
+    use crate::own_ai::{self as own, Choice, Kind, Switch};
+    let asked = own::switch_request(s.raw)?;
+    l.ui.user(s.raw.to_string());
+    l.decided(s.raw, "settings", None);
+    l.keep(s.raw);
+    let cfg = crate::config::Config::load();
+    // Handed to the window, which starts again with it; one in use already is only said.
+    let hand = |c: Choice| {
+        if own::apply(&mut cfg.clone(), &c) {
+            let line = own::chosen_line(&c);
+            own::deliver(c, Some(line));
+        } else {
+            l.reply(own::already_line(&c));
+        }
+    };
+    let start = match asked {
+        Switch::Projord => {
+            hand(Choice::Projord);
+            return DONE;
+        }
+        Switch::Own(Some(k)) if k != Kind::Local && cfg.has_key(k) => {
+            hand(Choice::Key(k));
+            return DONE;
+        }
+        Switch::Own(Some(Kind::Local)) if cfg.local_ai.is_some() => {
+            hand(Choice::Local(cfg.local_ai.clone().expect("checked")));
+            return DONE;
+        }
+        Switch::Own(k) => AiStart::Own(k),
+        Switch::OtherLocal => AiStart::OtherLocal,
+    };
+    let say = |text: &str| l.say_always(text);
+    if let Some(c) = ai_by_voice(l.ui, l.rx, &say, l.running, false, start) {
+        hand(c);
     }
     DONE
 }

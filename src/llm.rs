@@ -1,5 +1,5 @@
-//! Requests to Projord's AI: the endpoint and sign-in, the shared HTTP client, and a simple
-//! text-in/text-out call used by the router.
+//! Requests to the AI: Projord's AI through its relay with the Projord sign-in, or the person's own
+//! (own_ai.rs); the shared HTTP client, and a simple text-in/text-out call used by the router.
 
 use crate::config::RunSettings;
 use anyhow::{anyhow, bail, Result};
@@ -12,17 +12,31 @@ pub fn refs(h: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// POSTs `body` where `endpoint` says, asking it again for each try. Through Projord, a sign-in
-/// the relay refuses (HTTP 401: it ran out early, or the session changed) is refreshed and the
-/// request sent once more. Every request to an AI service goes through here.
+/// the relay refuses (HTTP 401: it ran out early, or the session changed mid-request) is renewed
+/// and the request sent once more, as account.rs `api` does. Every request to an AI service goes
+/// through here.
 pub fn post(s: &RunSettings, endpoint: impl Fn() -> Result<(String, Vec<(String, String)>)>, body: &Value) -> Result<Value> {
-    let send = || -> Result<Value> {
-        let (url, h) = endpoint()?;
-        post_json(&url, &refs(&h), body)
-    };
-    match send() {
-        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
-            crate::account::drop_access_token();
-            send()
+    // Before the terms are agreed, not even the key is read (agreement.rs).
+    crate::agreement::require()?;
+    let prepared = s.own.as_ref().map(|o| crate::own_ai::prepare(o, body));
+    let body = prepared.as_ref().unwrap_or(body);
+    renewing(&endpoint, |url, h| post_json(url, &refs(h), body), crate::account::drop_access_token)
+}
+
+/// Sends once. When Projord's relay refuses the sign-in, `drop_sign_in` drops it and the endpoint
+/// is asked again, which renews it (account.rs `access_token`), and the request goes once more
+/// with the new one. Any other answer, and a second refusal, is the result.
+fn renewing(
+    endpoint: &dyn Fn() -> Result<(String, Vec<(String, String)>)>,
+    send: impl Fn(&str, &[(String, String)]) -> Result<Value>,
+    drop_sign_in: impl Fn(),
+) -> Result<Value> {
+    let (url, h) = endpoint()?;
+    match send(&url, &h) {
+        Err(e) if crate::projord::is_relay(&url) && e.to_string().starts_with("HTTP 401") => {
+            drop_sign_in();
+            let (url, h) = endpoint()?;
+            send(&url, &h)
         }
         r => r,
     }
@@ -203,9 +217,12 @@ pub fn set_task_check_server(base_url: &str, key: &str) {
     }
 }
 
-/// Where a request goes, and its headers: Projord's relay with the Projord sign-in, or in the
-/// task check, its own server.
+/// Where a request goes, and its headers: the person's own AI (own_ai.rs), Projord's relay with
+/// the Projord sign-in, or in the task check, its own server.
 pub fn endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>)> {
+    if let Some(own) = &s.own {
+        return crate::own_ai::endpoint(own);
+    }
     if !s.projord {
         if let Some((base, key)) = TASK_CHECK_SERVER.lock().ok().and_then(|t| t.clone()) {
             let mut h = vec![("content-type".to_string(), "application/json".to_string())];
@@ -246,12 +263,15 @@ pub fn set_simple_answered_by(by: Option<String>) {
     SIMPLE_BY.with(|b| *b.borrow_mut() = by);
 }
 
-/// A simple request (understanding what was said, a short line) on Projord's AI.
+/// A simple request (understanding what was said, a short line) on the AI in use.
 pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<String> {
     SIMPLE_BY.with(|b| *b.borrow_mut() = None);
     let (t, v) = complete_text_reply(s, system, user)?;
-    let model = crate::projord::answered(&v).unwrap_or_else(|| s.model.clone());
-    SIMPLE_BY.with(|b| *b.borrow_mut() = Some(crate::actor::for_model(&model)));
+    let by = match crate::projord::answered(&v) {
+        Some(model) if s.projord => crate::actor::for_model(&model),
+        _ => crate::actor::for_settings(s),
+    };
+    SIMPLE_BY.with(|b| *b.borrow_mut() = Some(by));
     Ok(t)
 }
 
@@ -305,6 +325,43 @@ pub fn extract_json_object(s: &str) -> Option<Value> {
 mod tests {
     use super::*;
 
+    /// The owner's question that failed when the session changed mid-question (Dec 28, 2026):
+    /// Projord's relay refused the sign-in once, and the request is sent again with a renewed one,
+    /// once. Another service's 401 isn't Projord's sign-in, and isn't sent again.
+    #[test]
+    fn a_refused_sign_in_is_renewed_once() {
+        use std::cell::{Cell, RefCell};
+        let relay = crate::projord::relay_url();
+        let token = Cell::new(1);
+        let sent: RefCell<Vec<String>> = RefCell::new(vec![]);
+        let endpoint = || Ok((relay.clone(), vec![("authorization".to_string(), format!("Bearer t{}", token.get()))]));
+        let send = |_: &str, h: &[(String, String)]| -> Result<Value> {
+            sent.borrow_mut().push(h[0].1.clone());
+            if h[0].1 == "Bearer t1" {
+                bail!("HTTP 401: {{\"error\":\"Sign in again\"}}")
+            }
+            Ok(json!({"ok": true}))
+        };
+        let v = renewing(&endpoint, send, || token.set(2)).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(*sent.borrow(), ["Bearer t1", "Bearer t2"]);
+
+        // Refused again: sent twice in all, and the refusal is the answer.
+        let tries = Cell::new(0);
+        let refused = |_: &str, _: &[(String, String)]| -> Result<Value> {
+            tries.set(tries.get() + 1);
+            bail!("HTTP 401: Sign in again")
+        };
+        assert!(renewing(&endpoint, refused, || {}).is_err());
+        assert_eq!(tries.get(), 2);
+
+        // A key of the person's own refused by its service: no Projord sign-in to renew.
+        tries.set(0);
+        let other = || Ok(("https://example.com/v1/chat/completions".to_string(), vec![]));
+        assert!(renewing(&other, refused, || panic!("not Projord's sign-in")).is_err());
+        assert_eq!(tries.get(), 1);
+    }
+
     #[test]
     fn requests_carry_projords_hint() {
         let body = one_shot(crate::projord::OWN_MODEL, "sys", "hi");
@@ -336,12 +393,18 @@ mod tests {
         ("api.x", ".ai"),
     ];
 
-    /// Places allowed to name one of those hosts: (file, host, why). Empty: no part of Panoram
-    /// reaches another company's AI. Add one only with the reason beside it.
-    const ALLOWED: &[(&str, &str, &str)] = &[];
+    /// Places allowed to name one of those hosts: (file, host, why), the host in pieces too. Add
+    /// one only with the reason beside it.
+    const ALLOWED: &[(&str, &str, &str)] = &[
+        ("src/own_ai.rs", concat!("api.anthropic", ".com"), "the person's own Anthropic key, chosen by voice"),
+        ("src/own_ai.rs", concat!("api.openai", ".com"), "the person's own OpenAI key, chosen by voice"),
+        ("src/own_ai.rs", concat!("generativelanguage.googleapis", ".com"), "the person's own Google key, chosen by voice"),
+        ("src/own_ai.rs", concat!("openrouter", ".ai"), "the person's own OpenRouter key, chosen by voice"),
+    ];
 
-    /// Every AI request goes to Projord or this computer: no other company's AI host appears in
-    /// Panoram's code (src/, overlay-hook/, cloud/, build.rs, Cargo.toml), outside [`ALLOWED`].
+    /// Every AI request goes to Projord, this computer or the service whose key the person chose:
+    /// no other company's AI host appears in Panoram's code (src/, overlay-hook/, cloud/, build.rs,
+    /// Cargo.toml), outside [`ALLOWED`].
     #[test]
     fn no_other_companys_ai() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

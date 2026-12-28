@@ -323,6 +323,7 @@ pub(crate) fn handled_here(p: &str) -> bool {
         || crate::settings::wants_list(p)
         || crate::settings::wants_advanced(p)
         || crate::connect::wants_projord_sign_in(p)
+        || crate::own_ai::switch_request(p).is_some()
         || crate::settings::wants_models(p)
         || crate::settings::change(p).is_some()
         || crate::recorder::voice(p, &[]).is_some()

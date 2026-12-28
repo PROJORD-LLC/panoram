@@ -64,7 +64,7 @@ fn settings(service: &str, model: &str) -> Result<RunSettings> {
 fn settings_with(service: &str, model: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<RunSettings> {
     let direct = |url: String, key: String| {
         crate::llm::set_task_check_server(&url, &key);
-        RunSettings { model: model.into(), projord: false }
+        RunSettings { model: model.into(), projord: false, own: None }
     };
     match service.to_ascii_lowercase().as_str() {
         // A server named for this run by whoever started it (training/steer's judge).
@@ -81,7 +81,7 @@ fn settings_with(service: &str, model: &str, env: &dyn Fn(&str) -> Option<String
     if !crate::account::is_signed_in() {
         bail!("sign in to a Projord account in Panoram on this computer first");
     }
-    Ok(RunSettings { model: model.into(), projord: true })
+    Ok(RunSettings { model: model.into(), projord: true, own: None })
 }
 
 /// Panoram refuses every AI request until the terms are agreed; this copy's own answer counts.

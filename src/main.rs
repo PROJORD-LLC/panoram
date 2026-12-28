@@ -87,6 +87,9 @@ mod maths_reader;
 mod lessons;
 mod location;
 mod lock;
+mod local;
+mod local_trust;
+mod own_ai;
 mod logs;
 mod looks;
 mod media;
@@ -835,7 +838,7 @@ impl App {
         }
         // Not agreed yet, or no Projord account yet: Pano asks by voice, in the bar.
         let agreeing = (!agreed || !cfg.set_up())
-            .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), cfg.connected()));
+            .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), account::is_signed_in()));
         Self {
             agreeing,
             updater: {
@@ -1077,7 +1080,7 @@ impl App {
         if self.cfg.set_up() {
             self.start();
         } else {
-            self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
+            self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), account::is_signed_in()));
         }
     }
 
@@ -1132,6 +1135,15 @@ impl App {
                 self.cfg.voice = voice::voice();
                 self.cfg.save();
             }
+            ("ai", Value::String(v)) => {
+                if own_ai::from_account(&mut self.cfg, v) {
+                    self.cfg.save();
+                    if let Some(engine) = self.engine.take() {
+                        let line = own_ai::service_line(&self.cfg).map_or_else(|| own_ai::PROJORD_CHOSEN.to_string(), |s| format!("Connected to {s}."));
+                        self.start_with(Some(engine.hand_over()), Some(line));
+                    }
+                }
+            }
             _ => crate::logs::append("settings", &format!("left a setting from the Projord account alone: {key}")),
         }
     }
@@ -1164,7 +1176,7 @@ impl eframe::App for App {
             }
             self.stop();
             if was_on {
-                self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
+                self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), account::is_signed_in()));
             }
         }
         // Asked for by voice (care.rs): deleting your data.
@@ -1307,6 +1319,18 @@ impl eframe::App for App {
             self.cfg.old_ai_notice = false;
             self.cfg.save();
         }
+        // The AI chosen by voice (own_ai.rs, in setup or while awake): kept, and Pano starts again
+        // with it in the same bar, saying what it's connected to.
+        for (choice, line) in own_ai::take_delivered() {
+            let changed = own_ai::apply(&mut self.cfg, &choice);
+            self.cfg.save();
+            if changed {
+                self.ui.log(format!("The AI is now {}.", own_ai::account_value(&self.cfg)));
+                if let Some(engine) = self.engine.take() {
+                    self.start_with(Some(engine.hand_over()), line);
+                }
+            }
+        }
         if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
             let done = self.agreeing.take().expect("checked above");
             // Set up: Pano starts at once in the same bar and asks what to do. Otherwise the bar
@@ -1369,6 +1393,8 @@ impl eframe::App for App {
         if let Some(e) = self.agreeing.take() {
             e.stop();
         }
+        // Ollama or LM Studio's server, if Panoram started it for the paired model (local.rs).
+        local::stop_started();
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
         // Closing normally ends on the quit chime (skipped if it can't play), unless it already

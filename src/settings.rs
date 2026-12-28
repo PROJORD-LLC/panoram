@@ -117,11 +117,14 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
-fn service() -> &'static str {
+fn service() -> String {
+    if let Some(own) = crate::own_ai::service_line(&crate::config::Config::load()) {
+        return own;
+    }
     if crate::account::is_signed_in() {
-        "Projord's AI, with your Projord account"
+        "Projord's AI, with your Projord account".into()
     } else {
-        "Projord's AI, waiting for your Projord account"
+        "Projord's AI, waiting for your Projord account".into()
     }
 }
 

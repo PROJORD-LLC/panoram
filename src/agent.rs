@@ -884,12 +884,12 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     }
 }
 
-/// Who acts for this turn (actor.rs): the one of Projord's models that answered, else the model
-/// the settings name.
+/// Who acts for this turn (actor.rs): the one of Projord's models that answered, else the AI the
+/// settings name (the person's own AI is always labelled as theirs).
 fn actor_of(settings: &crate::config::RunSettings, turn: &brain::Turn) -> String {
     match &turn.model {
-        Some(m) => crate::actor::for_model(m),
-        None => crate::actor::for_settings(settings),
+        Some(m) if settings.projord => crate::actor::for_model(m),
+        _ => crate::actor::for_settings(settings),
     }
 }
 

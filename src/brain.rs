@@ -926,7 +926,7 @@ mod tests {
 
     fn chat(model: &str) -> Chat {
         Chat {
-            s: RunSettings { model: model.into(), projord: false },
+            s: RunSettings { model: model.into(), projord: false, own: None },
             messages: vec![],
             scale: scale_for(model, false),
             size: Some((1366.0, 768.0)),

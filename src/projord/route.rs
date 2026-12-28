@@ -14,7 +14,7 @@ pub const OWN_MODEL: &str = "projord-auto";
 
 /// The settings every request uses: Projord's AI through the relay.
 pub fn settings() -> RunSettings {
-    RunSettings { model: OWN_MODEL.to_string(), projord: true }
+    RunSettings { model: OWN_MODEL.to_string(), projord: true, own: None }
 }
 
 /// Which of Projord's models answered a reply from its route: the relay's `x-projord-model`

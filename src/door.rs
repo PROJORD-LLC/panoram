@@ -65,6 +65,25 @@ pub fn offer_sign_in(service: &str, address: &str, over: &Arc<AtomicBool>) -> an
     crate::screen_guard::offer_sign_in(service, address, over)
 }
 
+/// Before pairing a model on this computer (local.rs): from then on Panoram sends that program
+/// what the AI is given (the conversation, the screen), and trusts the program listening there.
+/// Pano asks by the model's name, out loud, and only the person's spoken yes pairs it. `listen`
+/// gives the next thing said (None: nothing said in time, or Panoram stopped). An answer that's
+/// neither yes nor no is asked once more. Some(true) only for a yes; None when nothing was said.
+pub fn ask_to_pair(ui: &UiHandle, say: &dyn Fn(&str), question: &str, listen: &mut dyn FnMut() -> Option<String>) -> Option<bool> {
+    for _ in 0..2 {
+        ui.notice(question.to_string(), crate::ui_state::Tone::Confirm, &[]);
+        say(question);
+        let heard = listen()?;
+        ui.user(heard.clone());
+        if let Some(yes) = crate::screen_guard::answer(&heard) {
+            ui.log(format!("Pairing {}: {}", question, if yes { "yes" } else { "no" }));
+            return Some(yes);
+        }
+    }
+    Some(false)
+}
+
 /// Before projord-game plays a game that anti-cheat watches (game.rs): playing is the person's
 /// choice and risk, so it asks once, naming what it found, and only their spoken yes lets it play
 /// that game in that window. Panoram's overlay still never loads into such a game (ingame.rs).

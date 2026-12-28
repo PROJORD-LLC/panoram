@@ -5,23 +5,35 @@ use std::path::PathBuf;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Config {
-    /// Whether config.json still has the own AI keys earlier versions kept there where there was
-    /// no credential store. Only that it's there is read, never a value: the file is written
-    /// again without it (keys.rs).
+    /// The person's own AI, when chosen over Projord's (own_ai.rs): None for Projord's AI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_ai: Option<crate::own_ai::Kind>,
+    /// Which services' own keys are in the credential store, by name ("Anthropic", "OpenAI",
+    /// "Gemini", "OpenRouter", as version 0.5.2 listed them too). Never the keys themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stored_keys: Vec<String>,
+    /// The model on this computer that was paired (local.rs), kept while another AI is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_ai: Option<crate::local::Paired>,
+    /// Setup's question, Projord's AI or your own, was answered (engine/setup.rs `ai_by_voice`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_asked: bool,
+    /// Whether config.json still has the own AI keys version 0.5.2 kept there where there was no
+    /// credential store. Only that it's there is read, never a value: the file is written again
+    /// without it (keys.rs).
     #[serde(default, rename = "keys", skip_serializing)]
     pub old_keys: Option<serde::de::IgnoredAny>,
-    /// Which own AI keys earlier versions kept in the credential store, until they're deleted from
-    /// it (keys.rs).
-    #[serde(default, rename = "stored_keys", skip_serializing_if = "Vec::is_empty")]
-    pub old_stored_keys: Vec<String>,
-    /// The free model on this computer earlier versions ran (`free_model`, `local_start`): read only
-    /// to stop and remove it (keys.rs), never written.
+    /// The AI version 0.5.2 used ("Anthropic", "OpenAI", "Gemini", "OpenRouter", "Local",
+    /// "Projord"): read once to carry a stored key over (keys.rs), never written.
+    #[serde(default, rename = "provider", skip_serializing)]
+    pub old_provider: Option<String>,
+    /// The free model on this computer 0.5.2 ran (`free_model`, `local_start`): read only to stop
+    /// and remove it (keys.rs), never written.
     #[serde(default, rename = "free_model", skip_serializing)]
     pub old_free_model: bool,
     #[serde(default, rename = "local_start", skip_serializing)]
     pub old_local_start: Option<serde_json::Value>,
-    /// Pano still has to say that Panoram now works only through Projord's AI, to someone whose
-    /// own AI key or model on this computer was removed (keys.rs).
+    /// Pano still has to say that the own AI an earlier version used didn't carry over (keys.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ai_notice: bool,
     /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
@@ -126,12 +138,15 @@ impl Config {
 #[derive(Clone)]
 pub struct RunSettings {
     /// The model asked for: Projord's AI (`projord::OWN_MODEL`), whose server picks which of
-    /// Projord's models answers; or in the task check, the model its own server names.
+    /// Projord's models answers; the person's own AI's model; or in the task check, the model its
+    /// own server names.
     pub model: String,
     /// Through Projord's relay (projord/route.rs), with the Projord sign-in, counted against the
-    /// account's usage. True for every request the app makes; only the task check's own server
-    /// (llm.rs `set_task_check_server`) sets it false.
+    /// account's usage. False for the person's own AI and the task check's own server (llm.rs
+    /// `set_task_check_server`).
     pub projord: bool,
+    /// The person's own AI (own_ai.rs): requests go straight to it, never to Projord.
+    pub own: Option<crate::own_ai::Own>,
 }
 
 impl Config {
@@ -144,7 +159,7 @@ impl Config {
         if !cfg!(test) {
             keep_folder_private();
         }
-        // Own AI keys and the free model from earlier versions are removed (keys.rs).
+        // An own AI key from version 0.5.2 carries over; the rest of its own AI goes (keys.rs).
         if crate::keys::after_load(&mut cfg) && !cfg!(test) {
             cfg.write();
         }
@@ -168,14 +183,16 @@ impl Config {
         }
     }
 
+    /// The person's own AI when it's chosen and ready here (own_ai.rs), else Projord's AI.
     pub fn run_settings(&self) -> RunSettings {
-        crate::projord::settings()
+        crate::own_ai::settings(self).unwrap_or_else(crate::projord::settings)
     }
 
-    /// Whether there's an AI to start with: Projord's AI, for someone signed in to a Projord
-    /// account. Cheap: called every frame.
+    /// Whether there's an AI to start with: the person's own, chosen and ready here, which needs
+    /// no Projord account; or Projord's AI, for someone signed in to a Projord account. Cheap:
+    /// called every frame.
     pub fn connected(&self) -> bool {
-        crate::account::is_signed_in()
+        self.own_ready() || crate::account::is_signed_in()
     }
 
     /// Setup is finished: the terms agreed, and the Projord account signed in, or waiting to be

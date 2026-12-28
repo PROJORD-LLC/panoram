@@ -6,6 +6,8 @@
 //!
 //! - `person`: the person at the computer (any input that isn't Panoram's);
 //! - `pano:projord:<model>`: Panoram acting for one of Projord's models (the one that answered);
+//! - `pano:own:<service>:<model>`: Panoram acting for the person's own AI (own_ai.rs), never used
+//!   to train Projord's models;
 //! - `pano:skill:<program>`: one of Panoram's own learned models playing a program;
 //! - `pano:rule`: Panoram on its own, with no model (direct commands, its own checks).
 //!
@@ -162,9 +164,18 @@ pub fn for_model(model: &str) -> String {
     format!("pano:projord:{}", model.trim())
 }
 
+/// The actor for the person's own AI (own_ai.rs): its service and model. Steps it took are kept
+/// apart, and never train Projord's models.
+pub fn for_own(own: &crate::own_ai::Own) -> String {
+    format!("pano:own:{}:{}", own.kind.id(), own.model.trim())
+}
+
 /// The actor for a session's settings.
 pub fn for_settings(s: &crate::config::RunSettings) -> String {
-    for_model(&s.model)
+    match &s.own {
+        Some(own) => for_own(own),
+        None => for_model(&s.model),
+    }
 }
 
 /// The actor for one of Panoram's learned models.
@@ -418,6 +429,9 @@ mod tests {
         assert_eq!(for_model(crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
         assert_eq!(for_settings(&crate::projord::settings()), for_model(crate::projord::OWN_MODEL));
         assert_eq!(for_skill("Minecraft"), "pano:skill:minecraft");
+        let own = crate::own_ai::Own { kind: crate::own_ai::Kind::Local, base: "http://127.0.0.1:11434/v1".into(), model: "mistral:7b".into(), fast: None };
+        let s = crate::config::RunSettings { model: own.model.clone(), projord: false, own: Some(own) };
+        assert_eq!(for_settings(&s), "pano:own:local:mistral:7b");
     }
 
     #[test]

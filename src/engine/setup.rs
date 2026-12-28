@@ -225,6 +225,7 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
     if agreement::accepted() {
         ears::take_doubtful(false);
         account_by_voice(ui, &say);
+        choose_ai(ui, &rx, &say, running);
         if !crate::profile::name_asked() && running.load(Ordering::Relaxed) {
             name_by_voice(ui, &rx, &say, running);
         }
@@ -320,6 +321,7 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
                 account_by_voice(ui, &say);
             }
             while rx.try_recv().is_ok() {}
+            choose_ai(ui, &rx, &say, running);
             if !crate::profile::name_asked() && running.load(Ordering::Relaxed) {
                 name_by_voice(ui, &rx, &say, running);
             }
@@ -351,6 +353,21 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
             }
         }
     }
+}
+
+/// Setup's AI step, after the account step, asked once ([`ai_by_voice`]): the choice is said
+/// here and kept by the window.
+fn choose_ai(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>) {
+    if crate::config::Config::load().ai_asked || !running.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(choice) = ai_by_voice(ui, rx, say, running, true, AiStart::Ask) else { return };
+    let line = crate::own_ai::chosen_line(&choice);
+    ui.success(line.clone());
+    say(&line);
+    crate::own_ai::deliver(choice, None);
+    std::thread::sleep(Duration::from_millis(1500 + line.split_whitespace().count() as u64 * 300));
+    while rx.try_recv().is_ok() {}
 }
 
 /// Asked right after the terms: what to call the user (profile.rs). Signed in with a Projord
@@ -1619,6 +1636,263 @@ pub(super) fn sign_in_by_voice(
             continue;
         }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
+    }
+}
+
+/// Where [`ai_by_voice`] starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum AiStart {
+    /// Setup's question: Projord's AI or your own.
+    Ask,
+    /// Their own: which one, or the service named.
+    Own(Option<crate::own_ai::Kind>),
+    /// Another model on this computer than the one paired.
+    OtherLocal,
+}
+
+/// Which AI Pano uses, by voice (own_ai.rs): Projord's, a key of the person's own, or a model on
+/// this computer. In setup (`setup`), right after the account step; while awake, when asked for.
+///
+/// - A key is taken from the clipboard once they say they've copied it: never said, shown or
+///   given to the AI. The service is asked whether it works, then it goes into the system's
+///   credential store and comes off the clipboard.
+/// - Models on this computer are found with no screen control (local.rs `discover`), best first,
+///   and each is asked about by name through the door (door.rs `ask_to_pair`). A no moves on to
+///   the next; with none left, Pano says so, and a key or Projord's AI can still be picked.
+///
+/// The choice is returned, not kept: the window keeps it (own_ai.rs `deliver`). None when it was
+/// left as it was (cancelled, or Panoram stopped). In setup, nothing said for two minutes keeps
+/// Projord's AI, which can be changed any time.
+pub(super) fn ai_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>, setup: bool, start: AiStart) -> Option<crate::own_ai::Choice> {
+    use crate::own_ai::{self as own, Choice, Heard, Kind};
+    let _hear = crate::whisper::hint_english(own::HEAR);
+    let tell = |line: &str, tone: Tone| {
+        ui.notice(line.to_string(), tone, &[]);
+        say(line);
+    };
+    let listen = Listen { rx, ui, running, setup, talked_over: true, doubtful: false };
+    // The next thing said that isn't one of Pano's controls; None ends the flow (Panoram stopped,
+    // turned off by voice, or nothing said within `wait`).
+    let next = |wait: Option<Duration>| -> Option<Result<String, ()>> {
+        loop {
+            match next_answer(&listen, wait) {
+                Next::Heard(h) => {
+                    if base_command(ui, &h.text, say) {
+                        continue;
+                    }
+                    return Some(Ok(h.text));
+                }
+                Next::Idle => return Some(Err(())),
+                Next::Off(_) => {
+                    sleep_by_voice(running);
+                    return None;
+                }
+                Next::Gone => return None,
+            }
+        }
+    };
+    const QUIET: Duration = Duration::from_secs(120);
+    // Said nothing in setup: Projord's AI, quietly. While awake: left as it is.
+    let quiet = || if setup { Some(Choice::Projord) } else { None };
+    let cancelled = || {
+        if setup {
+            Some(Choice::Projord)
+        } else {
+            tell(own::CANCELLED, Tone::Normal);
+            None
+        }
+    };
+
+    #[derive(Clone, Copy)]
+    enum Step {
+        Ask,
+        /// Which of their own; `asked`: the question was said already.
+        Which { asked: bool },
+        Key(Kind),
+        Local { other: bool },
+    }
+    let mut step = match start {
+        AiStart::Ask => Step::Ask,
+        AiStart::Own(None) => Step::Which { asked: false },
+        AiStart::Own(Some(Kind::Local)) => Step::Local { other: false },
+        AiStart::Own(Some(k)) => Step::Key(k),
+        AiStart::OtherLocal => Step::Local { other: true },
+    };
+    loop {
+        if !running.load(Ordering::Relaxed) {
+            return None;
+        }
+        step = match step {
+            Step::Ask => {
+                tell(own::ASK, Tone::Normal);
+                loop {
+                    let text = match next(Some(QUIET))? {
+                        Ok(t) => t,
+                        Err(()) => return quiet(),
+                    };
+                    ui.user(text.clone());
+                    if own::is_cancel(&text) {
+                        return cancelled();
+                    }
+                    match own::heard(&text) {
+                        Some(Heard::Projord) => return Some(Choice::Projord),
+                        Some(Heard::Own) => break Step::Which { asked: false },
+                        Some(Heard::Kind(Kind::Local)) => break Step::Local { other: false },
+                        Some(Heard::Kind(k)) => break Step::Key(k),
+                        _ => {
+                            crate::orb::unclear();
+                            tell(own::UNCLEAR, Tone::Warning);
+                        }
+                    }
+                }
+            }
+            Step::Which { asked } => {
+                if !asked {
+                    tell(own::OWN, Tone::Normal);
+                }
+                loop {
+                    let text = match next(Some(QUIET))? {
+                        Ok(t) => t,
+                        Err(()) => return quiet(),
+                    };
+                    ui.user(text.clone());
+                    if own::is_cancel(&text) {
+                        return cancelled();
+                    }
+                    match own::heard(&text) {
+                        Some(Heard::Projord) => return Some(Choice::Projord),
+                        Some(Heard::Kind(Kind::Local)) => break Step::Local { other: false },
+                        Some(Heard::Kind(k)) => break Step::Key(k),
+                        _ => {
+                            crate::orb::unclear();
+                            tell(own::UNCLEAR_OWN, Tone::Warning);
+                        }
+                    }
+                }
+            }
+            Step::Key(k) => {
+                // A key kept here already (chosen before): checked when it was added.
+                if crate::config::Config::load().has_key(k) {
+                    return Some(Choice::Key(k));
+                }
+                if !crate::vault::available() {
+                    tell(own::NO_STORE, Tone::Warning);
+                    if !setup {
+                        return None;
+                    }
+                    Step::Ask
+                } else {
+                    if crate::connect::open_page(k.key_page()) {
+                        tell(own::key_page_line(k), Tone::Normal);
+                    } else {
+                        let line = own::no_browser_line(k);
+                        ui.notice(line.clone(), Tone::Normal, own::key_page_link(k));
+                        say(&line);
+                    }
+                    // Making a key takes a while on the service's page: no limit here.
+                    let mut chosen = None;
+                    while chosen.is_none() {
+                        let text = match next(None)? {
+                            Ok(t) => t,
+                            Err(()) => continue,
+                        };
+                        ui.user(text.clone());
+                        if own::is_cancel(&text) {
+                            return cancelled();
+                        }
+                        match own::heard(&text) {
+                            Some(Heard::Projord) => return Some(Choice::Projord),
+                            Some(Heard::Kind(Kind::Local)) => chosen = Some(Step::Local { other: false }),
+                            Some(Heard::Kind(other)) if other != k => chosen = Some(Step::Key(other)),
+                            Some(Heard::Copied) => match take_copied_key(ui, k) {
+                                Ok(()) => return Some(Choice::Key(k)),
+                                Err(line) => tell(&line, Tone::Warning),
+                            },
+                            _ => tell(own::KEY_WAITING, Tone::Normal),
+                        }
+                    }
+                    chosen.expect("set above")
+                }
+            }
+            Step::Local { other } => {
+                let paired = crate::config::Config::load().local_ai;
+                let found = {
+                    let _busy = ui.working(own::LOOKING);
+                    crate::local::discover()
+                };
+                // Pairing a different one: the one paired now isn't offered again.
+                let is_paired = |c: &crate::local::Candidate| {
+                    other && paired.as_ref().is_some_and(|p| c.name == p.name || c.model.as_deref().is_some_and(|m| !m.is_empty() && m == p.model))
+                };
+                let (models, empty): (Vec<_>, Vec<_>) = found.into_iter().filter(|c| !is_paired(c)).partition(|c| !c.empty);
+                let mut asked_any = other;
+                for c in &models {
+                    asked_any = true;
+                    let mut heard = || match next(Some(QUIET)) {
+                        Some(Ok(t)) => Some(t),
+                        _ => None,
+                    };
+                    match crate::door::ask_to_pair(ui, say, &crate::local::pair_question(c), &mut heard) {
+                        Some(true) => {}
+                        Some(false) => continue,
+                        None if !running.load(Ordering::Relaxed) => return None,
+                        None => return quiet(),
+                    }
+                    if let Some(line) = crate::local::starting_line(c) {
+                        tell(&line, Tone::Normal);
+                    }
+                    let r = {
+                        let _busy = ui.working(&format!("Pairing {}", c.name));
+                        crate::local::pair(c)
+                    };
+                    match r {
+                        Ok(p) => {
+                            if p.sees == Some(false) {
+                                tell(&crate::local::text_only_line(&p.name), Tone::Normal);
+                            }
+                            return Some(Choice::Local(p));
+                        }
+                        Err(e) => {
+                            ui.log(format!("Couldn't pair {}: {e:#}", c.name));
+                            tell(&crate::local::problem_line(c, &e), Tone::Warning);
+                        }
+                    }
+                }
+                if let Some(c) = empty.first().filter(|_| models.is_empty()) {
+                    tell(&crate::local::problem_line(c, &crate::local::Problem::NoModels(c.program()).into()), Tone::Normal);
+                }
+                tell(if asked_any { own::NO_OTHER } else { own::NONE_FOUND }, Tone::Normal);
+                Step::Which { asked: true }
+            }
+        };
+    }
+}
+
+/// The key they copied: read from the clipboard, checked with the service, kept in the credential
+/// store and taken off the clipboard. Never shown, said or logged. Err: the line to say.
+fn take_copied_key(ui: &UiHandle, k: crate::own_ai::Kind) -> Result<(), String> {
+    use crate::own_ai::{self as own, KeyCheck};
+    let Some(key) = crate::connect::clipboard_text().map(|t| t.trim().to_string()).filter(|t| k.looks_like_key(t)) else {
+        return Err(own::not_a_key_line(k));
+    };
+    let check = {
+        let _busy = ui.working(&format!("Checking the key with {}", k.name()));
+        own::check_key(k, &key)
+    };
+    ui.log(format!("{} key check: {check:?}", k.name()));
+    match check {
+        KeyCheck::Works => match own::keep_key(k, &key) {
+            Ok(()) => {
+                own::forget_copied_key(&key);
+                Ok(())
+            }
+            Err(e) => {
+                ui.log(format!("Couldn't keep the key: {e:#}"));
+                Err(own::NO_STORE.to_string())
+            }
+        },
+        KeyCheck::Refused => Err(own::refused_line(k)),
+        KeyCheck::Unreachable => Err(own::unreachable_line(k)),
     }
 }
 

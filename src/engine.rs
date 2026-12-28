@@ -249,8 +249,25 @@ fn controller(
         running.store(false, Ordering::Relaxed);
         return;
     }
-    ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
-    crate::llm::set_endpoint(&crate::projord::relay_url());
+    match &settings.own {
+        // The person's own AI (own_ai.rs): Projord's relay isn't used, and nothing counts against
+        // the account's usage.
+        Some(own) => {
+            ui.log(format!("Started · own AI: {} ({}) · router: this computer's, then that AI", own.kind.name(), settings.model));
+            if own.kind == crate::own_ai::Kind::Local {
+                // Ollama or LM Studio started again if Panoram started it before (local.rs).
+                if let Some(p) = crate::config::Config::load().local_ai {
+                    let _ = std::thread::Builder::new().name("local model".into()).spawn(move || crate::local::ensure_started(&p));
+                }
+            } else {
+                crate::llm::set_endpoint(&format!("{}/models", own.base));
+            }
+        }
+        None => {
+            ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
+            crate::llm::set_endpoint(&crate::projord::relay_url());
+        }
+    }
     // An account this computer made before the person signed in to their own joins it.
     std::thread::spawn(|| {
         crate::one_account::at_start();
@@ -259,7 +276,9 @@ fn controller(
     // Projord's server keeps its card up while this conversation is open; going to sleep or being
     // turned off ends this function and tells it the conversation closed (projord/route.rs).
     let _conversation = crate::projord::ConversationGuard::new("Pano stopped listening");
-    crate::projord::warm_if_cold("Panoram started listening");
+    if settings.projord {
+        crate::projord::warm_if_cold("Panoram started listening");
+    }
     // Projord's AI: the ring shows what's left of the usage, asked for once now so it's right
     // from the start; each answer updates it after.
     crate::projord::set_active(settings.projord, Some(ui.clone()));

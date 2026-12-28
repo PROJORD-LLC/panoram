@@ -734,7 +734,16 @@ fn send_pending(revoke: bool) -> Option<Outcome> {
     let rec = load_pending()?;
     let outcome = submit(&rec);
     crate::logs::append("agreement", &format!("sent to Projord: {outcome:?}"));
-    match &outcome {
+    settle(&outcome, revoke);
+    Some(outcome)
+}
+
+/// What Projord's answer changes here. Turned down or outdated, the agreement given here no longer
+/// counts: [`require`] fails at once, so no AI request of any kind (Projord's, a key of the
+/// person's own, a model on this computer) and nothing on the computer runs until it's agreed
+/// again, and with `revoke` the window stops Pano and asks again ([`take_revoked`]).
+fn settle(outcome: &Outcome, revoke: bool) {
+    match outcome {
         Outcome::Confirmed(r) => {
             clear_pending();
             AGREED_HERE.store(false, Ordering::SeqCst);
@@ -743,7 +752,7 @@ fn send_pending(revoke: bool) -> Option<Outcome> {
         Outcome::Rejected | Outcome::Outdated | Outcome::KeyChanged => {
             clear_pending();
             AGREED_HERE.store(false, Ordering::SeqCst);
-            if revoke || outcome == Outcome::KeyChanged {
+            if revoke || *outcome == Outcome::KeyChanged {
                 if let Ok(mut r) = REVOKED.lock() {
                     *r = Some(outcome.clone());
                 }
@@ -754,7 +763,6 @@ fn send_pending(revoke: bool) -> Option<Outcome> {
         }
         Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => {}
     }
-    Some(outcome)
 }
 
 /// Keeps sending the kept record until Projord answers, quickly at first, then once a minute;
@@ -930,6 +938,43 @@ pub fn confirmed_line() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An agreement given here, offline, with the person's own AI in use: once Projord turns it
+    /// down, nothing acts until it's agreed again. No AI request goes out (the own AI's included,
+    /// refused before anything is sent), and the window is told to stop Pano and ask again.
+    #[test]
+    fn turned_down_stops_everything_until_agreed_again() {
+        if confirmed() {
+            return;
+        }
+        set_accepted(true);
+        assert!(require().is_ok());
+        settle(&Outcome::Rejected, true);
+        assert!(!accepted() && require().is_err());
+        assert_eq!(take_revoked(), Some(Outcome::Rejected), "the window stops Pano and asks again");
+        assert_eq!(take_ask_again(), Some(Outcome::Rejected));
+        // A model on this computer that would answer anything: never reached.
+        let own = crate::own_ai::Own { kind: crate::own_ai::Kind::Local, base: "http://127.0.0.1:9/v1".into(), model: "m".into(), fast: None };
+        let s = crate::config::RunSettings { model: "m".into(), projord: false, own: Some(own) };
+        let sent = std::sync::atomic::AtomicBool::new(false);
+        let err = crate::llm::post(
+            &s,
+            || {
+                sent.store(true, Ordering::SeqCst);
+                Ok(("http://127.0.0.1:9/v1/chat/completions".into(), vec![]))
+            },
+            &serde_json::json!({"messages": []}),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("terms"), "{err}");
+        assert!(!sent.load(Ordering::SeqCst), "not even its address was looked up");
+        // Projord asked about it while it's outdated: the same.
+        set_accepted(true);
+        settle(&Outcome::Outdated, true);
+        assert!(require().is_err());
+        assert_eq!(take_revoked(), Some(Outcome::Outdated));
+        let _ = take_ask_again();
+    }
 
     #[test]
     fn only_a_clear_agreement_counts() {
