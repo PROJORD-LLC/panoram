@@ -18,12 +18,12 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool retrieves and formats a comprehensive summary of the user's Projord account details, including profile information, associated emails, and usage history for linked applications.",
+  "fact": "This tool retrieves and formats the user's Projord account details, including profile information, email addresses, and app usage history, to display them in the application.",
   "fact_code_sha256": "37f3d805d572c1f1ae76ec452a191ec1e1627435bb130c81536e9f24093726d9",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": true,
+  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
+  "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
   "fact_score": {
     "judge": [
       "local",
@@ -38,19 +38,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "Pano, what information does your Projord account summary tool retrieve and display?",
+        "question": "What does the Projord account tool retrieve and display?",
         "said": [
           {
             "right": true,
-            "answer": "The tool shows your profile info, linked emails, and usage history for connected apps. You can ask Pano to display this summary right now."
+            "answer": "I'm not sure exactly what that specific tool displays, but I can show you your account details like your profile and email. Check projord.com/panoram for more details."
           },
           {
             "right": true,
-            "answer": "I retrieve and show your profile details, linked emails, and usage history for connected apps."
+            "answer": "I can show your Projord account details like your profile and email. I don't have specific info on the tool's code, so check the full docs at projord.com/panoram."
           },
           {
             "right": true,
-            "answer": "I can show you a summary of your Projord account, including your profile details, linked emails, and your usage history for connected apps."
+            "answer": "The tool shows your profile, email addresses, and app usage history."
           }
         ]
       }
@@ -58,15 +58,14 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, what information does your Projord account summary tool retrieve and display?",
+        "say": "What does the Projord account tool retrieve and display?",
         "answer_has": [
           "profile",
-          "emails",
-          "apps"
+          "email",
+          "app usage history"
         ]
       }
     ]
   },
-  "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_use": true
 }
