@@ -21,10 +21,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool permanently disables a specific alert or automation by removing its trigger data and marking it as turned off.",
+  "fact": "The tool permanently disables a specific wake-up trigger by revoking its permission and updating its state to \"turned-off\".",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
-  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2d09f53299607b545a2f35a2bbaf18ffb2c06605235ce3cfad0a8012f31e8707"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
 }
