@@ -18,10 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-26",
-  "fact": "This tool monitors a specific task ID to detect when it finishes, releases its resources, or is forcibly stopped, returning the corresponding status.",
+  "fact": "This tool monitors a specific task's lifecycle state to determine when it has finished, released resources, or been forcibly stopped.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
-  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
 }

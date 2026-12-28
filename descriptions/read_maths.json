@@ -18,10 +18,59 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "This tool extracts LaTeX mathematical expressions from a specified region of a screen image by validating coordinates, searching for embedded text, and utilizing an optical reading service.",
+  "fact": "This tool extracts and validates mathematical content from a specified image region, returning the detected LaTeX text or an error if the region is invalid or empty.",
   "fact_code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
   "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
+  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-read_maths-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-read_maths-0": [
+        "The maths reader tool finds and checks math in images to give you the equations as text.",
+        "This tool finds math or formulas in a picture you show it and turns them into text you can read or use. It works only on the main screen."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the maths reader tool do?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The maths reader tool extracts math formulas from images and checks if the area is valid."
+          },
+          {
+            "right": false,
+            "answer": "The maths reader tool finds and checks math in images to give you the equations as text."
+          },
+          {
+            "right": false,
+            "answer": "This tool finds math or formulas in a picture you show it and turns them into text you can read or use. It works only on the main screen."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the maths reader tool do?",
+        "answer_has": [
+          "extracts",
+          "validates",
+          "LaTeX"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
