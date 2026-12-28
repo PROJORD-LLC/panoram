@@ -1,6 +1,6 @@
 {
   "tool": "calculate",
-  "description": "This function executes algebraic tool actions like setting, listing, or canceling tasks, returning the result or an error message for unknown commands.",
+  "description": "This function executes math-related commands like setting variables or stopping tasks, reporting the result or any errors encountered.",
   "use": false,
   "sources": [
     {
@@ -13,16 +13,14 @@
     }
   ],
   "code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
-  "examples_sha256": "46e4a59a2df5fac4127070bb68d0b90a9c7bedd8fc2584725812248752b3a59a",
-  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-27",
+  "made": "2026-12-28",
   "fact": "This tool executes specific algebraic commands like setting, listing, or stopping calculations, returning the result or an error message.",
   "fact_code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
   "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
-  "fact_approved": false,
-  "fact_rejected": false,
   "fact_instruction_sha256": "45c778ccbd0cbfc6ca68db0a3919cff4bccc53a6e44a8e7a43030df7fb447588",
   "fact_score": {
     "judge": [
@@ -67,5 +65,7 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved": false,
+  "fact_rejected": false
 }

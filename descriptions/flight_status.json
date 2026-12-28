@@ -1,61 +1,31 @@
 {
   "tool": "flight_status",
-  "description": "This function triggers a training program notice by checking prerequisites like tester status and window focus before signaling the user to join.",
+  "description": "This function checks flight status online, then formats and returns the results, including live updates or schedules, for specific flights or routes.",
   "use": false,
   "sources": [
     {
       "file": "src/agent.rs",
-      "start": "crate::training_voice::TOOL =>"
+      "start": "crate::flights::TOOL =>"
     },
     {
-      "file": "src/training_voice.rs",
-      "start": "fn call("
+      "file": "src/flights.rs",
+      "start": "fn look_up("
+    },
+    {
+      "file": "src/flights.rs",
+      "start": "fn for_model("
     }
   ],
-  "code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
-  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
+  "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
+  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-25",
-  "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
-  "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": true,
+  "made": "2026-12-28",
+  "fact": "The tool retrieves real-time or scheduled flight information based on input, formats the status, departure, arrival, and live position details into a readable report, and updates the application state with the found data.",
+  "fact_code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
+  "fact_examples_sha256": "fb4bcf9238db367bf7f7bfd3549d8031d5a78728a0a7ea67965ad4aeccc7600c",
+  "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "a-flight-status"
-    ],
-    "runs": 3,
-    "passed": 3,
-    "out_of": 3,
-    "failed": {},
-    "answers": [
-      {
-        "question": "Pano, can you check whether a flight is delayed?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I can look up flight delays for you using the web. Tell me your flight number or airline and route, and I'll check right now."
-          },
-          {
-            "right": true,
-            "answer": "I can look up the flight for you right now to see if it's delayed."
-          },
-          {
-            "right": true,
-            "answer": "I can look up live information like flight delays for you. Just ask me directly, and I will search the web to find the answer."
-          }
-        ]
-      }
-    ]
-  },
-  "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee"
 }
