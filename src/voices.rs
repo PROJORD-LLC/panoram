@@ -51,6 +51,32 @@ pub const OTHER_VOICES: &[VoiceInfo] = &[
     VoiceInfo { id: "zm_yunxi", name: "Yunxi", who: "a man", british: false, man: true, lang: "zh" },
 ];
 
+/// Whether `id` is one of Pano's voices ([`info`] falls back to the default voice for any other).
+pub fn known(id: &str) -> bool {
+    VOICES.iter().chain(OTHER_VOICES).any(|v| v.id == id)
+}
+
+/// A mix of Pano's voices written `id*weight+id*weight` (weights above zero, scaled to sum to one),
+/// or None when `spec` isn't one: a voice id isn't, nor is a mix naming a voice Pano doesn't have.
+pub fn mix_of(spec: &str) -> Option<Vec<(&str, f32)>> {
+    if !spec.contains('*') {
+        return None;
+    }
+    let mut out = Vec::new();
+    for part in spec.split('+') {
+        let (id, w) = part.split_once('*')?;
+        let w: f32 = w.trim().parse().ok().filter(|w: &f32| w.is_finite() && *w > 0.0)?;
+        let id = id.trim();
+        if !known(id) {
+            return None;
+        }
+        out.push((id, w));
+    }
+    let sum: f32 = out.iter().map(|(_, w)| w).sum();
+    out.iter_mut().for_each(|(_, w)| *w /= sum);
+    Some(out)
+}
+
 pub fn info(id: &str) -> &'static VoiceInfo {
     VOICES.iter().chain(OTHER_VOICES).find(|v| v.id == id).unwrap_or(&VOICES[0])
 }
@@ -563,9 +589,37 @@ impl Model {
         self.make(voice, ps, speed, crate::intonation::Contour::Level, None)
     }
 
+    /// A sentence in a mix of voices (`mix_of`), for training clips with many speakers: said with
+    /// the first voice's pronunciation, in the weighted average of the voices' styles.
+    pub fn say_mix(&self, spec: &str, text: &str, speed: f32) -> Result<Spoken> {
+        let mix = mix_of(spec).ok_or_else(|| anyhow!("not a mix of voices: {spec}"))?;
+        for (id, _) in &mix {
+            let v = info(id);
+            if v.lang != "en" {
+                self.add_language(v.lang)?;
+            }
+        }
+        let styles = self.styles.read().map_err(|_| anyhow!("voices lock"))?;
+        let mut pack = vec![0.0f32; 510 * 256];
+        for (id, w) in &mix {
+            let s = styles.get(*id).ok_or_else(|| anyhow!("no voice {id}"))?;
+            for (p, x) in pack.iter_mut().zip(s.iter()) {
+                *p += w * x;
+            }
+        }
+        drop(styles);
+        let ps = self.phonemes(mix[0].0, text)?;
+        let contour = crate::intonation::contour(crate::intonation::lang_of_voice(mix[0].0), text);
+        self.make_from(&pack, &ps, speed, contour, None)
+    }
+
     /// `seed` fixes the model's random numbers, so two runs can be compared by ear.
     fn make(&self, voice: &str, ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
         let style_pack = self.styles.read().ok().and_then(|s| s.get(info(voice).id).cloned()).ok_or_else(|| anyhow!("no voice {voice}"))?;
+        self.make_from(&style_pack, ps, speed, contour, seed)
+    }
+
+    fn make_from(&self, style_pack: &[f32], ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
         let chars: Vec<char> = ps.chars().filter(|&c| id_of(c).is_some()).collect();
         let mut out = Spoken { samples: vec![], marks: vec![], lead: 0, trail: 0 };
         let pieces = split_ids(&chars, MAX_IDS - 2);
@@ -756,6 +810,16 @@ fn norm(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixes_of_voices() {
+        let m = mix_of("af_heart*3+ef_dora*1").unwrap();
+        assert_eq!(m, vec![("af_heart", 0.75), ("ef_dora", 0.25)]);
+        assert!(mix_of("af_heart").is_none(), "a voice alone isn't a mix");
+        assert!(mix_of("af_heart*1+xx_nobody*1").is_none(), "a voice Pano doesn't have");
+        assert!(mix_of("af_heart*0").is_none() && mix_of("af_heart*x").is_none());
+        assert!(known("jm_kumo") && !known("af_bella"));
+    }
 
     /// British pronunciation isn't in the download: the full set and the British set don't
     /// overlap, a folder without the British files isn't ready, and one with them is.

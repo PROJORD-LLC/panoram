@@ -4,7 +4,9 @@
 //!
 //! - `Panoram --say-lines <list.tsv> <folder>`: each row `id<TAB>voice<TAB>speed<TAB>text` becomes
 //!   `<folder>/<id>.wav` (16 kHz mono, 16-bit), said by that Kokoro voice at that speed. Rows already
-//!   written are skipped, so a stopped run carries on.
+//!   written are skipped, so a stopped run carries on. `--say-mixed` is the same, named so a caller
+//!   can tell a build that also takes a mix of voices for the voice (`id*weight+id*weight`,
+//!   voices::mix_of: projord-ai's wake word hears many speakers made this way).
 //! - `Panoram --hear-list <list.tsv> <out.tsv>`: each row `id<TAB>wav path<TAB>language code` is
 //!   transcribed by the speech model in PANORAM_SPEECH_DIR (or the one Pano hears with) as for
 //!   someone whose Pano speaks that language, through [`Stt::transcribe`]; writes `id<TAB>heard text`.
@@ -39,12 +41,27 @@ pub fn say_lines(list: &str, folder: &str) -> Result<String> {
             kept += 1;
             continue;
         }
-        let lang = crate::intonation::lang_of_voice(voice);
-        if lang != "en" && packs.insert(lang) {
-            crate::voices::ensure_pack(lang, &|s| eprintln!("{s}"))?;
+        // A voice or a mix of voices (`id*weight+id*weight`); any other name is refused, never
+        // said in the default voice.
+        let mix = crate::voices::mix_of(voice);
+        let ids: Vec<&str> = match &mix {
+            Some(m) => m.iter().map(|(id, _)| *id).collect(),
+            None if crate::voices::known(voice) => vec![voice],
+            None => {
+                eprintln!("{id}: no voice {voice}");
+                failed += 1;
+                continue;
+            }
+        };
+        for v in ids {
+            let lang = crate::voices::info(v).lang;
+            if lang != "en" && packs.insert(lang) {
+                crate::voices::ensure_pack(lang, &|s| eprintln!("{s}"))?;
+            }
         }
         let speed: f32 = speed.parse().unwrap_or(1.0);
-        match model.say(voice, said, speed) {
+        let said_by = if mix.is_some() { model.say_mix(voice, said, speed) } else { model.say(voice, said, speed) };
+        match said_by {
             Ok(spoken) => {
                 let pcm = crate::ears::resample_to_16k(&spoken.samples, crate::neural::kokoro::RATE as usize);
                 crate::whisper::write_wav(&to, &pcm)?;

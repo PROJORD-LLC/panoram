@@ -1,7 +1,8 @@
 //! Pano's own wake-word model (plan part K): hears "Pano" or "Hey Pano" at the start of a stretch
 //! of speech, on the processor, in a few milliseconds, where the Whisper name check (sleep.rs)
 //! transcribes it. Trained by projord-ai's `training/wake` (its README has the design and the
-//! numbers), from the owner's recordings only, with nothing pretrained inside.
+//! numbers), from the owner's recordings and Pano's own voices (`--say-mixed`), with nothing
+//! pretrained inside.
 //!
 //! The model reads the same filterbank features as the voice print (voiceprint.rs `fbank`) over the
 //! first two seconds of a stretch, as (1, 1, 80, 198), and gives one number; sigmoid of it at or
