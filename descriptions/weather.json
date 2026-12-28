@@ -1,7 +1,7 @@
 {
   "tool": "weather",
   "description": "This function checks weather conditions by fetching data from an online service, converting temperatures, and describing current and future forecasts in plain language.",
-  "use": false,
+  "use": true,
   "sources": [
     {
       "file": "src/agent.rs",
@@ -24,7 +24,67 @@
   "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-weather-general",
+      "e-weather-my-area",
+      "e-weather-other-place",
+      "e-weather-place-and-region"
+    ],
+    "runs": 3,
+    "out_of": 12,
+    "current": 3,
+    "versions": [
+      4
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-weather-my-area": [
+          "not a fitting action: look_up",
+          "not a fitting action: look_up",
+          "not a fitting action: look_up"
+        ],
+        "e-weather-other-place": [
+          "not a fitting action: look_up",
+          "not a fitting action: look_up",
+          "not a fitting action: look_up"
+        ],
+        "e-weather-place-and-region": [
+          "not a fitting action: look_up",
+          "not a fitting action: look_up"
+        ],
+        "e-weather-general": [
+          "wrong action: weather"
+        ]
+      },
+      "version 1": {
+        "e-weather-general": [
+          "wrong action: weather",
+          "wrong action: weather",
+          "wrong action: weather"
+        ],
+        "e-weather-my-area": [
+          "wrong action: weather",
+          "wrong action: weather",
+          "wrong action: weather"
+        ],
+        "e-weather-place-and-region": [
+          "finished early: It’s currently 34°F in Springfield, Missouri — that’s about 1°C. Cold enough to need a coat!"
+        ],
+        "e-weather-other-place": [
+          "not a fitting action: look_up"
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-28",
   "fact": "This tool retrieves current and forecasted weather data for a specific location, processes temperature units based on regional settings, and formats a detailed textual report including wind, precipitation, and daily outlooks.",
   "fact_code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
