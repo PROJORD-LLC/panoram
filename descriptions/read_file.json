@@ -42,57 +42,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool reads files from various formats, checks for sensitive content like passwords, displays a preview of the data, and logs the action for security awareness.",
+  "fact": "This tool safely reads and summarizes files by detecting sensitive paths, prompting for confirmation on secrets, and displaying the file's location, row count, headers, and a text preview.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-read_file-0"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 3,
-    "failed": {
-      "check-read_file-0": [
-        "I'm not sure which specific tool you're referring to, but you can check the settings or help menu for details.",
-        "There isn't a single named tool for that exact mix of tasks, but Panoram uses different tools to read files and check for secrets, and another separate tool to display previews of spreadsheets and dat"
-      ]
-    },
-    "answers": [
-      {
-        "question": "Which tool handles reading files, checking for secrets, and displaying previews?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I don't have the exact name of that specific tool from the available facts."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure which specific tool you're referring to, but you can check the settings or help menu for details."
-          },
-          {
-            "right": false,
-            "answer": "There isn't a single named tool for that exact mix of tasks, but Panoram uses different tools to read files and check for secrets, and another separate tool to display previews of spreadsheets and dat"
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Which tool handles reading files, checking for secrets, and displaying previews?",
-        "answer_has": [
-          "read_file"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }

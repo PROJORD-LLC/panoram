@@ -18,54 +18,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "This tool extracts mathematical text from a specific screen region by detecting existing LaTeX or reading the cropped image to convert visual formulas into text.",
+  "fact": "This tool extracts mathematical expressions from a specified screen region by either detecting existing LaTeX text or using an optical reader to convert an image crop into a readable string.",
   "fact_code_sha256": "6dde586d5b2e10160cd94b1ac57063a5de209c9383161366e0ed6ebf86941aa7",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-read_maths-0"
-    ],
-    "runs": 3,
-    "passed": 3,
-    "out_of": 3,
-    "failed": {},
-    "answers": [
-      {
-        "question": "What is the primary function of the maths reader tool?",
-        "said": [
-          {
-            "right": true,
-            "answer": "The tool extracts math formulas from the screen by detecting text or reading images."
-          },
-          {
-            "right": true,
-            "answer": "The maths reader finds formulas on your screen and turns them into text."
-          },
-          {
-            "right": true,
-            "answer": "The primary function is to extract mathematical text, either by detecting existing LaTeX or by reading a cropped image of a formula."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What is the primary function of the maths reader tool?",
-        "answer_has": [
-          "extract",
-          "mathematical text",
-          "LaTeX"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }

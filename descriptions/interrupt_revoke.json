@@ -21,59 +21,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool permanently disables a specific application from triggering wake-up events by updating its configuration and state.",
+  "fact": "This tool permanently disables a specific item by updating its configuration and marking its state as turned off.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
   "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-interrupt_revoke-0"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 3,
-    "failed": {
-      "check-interrupt_revoke-0": [
-        "I'm not sure about the exact steps that tool takes. You can find more details by visiting projord.com/panoram.",
-        "I'm not sure exactly how that tool works, but you can find more details at projord.com/panoram."
-      ]
-    },
-    "answers": [
-      {
-        "question": "How does the tool permanently disable an application from triggering wake-up events?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure about the exact steps that tool takes. You can find more details by visiting projord.com/panoram."
-          },
-          {
-            "right": true,
-            "answer": "Pano disables an app by updating its configuration to stop it from waking the system, but this specific step isn't something you can ask me to do right now since no AI service is connected."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure exactly how that tool works, but you can find more details at projord.com/panoram."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "How does the tool permanently disable an application from triggering wake-up events?",
-        "answer_has": [
-          "revoke",
-          "turned-off",
-          "configuration"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
 }
