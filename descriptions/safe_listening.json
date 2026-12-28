@@ -1,7 +1,7 @@
 {
   "tool": "safe_listening",
   "description": "This function toggles safe listening on or off, returning a confirmation message, while other tools handle music volume and smart home connections.",
-  "use": false,
+  "use": true,
   "sources": [
     {
       "file": "src/agent.rs",
@@ -16,7 +16,41 @@
   "examples_sha256": "659583bc9af7c17d31fd37ae2744d4708005db1731cd671b17b5effab50cab42",
   "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-safe-listening-off",
+      "e-safe-listening-stop-lowering",
+      "e-safe-listening-on"
+    ],
+    "runs": 3,
+    "out_of": 9,
+    "current": 6,
+    "versions": [
+      8
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-safe-listening-stop-lowering": [
+          "not a fitting action: connector_connect",
+          "wrong action: focus_window 198442",
+          "wrong action: focus_window 198442"
+        ]
+      },
+      "version 1": {
+        "e-safe-listening-stop-lowering": [
+          "not a fitting action: play_sound"
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-28",
   "fact": "This tool toggles the safe listening feature and confirms whether the setting is currently enabled or disabled.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
