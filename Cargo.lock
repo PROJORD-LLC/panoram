@@ -4218,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "panoram"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "ab_glyph",
  "anyhow",
