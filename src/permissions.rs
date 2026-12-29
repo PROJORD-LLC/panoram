@@ -21,7 +21,7 @@ pub const PERMISSIONS: &[Permission] = &[
     Permission { id: "can-interrupt", name: "Can interrupt", meaning: "Can get your attention while Pano is asleep: Pano shows it, plays its alert sound and says its name." },
     Permission { id: "speaks", name: "Speaks", meaning: "Has Pano say its own lines." },
     Permission { id: "plays-sounds", name: "Plays sounds", meaning: "Plays sounds from its own files." },
-    Permission { id: "uses-pointer", name: "Uses the mouse", meaning: "Takes the mouse or touch while it's on screen." },
+    Permission { id: "uses-pointer", name: "Responds to clicks", meaning: "Reacts to your clicks and taps inside its own box." },
     Permission { id: "saves", name: "Saves progress", meaning: "Keeps its own saved progress on this computer." },
 ];
 
