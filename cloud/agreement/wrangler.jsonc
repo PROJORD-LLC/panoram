@@ -72,8 +72,8 @@
     // None while every version asked for is live (version 8: live Dec 29, 2026).
     "TRAINING_EARLY_KEYS": "",
     // The day TRAINING_TERMS_VERSION is published; empty skips the check. Set it to the day the
-    // release with that version ships (version 8: Dec 29, 2026; version 9: not yet).
-    "TRAINING_TERMS_PUBLISHED": "",
+    // release with that version ships (version 9: Dec 29, 2026, Panoram 0.5.6).
+    "TRAINING_TERMS_PUBLISHED": "2026-12-29",
     // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
     // then a member's answer to the changed terms (training_voice.rs RENEW; v5: what members say
     // is kept as text, the third fingerprint; v6: and which programs they open, the fifth). Once a release has
