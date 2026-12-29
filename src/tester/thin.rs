@@ -22,9 +22,9 @@ use std::path::Path;
 const CALM_MS: f64 = 45.0;
 /// Around a busy moment, every frame from this long before to this long after is kept.
 const BEFORE_MS: f64 = 500.0;
-const AFTER_MS: f64 = 250.0;
+pub(crate) const AFTER_MS: f64 = 250.0;
 /// Mouse movement this fast (counts per 50 ms, the trainer's unit) makes a moment busy.
-const FAST_MOUSE: f64 = 24.0;
+pub(crate) const FAST_MOUSE: f64 = 24.0;
 
 fn t_of(r: &Value) -> f64 {
     r["t"].as_f64().unwrap_or(0.0)

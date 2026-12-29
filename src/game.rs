@@ -159,6 +159,9 @@ pub struct SubStep {
 pub struct Decision {
     pub steps: Vec<SubStep>,
     pub state: Option<usize>,
+    /// The mouse moves fast in this step: as fast as the Training Program counts a busy moment
+    /// (tester/thin.rs), so play looks again at the next frame.
+    pub fast: bool,
 }
 
 /// A small, fast random source for sampling the mouse bins.
@@ -209,6 +212,28 @@ fn pick(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize {
     best.0
 }
 
+/// One bin for a whole step from its sub-steps' logits (`per` numbers each): each sub-step's
+/// chances at `temperature`, averaged, then one draw (the likeliest at 0), held for every sub-step.
+/// Drawing each 10 ms sub-step on its own shook the view up to 100 times a second; one draw a step
+/// turns about as often as a player does (measured Dec 29, 2026). The trainer scores and trains
+/// with the same choice (projord-ai student.chosen_bins).
+fn pick_step(logits: &[f32], per: usize, temperature: f32, rng: &mut Rng) -> usize {
+    let n = logits.len() / per.max(1);
+    let mut mean = vec![0f32; per];
+    for s in logits.chunks(per).take(n) {
+        let t = if temperature <= 0.0 { 1.0 } else { temperature };
+        let top = s.iter().cloned().fold(f32::MIN, f32::max);
+        let w: Vec<f32> = s.iter().map(|x| ((x - top) / t).exp()).collect();
+        let sum: f32 = w.iter().sum();
+        for (m, x) in mean.iter_mut().zip(&w) {
+            *m += x / sum / n as f32;
+        }
+    }
+    // pick() on log chances is a draw in proportion to the chances themselves at temperature 1.
+    let logs: Vec<f32> = mean.iter().map(|x| x.max(1e-12).ln()).collect();
+    pick(&logs, if temperature <= 0.0 { 0.0 } else { 1.0 }, rng)
+}
+
 /// Names held in one sub-step (index 0 is "nothing"; a name listed twice, like shift, once).
 fn held(v: &[f32], names: &[String]) -> Vec<String> {
     let mut on: Vec<String> = v.iter().zip(names).skip(1).filter(|(x, n)| **x > 0.0 && !n.is_empty()).map(|(_, n)| n.clone()).collect();
@@ -217,9 +242,9 @@ fn held(v: &[f32], names: &[String]) -> Vec<String> {
     on
 }
 
-/// Turns the network's outputs into a decision, and the "last" input for the next step (its
-/// first sub-step, as the trainer builds it).
-fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Result<(Decision, Vec<f32>)> {
+/// Turns the network's outputs into a decision, and each sub-step as a "last" input (what a look
+/// 50 ms later is fed when that sub-step was playing then, as the trainer builds it).
+fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Result<(Decision, Vec<Vec<f32>>)> {
     let get = |name: &str, per: usize| -> Result<&Vec<f32>> {
         let v = out.get(name).ok_or_else(|| anyhow!("the game model has no {name} output"))?;
         if v.len() != m.chunk * per {
@@ -234,37 +259,44 @@ fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Resul
     // one sub-step.
     let k = m.chunk_ms as f32 / m.move_per_ms.max(1.0) / m.scale();
     let mut steps = Vec::with_capacity(m.chunk);
-    let mut last = vec![0f32; LAST_DIM];
+    let mut lasts = Vec::with_capacity(m.chunk);
+    let (xb, yb) = (pick_step(&dx, nx, t, rng), pick_step(&dy, ny, t, rng));
     for j in 0..m.chunk {
         let kv = &keys[j * nk..(j + 1) * nk];
         let bv = &buttons[j * nb..(j + 1) * nb];
-        let xb = pick(&dx[j * nx..(j + 1) * nx], t, rng);
-        let yb = pick(&dy[j * ny..(j + 1) * ny], t, rng);
-        if j == 0 {
-            for (i, x) in kv.iter().enumerate().skip(1) {
-                last[i] = (*x > 0.0) as u8 as f32;
-            }
-            for (i, x) in bv.iter().enumerate().skip(1) {
-                last[nk + i] = (*x > 0.0) as u8 as f32;
-            }
-            last[nk + nb + xb] = 1.0;
-            last[nk + nb + nx + yb] = 1.0;
+        let mut last = vec![0f32; LAST_DIM];
+        for (i, x) in kv.iter().enumerate().skip(1) {
+            last[i] = (*x > 0.0) as u8 as f32;
         }
+        for (i, x) in bv.iter().enumerate().skip(1) {
+            last[nk + i] = (*x > 0.0) as u8 as f32;
+        }
+        last[nk + nb + xb] = 1.0;
+        last[nk + nb + nx + yb] = 1.0;
+        lasts.push(last);
         steps.push(SubStep { keys: held(kv, &m.keys), buttons: held(bv, &m.buttons), dx: m.x_values[xb] * k, dy: m.y_values[yb] * k });
     }
     let state = match out.get("state") {
         Some(v) if !m.states.is_empty() && v.len() == m.states.len() => Some(pick(v, 0.0, rng)),
         _ => None,
     };
-    Ok((Decision { steps, state }, last))
+    let fast = (m.x_values[xb].abs() as f64).max(m.y_values[yb].abs() as f64) >= crate::tester::thin::FAST_MOUSE;
+    Ok((Decision { steps, state, fast }, lasts))
 }
 
 /// The network, run by Panoram's engine.
 pub struct Net {
     pub manifest: Manifest,
     engine: crate::neural::Engine,
-    history: Vec<Vec<f32>>,
-    last: Vec<f32>,
+    /// Earlier frames' rows, with when each was taken (ms): a look reads the newest at or before
+    /// each step_ms back, as the trainer does (student.history), however often play looks.
+    history: std::collections::VecDeque<(f64, Vec<f32>)>,
+    /// Each look's plan as "last" rows per sub-step, from when it was made: a look is fed the
+    /// sub-step that was playing step_ms before it (student.before), a newer plan replacing the
+    /// rest of an older one.
+    plans: std::collections::VecDeque<(f64, Vec<Vec<f32>>)>,
+    /// The clock [`Net::step`] keeps for callers with no time of their own: a step_ms a call.
+    clock: f64,
     said: Option<String>,
     text: Vec<f32>,
     rng: Rng,
@@ -275,7 +307,7 @@ impl Net {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (manifest, graph) = split(&bytes)?;
         let engine = crate::neural::Engine::load(graph)?;
-        Ok(Net { manifest, engine, history: vec![], last: vec![0.0; LAST_DIM], said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded() })
+        Ok(Net { manifest, engine, history: Default::default(), plans: Default::default(), clock: 0.0, said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded() })
     }
 
     pub fn describe(&self) -> String {
@@ -293,37 +325,78 @@ impl Net {
     /// Forgets earlier frames and the last action (a new start, or after a pause).
     pub fn reset(&mut self) {
         self.history.clear();
-        self.last = vec![0.0; LAST_DIM];
+        self.plans.clear();
+        self.clock = 0.0;
     }
 
-    fn run(&mut self, rgb: &[u8], past: &[f32]) -> Result<HashMap<String, Vec<f32>>> {
-        self.engine.run_pictures(&[("frame", rgb)], &[("past", past), ("instruction", &self.text), ("last", &self.last)])
+    fn run(&mut self, rgb: &[u8], past: &[f32], last: &[f32]) -> Result<HashMap<String, Vec<f32>>> {
+        self.engine.run_pictures(&[("frame", rgb)], &[("past", past), ("instruction", &self.text), ("last", last)])
     }
 
-    /// One step from the newest frame (width x height x 3 bytes).
+    /// One step from the newest frame (width x height x 3 bytes), step_ms after the one before.
     pub fn step(&mut self, rgb: &[u8]) -> Result<Decision> {
+        let at = if self.history.is_empty() { 0.0 } else { self.clock + self.manifest.step_ms as f64 };
+        self.step_at(rgb, at)
+    }
+
+    /// One look at the newest frame, taken at `at` (ms, on any clock that only goes forward).
+    pub fn step_at(&mut self, rgb: &[u8], at: f64) -> Result<Decision> {
         let (w, h, frames, row) = (self.manifest.width, self.manifest.height, self.manifest.frames, self.manifest.row);
         if rgb.len() != (w * h * 3) as usize {
             bail!("frame is {} bytes, not {w}x{h}", rgb.len());
         }
+        self.clock = at;
+        let step = self.manifest.step_ms as f64;
         let keep = frames.saturating_sub(1);
         let row_of = |out: &HashMap<String, Vec<f32>>| out.get("row").filter(|r| r.len() == row).cloned().ok_or_else(|| anyhow!("the game model has no row output of {row}"));
         // At the start the first frame stands in for the earlier ones.
         if self.history.is_empty() && keep > 0 {
-            let out = self.run(rgb, &vec![0.0; keep * row])?;
-            self.history = vec![row_of(&out)?; keep];
+            let out = self.run(rgb, &vec![0.0; keep * row], &vec![0.0; LAST_DIM])?;
+            self.history.push_back((at, row_of(&out)?));
         }
-        let past: Vec<f32> = self.history.iter().flatten().copied().collect();
-        let out = self.run(rgb, &past)?;
+        let mut past = Vec::with_capacity(keep * row);
+        for k in (1..=keep).rev() {
+            let back = at - step * k as f64 + 1e-6;
+            let r = self.history.iter().rev().find(|(t, _)| *t <= back).or(self.history.front()).map(|(_, r)| r.clone()).unwrap_or_default();
+            past.extend(r);
+        }
+        let last = earlier_plan(&self.plans, at - step, self.manifest.chunk_ms as f64);
+        let out = self.run(rgb, &past, &last)?;
         if keep > 0 {
-            self.history.remove(0);
-            self.history.push(row_of(&out)?);
+            if self.history.back().is_some_and(|(t, _)| *t >= at) {
+                self.history.pop_back();
+            }
+            self.history.push_back((at, row_of(&out)?));
+            // The newest row at or before the oldest look back stays; older ones go.
+            let oldest = at - step * keep as f64;
+            while self.history.len() > 1 && self.history[1].0 <= oldest {
+                self.history.pop_front();
+            }
         }
-        let (d, last) = decide(&self.manifest, &out, &mut self.rng)?;
-        self.last = last;
+        let (d, lasts) = decide(&self.manifest, &out, &mut self.rng)?;
+        self.plans.push_back((at, lasts));
+        while self.plans.len() > 1 && self.plans[1].0 <= at - step {
+            self.plans.pop_front();
+        }
         Ok(d)
     }
 }
+
+/// The "last" row for a look whose time minus step_ms is `at`: the sub-step of the newest plan made
+/// at or before `at` that was playing then; zeros when no plan is that old (play just started).
+fn earlier_plan(plans: &std::collections::VecDeque<(f64, Vec<Vec<f32>>)>, at: f64, chunk_ms: f64) -> Vec<f32> {
+    match plans.iter().rev().find(|(t, _)| *t <= at + 1e-6) {
+        Some((t, rows)) if !rows.is_empty() => {
+            let j = (((at - t) / chunk_ms.max(1.0)).floor().max(0.0) as usize).min(rows.len() - 1);
+            rows[j].clone()
+        }
+        _ => vec![0.0; LAST_DIM],
+    }
+}
+
+/// The most looks a second play takes (the screen stream's rate): the trainer's looks are never
+/// closer than this either (projord-ai convert.LOOK_MIN_MS).
+const LOOKS_A_SECOND: u32 = 120;
 
 /// The kind of network the gap filler is.
 pub const FILLER_ARCH: u32 = 5;
@@ -695,6 +768,21 @@ mod imp {
     }
 
     impl Held {
+        /// Whether a look starts a busy moment: its plan changes what's held now, or what's held
+        /// changes from one sub-step to the next (tester/thin.rs's busy step, for the model's play).
+        fn changes(&self, d: &Decision) -> bool {
+            let as_set = |v: &[String]| v.iter().cloned().collect::<HashSet<String>>();
+            let mut before = (self.keys.clone(), self.buttons.clone());
+            for s in &d.steps {
+                let now = (as_set(&s.keys), as_set(&s.buttons));
+                if now != before {
+                    return true;
+                }
+                before = now;
+            }
+            false
+        }
+
         fn apply(&mut self, enigo: &mut Enigo, keys: &[String], buttons: &[String]) {
             let mut want: HashSet<String> = keys.iter().filter(|k| key(k).is_some()).cloned().collect();
             crate::skill::drop_window_shortcuts(&mut want);
@@ -877,6 +965,14 @@ mod imp {
         }
     }
 
+    /// Plays the model here. It looks at the screen every step_ms while play is calm, and at every
+    /// new frame while it's busy (owner, Dec 29, 2026: more pictures where play is busy): from a
+    /// look that changes what's held, presses something or moves the mouse fast, until AFTER_MS
+    /// after the last such look, as the Training Program keeps every frame around busy moments
+    /// (tester/thin.rs) and the trainer learns a look at each. Each look's plan replaces the rest
+    /// of the one before. Looks are never closer than twice the time one takes, so a slow
+    /// computer looks less often, never falls behind. Between looks, each new frame runs the gap
+    /// filler once.
     pub fn run(net: &mut Net, mut filler: Option<&mut Filler>, secs: Option<f64>, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
         if !crate::input_gate::allowed() {
             bail!("the keyboard and mouse aren't used under tests");
@@ -884,15 +980,16 @@ mod imp {
         let m = net.manifest.clone();
         let mut enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
         let mut held = Held::default();
-        let mut grabber = crate::recorder::Grabber::at(120);
+        let mut grabber = crate::recorder::Grabber::at(LOOKS_A_SECOND);
         let step = Duration::from_millis(m.step_ms.clamp(10, 250));
         let sub = Duration::from_millis(m.chunk_ms.clamp(1, 250));
+        let after = Duration::from_secs_f64(crate::tester::thin::AFTER_MS / 1000.0);
         let started = Instant::now();
         let end = secs.map(|s| started + Duration::from_secs_f64(s));
         let (mut steps, mut slow) = (0u64, 0u64);
         let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
         let mut watch = Watch::new(secs.is_none());
-        let mut next = Instant::now();
+        let mut busy_until = Instant::now();
         ui.status("Playing · stop me anytime");
         let why = loop {
             if cancel.load(Ordering::Relaxed) {
@@ -915,8 +1012,8 @@ mod imp {
                 if !grabber.wait(Duration::from_millis(200)) {
                     std::thread::sleep(Duration::from_millis(50));
                 }
+                grabber.skip();
                 net.reset();
-                next = Instant::now();
                 continue;
             };
             watch.playing(ui);
@@ -929,49 +1026,68 @@ mod imp {
             if let Some(why) = watch.frame(&rgb) {
                 break why;
             }
-            let d = match net.step(&rgb) {
+            let began = Instant::now();
+            let d = match net.step_at(&rgb, started.elapsed().as_secs_f64() * 1000.0) {
                 Ok(d) => d,
                 Err(e) => break Why::Failed(format!("{e:#}")),
             };
+            let gap = (began.elapsed() * 2).max(Duration::from_millis(1));
             steps += 1;
             match watch.screen(&d, &m) {
                 Screen::Back(why) => break why,
                 Screen::Wait => {
                     held.release(&mut enigo);
-                    next = (next + step).max(Instant::now());
-                    until(next, cancel);
+                    until(began + step, cancel);
+                    grabber.skip();
                     continue;
                 }
                 Screen::Play => {}
             }
-            // The chunk's movement as pixels a millisecond. Without the gap filler the mouse moves
-            // at the chunk's even speed: recordings log movement about once per video frame, so the
+            if d.fast || held.changes(&d) {
+                busy_until = Instant::now() + after;
+            }
+            // The plan's movement as pixels a millisecond. Without the gap filler the mouse moves
+            // at the plan's even speed: recordings log movement about once per video frame, so the
             // sub-steps come in bursts that would look jerky if sent as they are.
             let ms = m.chunk_ms.max(1) as f32;
             let plan: Vec<(f32, f32)> = d.steps.iter().map(|s| (s.dx / ms, s.dy / ms)).collect();
             let n = plan.len().max(1) as f32;
             let even = (plan.iter().map(|p| p.0).sum::<f32>() / n, plan.iter().map(|p| p.1).sum::<f32>() / n);
-            let began = next;
             let mut speed = even;
-            // Each sub-step at its own tick; in between, each new frame the screen draws runs the
-            // gap filler, which sets the speed until the next one.
-            'chunk: for (j, s) in d.steps.iter().enumerate() {
+            // Each sub-step at its own tick, then the step's end. In between, each new frame is
+            // taken once: while busy (and a look's twice its time since) it ends the plan for the
+            // next look; otherwise it runs the gap filler, which sets the speed until the next.
+            let mut look_again = false;
+            'plan: for j in 0..=d.steps.len() {
                 let tick = began + sub * j as u32;
-                while let Some(f) = filler.as_deref_mut() {
+                loop {
                     let now = Instant::now();
                     if now >= tick || cancel.load(Ordering::Relaxed) || !grabber.wait(tick - now) {
                         break;
                     }
-                    let since_step = began.elapsed().as_secs_f32() * 1000.0;
-                    let since_move = mover.at.elapsed().as_secs_f32() * 1000.0;
-                    if let Ok(v) = f.speed(&plan, since_step, since_move, &mover.recent, &[]) {
-                        mover.go(speed, ms * 2.0, &mut enigo);
-                        speed = v;
+                    if Instant::now() < busy_until && began.elapsed() >= gap {
+                        look_again = true;
+                        break 'plan;
+                    }
+                    grabber.skip();
+                    if let Some(f) = filler.as_deref_mut() {
+                        let since_step = began.elapsed().as_secs_f32() * 1000.0;
+                        let since_move = mover.at.elapsed().as_secs_f32() * 1000.0;
+                        if let Ok(v) = f.speed(&plan, since_step, since_move, &mover.recent, &[]) {
+                            mover.go(speed, ms * 2.0, &mut enigo);
+                            speed = v;
+                        }
                     }
                 }
                 if !until(tick, cancel) {
-                    break 'chunk;
+                    break 'plan;
                 }
+                // With no screen stream (Linux copies each frame), busy play looks again at a tick.
+                if j > 0 && !grabber.streaming() && Instant::now() < busy_until && began.elapsed() >= gap {
+                    look_again = true;
+                    break 'plan;
+                }
+                let Some(s) = d.steps.get(j) else { break };
                 held.apply(&mut enigo, &s.keys, &s.buttons);
                 mover.go(speed, ms * 2.0, &mut enigo);
                 if let Some(f) = filler.as_deref_mut() {
@@ -979,12 +1095,8 @@ mod imp {
                     speed = f.speed(&plan, since_step, 0.0, &mover.recent, &[]).unwrap_or(even);
                 }
             }
-            next += step;
-            if Instant::now() > next {
+            if !look_again && began.elapsed() > step + sub {
                 slow += 1;
-                next = Instant::now();
-            } else {
-                until(next, cancel);
             }
         };
         held.release(&mut enigo);
@@ -1181,7 +1293,7 @@ mod imp {
         use super::*;
 
         fn decision(state: usize) -> Decision {
-            Decision { steps: vec![], state: Some(state) }
+            Decision { steps: vec![], state: Some(state), fast: false }
         }
 
         fn states() -> Manifest {
@@ -1320,7 +1432,8 @@ mod tests {
         let mut dy = vec![0f32; c * 17];
         dy[8] = 9.0; // no up/down
         let out: HashMap<String, Vec<f32>> = [("keys", keys), ("buttons", buttons), ("dx", dx), ("dy", dy), ("state", vec![0.1, 2.0])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        let (d, last) = decide(&m, &out, &mut Rng(7)).unwrap();
+        let (d, lasts) = decide(&m, &out, &mut Rng(7)).unwrap();
+        let last = &lasts[0];
         assert_eq!(d.steps.len(), 5);
         assert_eq!(d.steps[0].keys, vec!["shift".to_string(), "w".to_string()]);
         assert_eq!(d.steps[1].keys, vec!["shift".to_string()]);
@@ -1334,6 +1447,39 @@ mod tests {
         assert_eq!(last[20 + 4 + 14], 1.0, "the left/right bin of sub-step 0");
         assert_eq!(last[20 + 4 + 23 + 8], 1.0, "the up/down bin of sub-step 0");
         assert_eq!(last.iter().sum::<f32>(), 5.0);
+    }
+
+    /// A look is fed the sub-step its plans were playing 50 ms before it, a newer plan replacing
+    /// the rest of an older one (the trainer's student.before): look 0 at 0 ms, look 1 at 30 ms;
+    /// a look at 70 ms gets look 0's third sub-step (20 ms), one at 90 ms look 1's first.
+    #[test]
+    fn a_look_gets_the_sub_step_playing_50_ms_before_it() {
+        let row = |i: usize| { let mut v = vec![0f32; LAST_DIM]; v[i] = 1.0; v };
+        let plans: std::collections::VecDeque<(f64, Vec<Vec<f32>>)> =
+            [(0.0, (0..5).map(row).collect()), (30.0, (10..15).map(row).collect())].into_iter().collect();
+        assert_eq!(earlier_plan(&plans, 70.0 - 50.0, 10.0), row(2));
+        assert_eq!(earlier_plan(&plans, 90.0 - 50.0, 10.0), row(11));
+        assert_eq!(earlier_plan(&plans, 10.0 - 50.0, 10.0), vec![0f32; LAST_DIM], "nothing 50 ms back yet");
+    }
+
+    /// One mouse draw a step, held for all its sub-steps (measured Dec 29, 2026: a draw per 10 ms
+    /// sub-step shook the view about 13 times a second against a player's 1).
+    #[test]
+    fn the_mouse_is_drawn_once_a_step() {
+        let mut m = manifest();
+        m.temperature = Some(1.0);
+        let c = m.chunk;
+        let out: HashMap<String, Vec<f32>> = [("keys", vec![-1f32; c * 20]), ("buttons", vec![-1f32; c * 4]), ("dx", vec![0f32; c * 23]),
+            ("dy", vec![0f32; c * 17]), ("state", vec![0.1, 2.0])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let mut rng = Rng(11);
+        let mut differ = 0;
+        for _ in 0..50 {
+            let (d, _) = decide(&m, &out, &mut rng).unwrap();
+            assert!(d.steps.iter().all(|s| s.dx == d.steps[0].dx && s.dy == d.steps[0].dy), "every sub-step moves alike");
+            let (e, _) = decide(&m, &out, &mut rng).unwrap();
+            differ += (e.steps[0].dx != d.steps[0].dx) as u32;
+        }
+        assert!(differ > 25, "still a draw: even chances give different steps ({differ} of 50)");
     }
 
     #[test]

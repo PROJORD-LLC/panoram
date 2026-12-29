@@ -736,6 +736,15 @@ mod imp {
             }
         }
 
+        /// Lets go of the frame `wait` received without taking it, so the next `wait` waits for
+        /// the one after (a caller that only needs to know a frame came).
+        pub fn skip(&mut self) {
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Some(s) = self.stream.as_mut() {
+                s.pending = None;
+            }
+        }
+
         /// The last grab's picture was new: not the same one as before.
         pub fn fresh(&self) -> bool {
             self.fresh
