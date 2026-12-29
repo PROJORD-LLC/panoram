@@ -360,7 +360,7 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   // send screen recordings as before; conversation recordings come only from members on version 5
   // or later (version 6 adds launch events, which are in meta.json and need nothing here; version 7 changes no recording; version 8 adds signals and pause clips).
   {
-    assert.equal(TERMS_VERSION, 8);
+    assert.equal(TERMS_VERSION, 9);
     assert.equal(KEEP_FROM, 4);
     assert.equal(CONVERSATIONS_FROM, 5);
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 4 }), nowMs), "a version 4 receipt");
@@ -368,7 +368,8 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 6 }), nowMs), "a version 6 receipt");
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 7 }), nowMs), "a version 7 receipt");
     assert.ok(await joiningReceiptOk(receipt({ terms_version: 8 }), nowMs), "a version 8 receipt");
-    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 9 }), nowMs)), "newer than current");
+    assert.ok(await joiningReceiptOk(receipt({ terms_version: 9 }), nowMs), "a version 9 receipt");
+    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 10 }), nowMs)), "newer than current");
     const joinAs = (terms, agreement, ip) =>
       worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms, agreement }), headers: { "cf-connecting-ip": ip } }), { cf: { country: "US" } }), env);
     const copy4 = "00000000-0000-4000-8000-0000000004a1";

@@ -432,11 +432,11 @@ console.log("ok");
       TRAINING_TERMS_ACCEPTED_FROM: deployed("TRAINING_TERMS_ACCEPTED_FROM"),
       TRAINING_TERMS_PUBLISHED: deployed("TRAINING_TERMS_PUBLISHED"),
     };
-    assert.equal(tenv.TRAINING_TERMS_VERSION, "8");
+    assert.equal(tenv.TRAINING_TERMS_VERSION, "9");
     assert.equal(tenv.TRAINING_TERMS_ACCEPTED_FROM, "4");
     assert.equal(acceptedFrom({ kind: "training" }, tenv), 4);
-    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "" }), 8, "unset: only the current");
-    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "9" }), 8, "above the current: only the current");
+    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "" }), 9, "unset: only the current");
+    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "10" }), 9, "above the current: only the current");
     // Panoram's terms: copies asking for versions 4 to 6 all get receipts.
     const penv = { TERMS_VERSION: deployed("TERMS_VERSION"), TERMS_ACCEPTED_FROM: deployed("TERMS_ACCEPTED_FROM") };
     assert.equal(penv.TERMS_VERSION, "6");
@@ -539,13 +539,13 @@ console.log("ok");
     assert.equal(res.status, 409);
     assert.equal((await res.json()).error, "outdated");
     assert.equal((await keptOf(v3)).status, "outdated");
-    assert.equal((await send(await joining(9, V3))).status, 422);
+    assert.equal((await send(await joining(10, V3))).status, 422);
     // The current version said before it was published: refused; version 4 isn't held to its date.
-    // Not set until the version's release (version 8): no date to be held to yet.
-    assert.equal(clockProblem({ kind: "training", terms_version: 8, said_at_ms: 1 }, { ...tenv, TRAINING_TERMS_PUBLISHED: "" }, Date.now()), null);
+    // Not set until the version's release (version 9): no date to be held to yet.
+    assert.equal(clockProblem({ kind: "training", terms_version: 9, said_at_ms: 1 }, { ...tenv, TRAINING_TERMS_PUBLISHED: "" }, Date.now()), null);
     tenv.TRAINING_TERMS_PUBLISHED = "2026-12-24";
     const before = Date.parse(tenv.TRAINING_TERMS_PUBLISHED) - 3 * SKEW_MS;
-    assert.equal(clockProblem({ kind: "training", terms_version: 8, said_at_ms: before }, tenv, Date.now()), "said before these terms were published");
+    assert.equal(clockProblem({ kind: "training", terms_version: 9, said_at_ms: before }, tenv, Date.now()), "said before these terms were published");
     assert.equal(clockProblem({ kind: "training", terms_version: 4, said_at_ms: before }, tenv, Date.now()), null);
 
     // Each version's own page (training-terms/v6) is read first; without one, the plain address.
