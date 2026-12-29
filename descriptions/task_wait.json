@@ -24,5 +24,55 @@
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-task_wait-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-task_wait-0": [
+        "I'm not sure about that specific tool because I don't see any code block in your message. You can find details about my capabilities in the Panoram app.",
+        "I don't know what the last code block refers to, so I'm not sure. You might find that information in the app's settings or by checking the Projord website.",
+        "I'm not sure about that specific tool, but I can tell you that Pano generally monitors task status to tell you if something has finished, stopped, or been released."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the tool described in the last code block monitor and report on?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific tool because I don't see any code block in your message. You can find details about my capabilities in the Panoram app."
+          },
+          {
+            "right": false,
+            "answer": "I don't know what the last code block refers to, so I'm not sure. You might find that information in the app's settings or by checking the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific tool, but I can tell you that Pano generally monitors task status to tell you if something has finished, stopped, or been released."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the tool described in the last code block monitor and report on?",
+        "answer_has": [
+          "task state",
+          "ended",
+          "released resources"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

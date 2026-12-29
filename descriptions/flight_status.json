@@ -1,7 +1,7 @@
 {
   "tool": "flight_status",
-  "description": "This tool checks a flight's status by validating the input, contacting an external API, and then formatting a human-readable report with departure times, arrival details, or live position data if available.",
-  "use": false,
+  "description": "This tool checks a flight's status using an airport code or flight number, then displays a summary of departure, arrival, and live tracking details if available.",
+  "use": true,
   "sources": [
     {
       "file": "src/agent.rs",
@@ -19,9 +19,46 @@
   "code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",
   "behaviour_sha256": "13d5272bd309ba1938ae3bd5535434744b1be69ca3ffe440df6c204f80f7ebe6",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
+  "own_instruction_sha256": "06a7a18509991fa75b4d8267e88575dd5f6c35430e649e7bbe4fae018952d77f",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "e-flight-status-by-number",
+      "e-flight-status-by-route"
+    ],
+    "runs": 3,
+    "out_of": 6,
+    "current": 3,
+    "versions": [
+      3
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "e-flight-status-by-number": [
+          "wrong action: flight_status",
+          "wrong action: flight_status"
+        ],
+        "e-flight-status-by-route": [
+          "not a fitting action: look_up"
+        ]
+      },
+      "version 1": {
+        "e-flight-status-by-number": [
+          "wrong action: flight_status",
+          "wrong action: flight_status",
+          "wrong action: flight_status"
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": true
+  },
   "made": "2026-12-28",
   "fact": "This tool retrieves and formats real-time flight status details, including departure and arrival information, current position, and alerts for missing data or account issues.",
   "fact_code_sha256": "0ddee7d0b8d79afbfbbba73d1f9fc6b932f74085366e352c5668e03412e51d5c",

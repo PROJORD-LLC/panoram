@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool launches a game if available, either playing it immediately or scheduling an AI model to take over, while checking for anti-cheat restrictions and validating the target application.",
+  "description": "This tool launches a game model to play the active window automatically, either for a set time or until manual intervention, while verifying the game is available and authorized.",
   "use": false,
   "sources": [
     {
@@ -32,21 +32,21 @@
       "start": "fn for_front("
     },
     {
-      "file": "src/model_update.rs",
+      "file": "src/updates.rs",
       "start": "fn want_game("
     }
   ],
-  "code_sha256": "f50198d2c94fa1b73d2cbeba39a95b6e9a21d2cf4be9a00c49a7e028e83bfc10",
-  "behaviour_sha256": "784ca62004913e4d7fdb30997d79f37bda786487eff41a3e6f3d3b61eb48a889",
+  "code_sha256": "bb12dc22b4ba120eaa116e49e2e5c54dd7808d899713ca51df3baf338a176924",
+  "behaviour_sha256": "d4c957f09d6cd82e37bb9ccbb4fb2a3d2e3d9f858d5f5a5b36ff02805e7853d0",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
+  "own_instruction_sha256": "cb747ea0bd12299b09da9d02b239def5140a353d8b05938b2c7fc193586a87f0",
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-28",
-  "fact": "The tool initiates automatic gameplay by launching the game model, capturing the resulting screen state, and managing the status of the AI model when it is unavailable or downloading.",
-  "fact_code_sha256": "f50198d2c94fa1b73d2cbeba39a95b6e9a21d2cf4be9a00c49a7e028e83bfc10",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
+  "fact": "This tool initiates automated gameplay by launching a learned model to interact with the active window, optionally running for a set duration or until manually stopped, and captures the resulting screen state for feedback.",
+  "fact_code_sha256": "bb12dc22b4ba120eaa116e49e2e5c54dd7808d899713ca51df3baf338a176924",
+  "fact_examples_sha256": "9341c58d07bad933c584eba3f0bf39614c3c49bf66574d6d143b5040f77f93cf",
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_approved": false,
   "fact_rejected": false
 }

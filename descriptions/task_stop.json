@@ -24,5 +24,54 @@
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-task_stop-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-task_stop-0": [
+        "When you use the STOP_TOOL action, Pano immediately stops whatever task it's currently doing. It will also pause its voice output right where it is speaking.",
+        "When you use the STOP_TOOL action, Pano stops its current task and wakes up so it can listen to your next request."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What happens when I use the STOP_TOOL action?",
+        "said": [
+          {
+            "right": false,
+            "answer": "When you use the STOP_TOOL action, Pano immediately stops whatever task it's currently doing. It will also pause its voice output right where it is speaking."
+          },
+          {
+            "right": true,
+            "answer": "That action stops what I'm doing and wakes me back up, but I don't know the exact name of it. You can just say stop to do the same thing."
+          },
+          {
+            "right": false,
+            "answer": "When you use the STOP_TOOL action, Pano stops its current task and wakes up so it can listen to your next request."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What happens when I use the STOP_TOOL action?",
+        "answer_has": [
+          "halts",
+          "cancellation flag",
+          "wake up"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
