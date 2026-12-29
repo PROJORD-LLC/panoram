@@ -293,7 +293,8 @@ mod tests {
         assert_eq!(m.labels("terms").unwrap(), ["repeat", "ask", "none"]);
         assert_eq!(m.labels("training").unwrap(), ["decline", "ask", "none"]);
         let mut lines = 0;
-        for file in ["tests/models/understand/dev.jsonl", "tests/models/understand/gate.jsonl"] {
+        // The gate set is held out, so it's read from projord-ai beside this checkout when there.
+        for file in ["tests/models/understand/dev.jsonl", "../projord-ai/training/setup/data/sorter/gate.jsonl"] {
             let Ok(text) = std::fs::read_to_string(file) else { continue };
             for r in text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()) {
                 let t = r["text"].as_str().unwrap();
@@ -348,14 +349,18 @@ mod tests {
         meant(step, text, rules).unwrap_or("none")
     }
 
-    /// The gate (projord-ai/training/understand/data/gate.jsonl, or the file PANORAM_UNDERSTAND_GATE names,
-    /// such as data/dev.jsonl) scored as Panoram uses it: set phrases alone, then with the model
-    /// behind them.
+    /// The gate, held out and so kept out of this public repo (projord-ai's
+    /// training/setup/data/sorter/gate.jsonl beside this checkout, or the file PANORAM_UNDERSTAND_GATE
+    /// names, such as tests/models/understand/dev.jsonl), scored as Panoram uses it: set phrases alone,
+    /// then with the model behind them.
     #[test]
     #[ignore]
     fn gate() {
-        let path = std::env::var("PANORAM_UNDERSTAND_GATE").unwrap_or_else(|_| "tests/models/understand/gate.jsonl".into());
-        let text = std::fs::read_to_string(path).unwrap();
+        let path = std::env::var("PANORAM_UNDERSTAND_GATE").unwrap_or_else(|_| "../projord-ai/training/setup/data/sorter/gate.jsonl".into());
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            println!("no gate set at {path}: it lives in projord-ai, kept out of this public repo");
+            return;
+        };
         let rows: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
         for model_on in [false, true] {
             let mut right = 0;

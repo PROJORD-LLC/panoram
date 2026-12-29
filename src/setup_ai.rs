@@ -595,14 +595,19 @@ mod tests {
         println!("dev name lines, as Panoram runs it: {:.1}% right ({right} of {n})", 100.0 * right as f64 / n.max(1) as f64);
     }
 
-    /// The eval set's name lines (tests/models/setup/eval.jsonl), never trained on: the set
+    /// The eval set's name lines, never trained on, so kept out of this public repo: projord-ai's
+    /// training/setup/eval.jsonl beside this checkout, or the file `PANORAM_SETUP_EVAL` names. The set
     /// phrases, then the setup model. `PANORAM_EVAL_SHOW=1` lists misses.
     ///
     /// `cargo test --profile quick setup_ai::tests::eval -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn eval() {
-        let text = std::fs::read_to_string("tests/models/setup/eval.jsonl").unwrap();
+        let path = std::env::var("PANORAM_SETUP_EVAL").unwrap_or_else(|_| "../projord-ai/training/setup/eval.jsonl".into());
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            println!("no eval set at {path}: it lives in projord-ai, kept out of this public repo");
+            return;
+        };
         let rows: Vec<(Step, Value)> = text
             .lines()
             .filter(|l| !l.trim().is_empty())

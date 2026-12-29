@@ -1,22 +1,18 @@
 /target
 *.part
-cloud/tester/.wrangler
-cloud/agreement/.wrangler
+.wrangler/
 
 __pycache__/
 
-# Supabase CLI working files
 supabase/.temp
-
-# Claude Code personal settings
 .claude/settings.local.json
 
-# Local worker secrets (wrangler dev)
+# Local secrets for running a Worker
 .dev.vars
 
-# eval_served.py results and saved requests (projord-ai repo, cloud/projord-model/COST.md)
+# Local results
 /eval/
 
-# Private: Panoram's docs and agents' guide live in PROJORD-LLC/panoram-docs, cloned at docs/.
+# Local-only folders
 /docs/
 /CLAUDE.md
