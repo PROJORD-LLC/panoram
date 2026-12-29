@@ -40,7 +40,7 @@ const SYNC_EVERY: Duration = Duration::from_secs(300);
 /// (tone.rs `send`, `from_account`), with the same checks.
 /// `ai` is which AI Pano uses (own_ai.rs `account_value`: projord, anthropic, openai, google,
 /// openrouter or local); a key or a local model's address never leaves the computer.
-pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name", "home_place", "ai"];
+pub const KEYS: &[&str] = &["speak_replies", "language", "voice", "safe_listening", "pano_name", "home_place", "ai"];
 
 /// Setting → value, as JSON.
 pub type Values = BTreeMap<String, Value>;
@@ -100,7 +100,6 @@ fn save(k: &Kept) {
 pub fn local(cfg: &crate::config::Config) -> Values {
     let mut v = Values::new();
     v.insert("speak_replies".into(), json!(cfg.speak_replies));
-    v.insert("takeover".into(), json!(!cfg.no_takeover));
     v.insert("language".into(), json!(cfg.language));
     v.insert("voice".into(), json!(cfg.voice));
     v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
@@ -321,9 +320,9 @@ mod tests {
 
     #[test]
     fn a_change_here_waits_with_its_time() {
-        let mut k = Kept { seen: vals(&[("takeover", json!(true))]), ..Kept::default() };
-        assert!(observe(&mut k, &vals(&[("takeover", json!(false))]), &[], 700));
-        assert_eq!(k.pending["takeover"], Pending { value: json!(false), at: 700 });
+        let mut k = Kept { seen: vals(&[("safe_listening", json!(true))]), ..Kept::default() };
+        assert!(observe(&mut k, &vals(&[("safe_listening", json!(false))]), &[], 700));
+        assert_eq!(k.pending["safe_listening"], Pending { value: json!(false), at: 700 });
     }
 
     #[test]
@@ -352,12 +351,12 @@ mod tests {
 
     #[test]
     fn signing_in_sends_every_value_once_without_overruling_the_account() {
-        let mut k = Kept { seen: vals(&[("speak_replies", json!(false)), ("takeover", json!(true))]), ..Kept::default() };
+        let mut k = Kept { seen: vals(&[("speak_replies", json!(false)), ("safe_listening", json!(true))]), ..Kept::default() };
         // Changed while signed out.
         k.pending.insert("speak_replies".into(), Pending { value: json!(false), at: 50 });
         begin_account(&mut k, "a");
         assert_eq!(k.pending["speak_replies"].at, 50, "a change made here keeps its time");
-        assert_eq!(k.pending["takeover"].at, 0, "the rest is older than anything the account has");
+        assert_eq!(k.pending["safe_listening"].at, 0, "the rest is older than anything the account has");
         // The same account again: nothing more.
         k.pending.clear();
         begin_account(&mut k, "a");

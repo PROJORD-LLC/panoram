@@ -159,7 +159,6 @@ No model is loaded at {}. Load one in your model server, then try again.	No hay 
 Help make Panoram better at your games and apps.	Ayuda a que Panoram mejore con tus juegos y apps.
 You're a member. Thank you for helping!	Eres miembro. ¡Gracias por ayudar!
 Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Lee en voz alta las respuestas y preguntas de Panoram. Siempre aparecen también como texto. También puedes pedirle a Pano que las active o las desactive.
-Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Pulsa una tecla o haz clic mientras Panoram está haciendo algo y se detiene, para que puedas tomar el control. Panoram sigue encendido y continúa cuando se lo pidas. Mover el ratón, desplazarte, pulsar solo Mayús/Ctrl/Alt y las teclas de volumen no cuentan.
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Lo que Panoram oyó y si cada orden funcionó. Nunca capturas de pantalla, audio ni tu clave de API.
 Helps us find where commands fail.	Nos ayuda a encontrar dónde fallan las órdenes.
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	Si algo ha ido mal, envíanos lo que pasó: el registro de esta sesión, con lo que Panoram oyó, lo que hizo y los nombres de las ventanas en las que trabajó. Nunca capturas de pantalla, audio ni tu clave de API.
@@ -265,8 +264,6 @@ Advanced settings:	Ajustes avanzados:
 I can list the other models if you'd like to change one.	Si quieres cambiar alguno, puedo decirte los otros modelos.
 You can also switch to {}.	También puedes cambiar a {}.
 Spoken replies are {}.	Leer las respuestas en voz alta está {}.
-On: pressing a key or clicking stops what I'm doing, so you can take over.	Activado: si pulsas una tecla o haces clic, paro lo que estoy haciendo para que puedas tomar el control.
-Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	Desactivado: seguiré aunque uses el teclado o el ratón. Aun así, puedes decirme que pare cuando quieras.
 Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	Compartir datos de uso está activado: lo que oí y si cada orden funcionó. Nunca capturas de pantalla, audio ni tu clave.
 Sharing usage data is off.	Compartir datos de uso está desactivado.
 On: I'll start when you sign in to your computer.	Activado: me pondré en marcha cuando inicies sesión en tu ordenador.

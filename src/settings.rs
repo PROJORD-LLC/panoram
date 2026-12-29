@@ -12,7 +12,6 @@ use std::sync::Mutex;
 #[derive(Clone, Default)]
 struct View {
     speak_replies: bool,
-    takeover: bool,
     start_with_computer: bool,
 }
 
@@ -20,7 +19,7 @@ static VIEW: Mutex<Option<View>> = Mutex::new(None);
 
 /// Called by the window whenever the settings change.
 pub fn publish(cfg: &Config) {
-    let view = View { speak_replies: cfg.speak_replies, takeover: !cfg.no_takeover, start_with_computer: !cfg.autostart_off };
+    let view = View { speak_replies: cfg.speak_replies, start_with_computer: !cfg.autostart_off };
     if let Ok(mut v) = VIEW.lock() {
         *v = Some(view);
     }
@@ -34,7 +33,6 @@ fn view() -> View {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Change {
     SpeakReplies(bool),
-    Takeover(bool),
     ShareUsage(bool),
     /// Start Panoram when the computer starts (autostart.rs).
     StartWithComputer(bool),
@@ -141,13 +139,11 @@ pub fn list() -> String {
     format!(
         "Your settings:\n\
          \u{2022} Spoken replies: {}\n\
-         \u{2022} Stop when you use the keyboard or mouse: {}\n\
          \u{2022} Start with your computer: {}\n\
          \u{2022} AI service: {}\n\
          \u{2022} Training Program: {training}\n\
          You can change any of these just by asking. Which models I use is in the advanced settings.",
         on_off(v.speak_replies),
-        on_off(v.takeover),
         on_off(v.start_with_computer),
         service(),
     )
@@ -195,8 +191,6 @@ pub fn change(text: &str) -> Option<Change> {
         "spoken replies" | "speak replies" | "speaking replies" | "voice replies" | "voice" | "speech" => {
             Some(Change::SpeakReplies(on))
         }
-        "stop when i use the keyboard or mouse" | "stop when i use the keyboard" | "stop when i use the mouse"
-        | "taking over" | "take over" | "takeover" => Some(Change::Takeover(on)),
         "share usage data" | "sharing usage data" | "usage data" | "usage sharing" | "share usage data with projord" => {
             Some(Change::ShareUsage(on))
         }
@@ -210,8 +204,6 @@ pub fn change(text: &str) -> Option<Change> {
 pub fn ask(c: Change) -> (String, bool) {
     let said = match &c {
         Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(*on)),
-        Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
-        Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.".to_string(),
         // Usage data is part of the Training Program since Dec 23, 2026: joining is its switch.
         Change::ShareUsage(on) => return (usage_line(*on, crate::tester::joined()), false),
         Change::StartWithComputer(true) => "On: I'll start when you sign in to your computer.".to_string(),
@@ -244,10 +236,6 @@ pub fn apply(cfg: &mut Config, c: &Change) -> bool {
         Change::SpeakReplies(on) => {
             crate::voice::set_enabled(on);
             cfg.speak_replies = on;
-        }
-        Change::Takeover(on) => {
-            crate::takeover::set_enabled(on);
-            cfg.no_takeover = !on;
         }
         // Never queued: usage data is part of the Training Program (see `ask`).
         Change::ShareUsage(_) => {}
@@ -313,7 +301,8 @@ mod tests {
         assert_eq!(change("Start with my computer."), Some(Change::StartWithComputer(true)));
         assert_eq!(change("Pano, start automatically"), Some(Change::StartWithComputer(true)));
         assert_eq!(change("Start my computer"), None);
-        assert_eq!(change("Turn off taking over."), Some(Change::Takeover(false)));
+        // Stopping when you take over is always on (Dec 29, 2026): not a setting.
+        assert_eq!(change("Turn off taking over."), None);
         assert_eq!(change("Turn off dark mode."), None);
         assert_eq!(change("Use Chrome."), None);
         assert_eq!(change("Use OpenAI instead."), None);

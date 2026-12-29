@@ -159,7 +159,6 @@ No model is loaded at {}. Load one in your model server, then try again.	{} प�
 Help make Panoram better at your games and apps.	Panoram को अपने गेम्स और ऐप्स में और बेहतर बनाने में मदद करें।
 You're a member. Thank you for helping!	आप सदस्य हैं। मदद के लिए शुक्रिया!
 Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Panoram के जवाब और सवाल बोलकर सुनाएँ। वे हमेशा टेक्स्ट में भी दिखते हैं। आप Pano से इन्हें चालू या बंद करने को भी कह सकते हैं।
-Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	जब Panoram कुछ कर रहा हो, तब कोई बटन दबाएँ या क्लिक करें, तो वह रुक जाता है, ताकि आप कंट्रोल ले सकें। Panoram चालू रहता है, और आपके कहने पर आगे बढ़ता है। माउस हिलाना, स्क्रॉल करना, सिर्फ़ Shift/Ctrl/Alt और वॉल्यूम बटन नहीं गिने जाते।
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram ने क्या सुना और हर कमांड काम किया या नहीं। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
 Helps us find where commands fail.	इससे हमें पता चलता है कि कमांड कहाँ फ़ेल होते हैं।
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	अगर कुछ गड़बड़ हुई, तो हमें बताएँ कि क्या हुआ: इस सेशन का लॉग भेजें, जिसमें है कि Panoram ने क्या सुना, क्या किया, और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
@@ -265,8 +264,6 @@ Advanced settings:	एडवांस्ड सेटिंग्स:
 I can list the other models if you'd like to change one.	अगर आप कोई मॉडल बदलना चाहें, तो मैं बाकी मॉडल बता सकती हूँ।
 You can also switch to {}.	आप {} पर भी स्विच कर सकते हैं।
 Spoken replies are {}.	बोलकर जवाब {} हैं।
-On: pressing a key or clicking stops what I'm doing, so you can take over.	चालू: कोई बटन दबाने या क्लिक करने पर मैं जो कर रही हूँ वह रुक जाता है, ताकि आप कंट्रोल ले सकें।
-Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	बंद: आपके कीबोर्ड या माउस इस्तेमाल करने पर भी मैं काम जारी रखूँगी। फिर भी आप मुझे कभी भी रुकने को कह सकते हैं।
 Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	यूसेज डेटा शेयर करना चालू है: मैंने क्या सुना और हर कमांड काम किया या नहीं। स्क्रीनशॉट, ऑडियो या आपकी key कभी नहीं।
 Sharing usage data is off.	यूसेज डेटा शेयर करना बंद है।
 On: I'll start when you sign in to your computer.	चालू: आपके कंप्यूटर में साइन इन करते ही मैं शुरू हो जाऊँगी।

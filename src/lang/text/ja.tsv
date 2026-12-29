@@ -159,7 +159,6 @@ No model is loaded at {}. Load one in your model server, then try again.	{}に�
 Help make Panoram better at your games and apps.	Panoramがあなたのゲームやアプリをもっと上手に使えるよう、協力してください。
 You're a member. Thank you for helping!	あなたはメンバーです。ご協力ありがとうございます！
 Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Panoramの返事や質問を読み上げます。文字でもいつも表示されます。Panoに頼んで、オンとオフを切り替えることもできます。
-Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Panoramが何かしているときにキーを押すかクリックすると止まり、あなたが操作を代われます。Panoramはオンのままで、頼めば続けます。マウスの移動、スクロール、Shift/Ctrl/Altだけの押下、音量キーは数えません。
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoramが聞き取った内容と、各コマンドがうまくいったかどうか。スクリーンショット、音声、APIキーは送りません。
 Helps us find where commands fail.	コマンドがうまくいかない箇所を見つけるのに役立ちます。
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	何か問題があったら、何が起きたかを送ってください。このセッションのログで、Panoramが聞き取った内容、したこと、作業したウィンドウの名前が入っています。スクリーンショット、音声、APIキーは送りません。
@@ -265,8 +264,6 @@ Advanced settings:	詳細設定：
 I can list the other models if you'd like to change one.	モデルを変えたければ、ほかのモデルを一覧でお伝えします。
 You can also switch to {}.	{}に切り替えることもできます。
 Spoken replies are {}.	音声での返事は{}です。
-On: pressing a key or clicking stops what I'm doing, so you can take over.	オン：キーを押すかクリックすると、私は作業を止めて、あなたが操作を代われます。
-Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	オフ：キーボードやマウスを使っても、作業を続けます。止めてほしいときは、いつでも言ってください。
 Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	利用データの共有はオンです。聞き取った内容と、各コマンドがうまくいったかどうかです。スクリーンショット、音声、キーは送りません。
 Sharing usage data is off.	利用データの共有はオフです。
 On: I'll start when you sign in to your computer.	オン：パソコンにサインインしたら起動します。

@@ -159,7 +159,6 @@ No model is loaded at {}. Load one in your model server, then try again.	{} 没�
 Help make Panoram better at your games and apps.	帮助 Panoram 更好地使用你的游戏和应用。
 You're a member. Thank you for helping!	你是会员。谢谢你的帮助！
 Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	把 Panoram 的回复和提问读出来。文字也会一直显示。你也可以让 Pano 打开或关闭这个功能。
-Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Panoram 正在做事时，按任意键或点击鼠标，它就会停下，让你接手。Panoram 仍然保持开启，你让它继续时它就继续。移动鼠标、滚动、单独按 Shift/Ctrl/Alt 和音量键都不算。
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram 听到了什么，以及每条指令是否成功。不会发送截图、音频或你的 API 密钥。
 Helps us find where commands fail.	帮我们找出指令在哪里出错。
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	如果出了问题，把发生的事发给我们：这次的日志，包括 Panoram 听到了什么、做了什么，以及它操作过的窗口名称。不会发送截图、音频或你的 API 密钥。
@@ -265,8 +264,6 @@ Advanced settings:	高级设置：
 I can list the other models if you'd like to change one.	如果你想换模型，我可以列出其他模型。
 You can also switch to {}.	你也可以切换到 {}。
 Spoken replies are {}.	语音回复已{}。
-On: pressing a key or clicking stops what I'm doing, so you can take over.	开启：按任意键或点击鼠标，我就会停下手上的事，让你接手。
-Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	关闭：你用键盘或鼠标时我会继续做。你随时都可以让我停下。
 Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	使用数据共享已开启：我听到的话，以及每条指令是否成功。不会发送截图、音频或你的密钥。
 Sharing usage data is off.	使用数据共享已关闭。
 On: I'll start when you sign in to your computer.	开启：你登录电脑时我就会启动。

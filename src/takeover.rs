@@ -22,15 +22,9 @@ static TOOK_OVER: AtomicBool = AtomicBool::new(false);
 static HANDS: AtomicBool = AtomicBool::new(false);
 /// You pressed a key or clicked during the running task, before it used its hands.
 static OWN: AtomicBool = AtomicBool::new(false);
-/// The setting ("Stop when I use the keyboard or mouse"); on by default.
-static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Keys the hook has seen, sent or not (for the check).
 static KEYS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Relaxed);
-}
 
 /// A task started: your next key or click stops it.
 pub fn task_started(cancel: &Arc<AtomicBool>) {
@@ -81,7 +75,7 @@ pub fn hands_used() {
 /// first move would take that back from you. The task stops as taken over instead (Dec 23, 2026:
 /// a task watching for an ad switched back to the video after the owner had Alt+Tabbed away).
 pub fn may_use_hands() -> bool {
-    if !ENABLED.load(Ordering::Relaxed) || HANDS.load(Ordering::Relaxed) || !OWN.load(Ordering::Relaxed) {
+    if HANDS.load(Ordering::Relaxed) || !OWN.load(Ordering::Relaxed) {
         return true;
     }
     if let Ok(t) = TASK.lock() {
@@ -98,7 +92,7 @@ pub fn may_use_hands() -> bool {
 /// You pressed a key or clicked: stop the running task, if any, once it has used its hands.
 fn touched() {
     OWN.store(true, Ordering::Relaxed);
-    if !ENABLED.load(Ordering::Relaxed) || !HANDS.load(Ordering::Relaxed) {
+    if !HANDS.load(Ordering::Relaxed) {
         return;
     }
     // try_lock: the hook must never wait (Windows drops slow hooks).

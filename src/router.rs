@@ -64,8 +64,8 @@ Reply with only a JSON object, no other text:
 pub const CONTROLS: &[&str] = &[
     "stop listening", "go to sleep", "turn off spoken replies", "turn on spoken replies", "what voices are there", "let me hear VOICE",
     "switch to the voice VOICE", "sing me a song", "talk like an old computer", "talk normally", "pano clear",
-    "pano you're in the way", "pano move to the PLACE", "what are my settings", "advanced settings", "turn off taking over",
-    "turn on taking over", "turn off share usage data", "turn on share usage data", "start with my computer",
+    "pano you're in the way", "pano move to the PLACE", "what are my settings", "advanced settings",
+    "turn off share usage data", "turn on share usage data", "start with my computer",
     "don't start with my computer", "what models are there", "sign in to projord", "show the chat",
     "how much usage do i have left", "what plans are there", "how much is PLAN", "credit packs", "show me the plans",
     "how much have i spent", "delete my data", "delete my account", "keep my account", "show my lessons", "forget what you've learned", "what's my name", "forget my name",

@@ -773,7 +773,6 @@ impl App {
         voice::set_enabled(cfg.speak_replies);
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
-        takeover::set_enabled(!cfg.no_takeover);
         // Projord's own connectors that work on this computer, as they were left.
         connectors::start_made();
         // Clock: timers and alarms kept from before, and the watch for alarms.
@@ -1108,11 +1107,6 @@ impl App {
             ("speak_replies", Value::Bool(on)) => {
                 voice::set_enabled(*on);
                 self.cfg.speak_replies = *on;
-                self.cfg.save();
-            }
-            ("takeover", Value::Bool(on)) => {
-                takeover::set_enabled(*on);
-                self.cfg.no_takeover = !on;
                 self.cfg.save();
             }
             ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
