@@ -453,6 +453,8 @@ mod backup_fonts {
     #[test]
     fn latin_stays_in_inter() {
         assert!(runs("Hello, café!", false).iter().all(|(f, _)| f.is_none()));
-        assert_eq!(runs("Hi你好", false).len(), 2);
+        if fallback(Script::Chinese).is_some() {
+            assert_eq!(runs("Hi你好", false).len(), 2);
+        }
     }
 }
