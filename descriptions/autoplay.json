@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool launches a game model to play the active window automatically, either for a set time or until manual intervention, while verifying the game is available and authorized.",
+  "description": "This code enables automatic gameplay by launching a game model, checking for availability, and capturing the screen after play, or it triggers a download if the model is missing.",
   "use": false,
   "sources": [
     {
@@ -42,7 +42,7 @@
   "own_instruction_sha256": "cb747ea0bd12299b09da9d02b239def5140a353d8b05938b2c7fc193586a87f0",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-28",
+  "made": "2026-12-29",
   "fact": "This tool initiates automated gameplay by launching a learned model to interact with the active window, optionally running for a set duration or until manually stopped, and captures the resulting screen state for feedback.",
   "fact_code_sha256": "bb12dc22b4ba120eaa116e49e2e5c54dd7808d899713ca51df3baf338a176924",
   "fact_examples_sha256": "9341c58d07bad933c584eba3f0bf39614c3c49bf66574d6d143b5040f77f93cf",

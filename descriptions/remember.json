@@ -18,12 +18,13 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool records and categorizes user corrections or lessons into a persistent memory system, intelligently detecting duplicates to update existing entries or adding new ones with metadata about their origin and learning frequency.",
+  "behaviour_sha256": "dcae2bdab15cd6180d00bf3b4bf313738fb58049b0dad6b09ba3d109d5df94c5",
+  "fact": "This tool stores new user lessons or corrections into an internal database, checks if a similar lesson already exists to avoid redundancy, and confirms whether the new entry was saved or merged with an existing one.",
   "fact_code_sha256": "45b63ad9645b5a763bcb85325f9952a2329a85ba2d1ed21c5ce3f2ae20a4b2f9",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
-  "fact_approved": true,
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
+  "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_score": {
     "judge": [
       "local",
@@ -38,19 +39,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "Pano, can you explain how you learn from my corrections?",
+        "question": "How does the tool handle saving new lessons if a similar one already exists?",
         "said": [
           {
             "right": true,
-            "answer": "I learn from your corrections by saving them to a local memory system on your computer. I detect duplicates to update existing entries or add new ones with metadata about their origin and how often th"
+            "answer": "If a similar lesson already exists, the tool merges the new entry with the old one to avoid duplication."
           },
           {
             "right": true,
-            "answer": "I learn from your corrections by saving them to a local memory on this computer whenever I realize I misheard a name or word. I never share your data with other companies, and you can review these fix"
+            "answer": "It checks if a similar lesson is already there and merges the new one instead of creating a duplicate."
           },
           {
             "right": true,
-            "answer": "I remember your corrections on this computer so I can hear names right next time, and some lessons are also used by other Pano assistants to improve."
+            "answer": "If a similar lesson already exists, the tool merges the new information with it instead of creating a duplicate, and then confirms whether the entry was saved or merged."
           }
         ]
       }
@@ -58,16 +59,13 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, can you explain how you learn from my corrections?",
+        "say": "How does the tool handle saving new lessons if a similar one already exists?",
         "answer_has": [
-          "lesson",
-          "remember",
-          "memory"
+          "redundancy",
+          "merged"
         ]
       }
     ]
   },
-  "fact_use": true,
-  "fact_approved_on": "2026-12-25",
-  "behaviour_sha256": "dcae2bdab15cd6180d00bf3b4bf313738fb58049b0dad6b09ba3d109d5df94c5"
+  "fact_use": true
 }
