@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	मैं Panoram वर्ज़न {} ह
 I was made by Projord.	मुझे Projord ने बनाया है।
 I'm Pano, the voice of Panoram.	मैं Pano हूँ, Panoram की आवाज़।
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	हाँ, मैं सुन रही हूँ। आप जो कहते हैं, उसे मैं यहीं इसी कंप्यूटर पर टेक्स्ट में बदलती हूँ। जब भी मुझे बंद करना हो, बस बता दीजिए।
-Yes, I'm recording you playing {}. Tell me when you're done.	हाँ, मैं आपको {} खेलते हुए रिकॉर्ड कर रही हूँ। हो जाए तो बता दीजिए।
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	मुझे {} रिकॉर्ड करना है, और जैसे ही वह सामने होगा और उसमें कुछ चल रहा होगा, मैं शुरू कर दूँगी। आप इसे कभी भी रद्द कर सकते हैं।
 Yes, I'm recording {p} to help train me. You can pause me anytime.	हाँ, मुझे ट्रेन करने के लिए मैं {p} रिकॉर्ड कर रही हूँ। आप मुझे कभी भी पॉज़ कर सकते हैं।
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	अभी नहीं। पर आप मुझे ट्रेन करने में मदद कर रहे हैं, तो जब हो सके, मैं वह प्रोग्राम रिकॉर्ड करती हूँ जो आप इस्तेमाल कर रहे हैं। आप मुझे कभी भी पॉज़ कर सकते हैं।
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	नहीं, मैं अभी कुछ भी रिकॉर्ड नहीं कर रही। हाँ, आप जो कहते हैं उसे मैं यहीं इस कंप्यूटर पर टेक्स्ट में बदलती हूँ, और उसका एक लिखित लॉग रखती हूँ।
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	आप पहले से ही �
 Training works on Windows only for now.	ट्रेनिंग अभी सिर्फ़ Windows पर चलती है।
 Okay, the checkout's closed.	ठीक है, चेकआउट बंद हो गया।
 That's the start of the chat.	चैट की शुरुआत यहीं से है।
-Recording. Switch to {game} and play, and tell me when you're done.	रिकॉर्डिंग शुरू। {game} पर जाकर खेलें, और हो जाए तो मुझे बताएँ।
-Recording stopped and saved.	रिकॉर्डिंग रुकी और सेव हो गई।
-Nothing is being recorded.	कुछ भी रिकॉर्ड नहीं हो रहा।
 Only the Training Program's recording can be paused, and you haven't joined it.	सिर्फ़ ट्रेनिंग प्रोग्राम की रिकॉर्डिंग पॉज़ हो सकती है, और आप उसमें शामिल नहीं हुए हैं।
 Recording paused. Let me know when you'd like me to go on.	रिकॉर्डिंग पॉज़ है। जब चाहें कि मैं जारी रखूँ, तो बता दें।
 I can speak {} too. Shall we carry on in {}?	मैं {} भी बोल सकती हूँ। क्या हम {} में बात करें?

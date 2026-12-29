@@ -1,34 +1,21 @@
-//! Training recorder: records you playing a game, as data to teach Panoram's game models.
+//! Gameplay capture shared by the Training Program (tester/) and learned skills (skill.rs): the
+//! window's frames shrunk to the recording's size in an AV1 video (panoram-av1: SVT-AV1,
+//! royalty-free), and in the same step what you were doing for that frame: the keys and mouse
+//! buttons held, how far the mouse moved (raw movement, so turning the camera with a locked cursor
+//! counts), the scroll wheel, and where the cursor is when a menu or inventory shows it. Frames and
+//! inputs come from one loop, so they line up exactly. Also the voice commands that pause and
+//! resume the Training Program's recording.
 //!
-//! Panoram captures the game's window itself, 20 times a second, shrinks each frame to 640x360
-//! and adds it to an AV1 video (panoram-av1: SVT-AV1, royalty-free). In the same step it writes down what you were doing for that
-//! frame: the keys and mouse buttons held, how far the mouse moved (raw movement, so turning the
-//! camera with a locked cursor counts), the scroll wheel, and where the cursor is when a menu or
-//! inventory shows it. Frames and inputs come from one loop, so they line up exactly.
-//!
-//! Only the game's window is recorded, and only while it's in front: switch to another window
-//! and recording pauses, so nothing else you do ends up in the data. Long idle stretches (no
-//! input, nothing moving) are left out.
-//!
-//! Each session is a folder under `training/<game>/`: `video.ivf`, `frames.jsonl` (one line per
-//! frame, in order, or a `gap` line where recording paused), and `meta.json`. A frame whose picture
-//! is exactly the one before has `"same": true` on its line and no packet in the video (and
-//! `"same_detail": true` for its detail square); every other line has one.
+//! A recording is a folder: `video.ivf`, `frames.jsonl` (one line per frame, in order, or a `gap`
+//! line where recording paused), and `meta.json`. A frame whose picture is exactly the one before
+//! has `"same": true` on its line and no packet in the video (and `"same_detail": true` for its
+//! detail square); every other line has one.
 
 use anyhow::{anyhow, bail, Result};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const FPS: f64 = 20.0;
-pub const WIDTH: u32 = 640;
-pub const HEIGHT: u32 = 360;
-/// No input for this long and nothing moving on screen: frames are left out until either changes.
-const IDLE_AFTER: Duration = Duration::from_secs(5);
-/// The video's quality: at the same quality as the 600 kb/s H.264 it replaced, or better, in the
-/// same size or smaller (docs/optimization-plan.md, section 2).
-const QUALITY: Quality = Quality { crf: 42, max_kbps: 480 };
 /// The files a recording's pictures are kept in: the video, and the detail squares' video (the
 /// Training Program's). Recordings from before 0.5.3 have H.264 ones (`video.h264`).
 pub const VIDEO_FILE: &str = "video.ivf";
@@ -42,205 +29,43 @@ pub struct Quality {
     pub max_kbps: u32,
 }
 
-/// What the window shows about a recording.
-#[derive(Clone, Default)]
-pub struct Status {
-    pub active: bool,
-    /// The game window being recorded (its title), once found.
-    pub window: Option<String>,
-    pub game: String,
-    /// Recording right now (the game is in front and something is happening).
-    pub live: bool,
-    /// Why it isn't recording right now, when it isn't.
-    pub waiting: Option<String>,
-    pub frames: u64,
-    pub bytes: u64,
-    pub folder: Option<PathBuf>,
-    pub error: Option<String>,
-}
-
-static STATUS: Mutex<Option<Status>> = Mutex::new(None);
-static STOP: AtomicBool = AtomicBool::new(false);
-/// The recorded game is in front: Escape belongs to the game then, not to Panoram's off switch.
-static GAME_IN_FRONT: AtomicBool = AtomicBool::new(false);
 /// Held by whichever recorder is watching the keyboard and mouse (one at a time).
 pub(crate) static INPUT_OWNER: Mutex<()> = Mutex::new(());
-/// A recording you started wants the keyboard and mouse: the tester recorder lets go of them.
-pub(crate) static MANUAL_WANTS: AtomicBool = AtomicBool::new(false);
-
-/// Says a recording you started wants the keyboard and mouse, for as long as it's held.
-struct WantInput;
-
-impl WantInput {
-    fn new() -> WantInput {
-        MANUAL_WANTS.store(true, Ordering::Relaxed);
-        WantInput
-    }
-}
-
-impl Drop for WantInput {
-    fn drop(&mut self) {
-        MANUAL_WANTS.store(false, Ordering::Relaxed);
-    }
-}
-
 pub(crate) const INPUTS_NOTE: &str = "frames.jsonl: per frame, keys and mouse buttons held at the frame, every key and button pressed since the previous frame (pressed: catches quick taps), raw mouse movement (dx, dy), wheel (120 per notch), and the cursor (0-1 across the window) when it's showing. A gap line marks where recording paused; the frame after it starts a new clip. same: true marks a frame whose picture is exactly the one before, which has no packet in the video (same_detail: true, the same for the detail square).";
-
-pub fn status() -> Option<Status> {
-    STATUS.lock().ok()?.clone()
-}
-
-pub fn is_active() -> bool {
-    status().is_some_and(|s| s.active)
-}
-
-/// Whether Escape should be left to the game (it opens Minecraft's menu, for one).
-pub fn game_in_front() -> bool {
-    GAME_IN_FRONT.load(Ordering::Relaxed)
-}
 
 /// Where recordings go.
 pub fn root() -> PathBuf {
     crate::config::app_dir().join("training")
 }
 
-fn set(f: impl FnOnce(&mut Status)) {
-    if let Ok(mut s) = STATUS.lock() {
-        if let Some(st) = s.as_mut() {
-            f(st);
-        }
-    }
-}
-
-/// A folder-safe version of a name.
-fn slug(s: &str) -> String {
-    let t: String = s
-        .trim()
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect();
-    let t = t.split('-').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
-    if t.is_empty() {
-        "game".into()
-    } else {
-        t
-    }
-}
-
-/// Start recording. `game` picks the window (the first window in front whose title contains it;
-/// empty: whatever program you switch to, named automatically).
-pub fn start(game: &str) -> Result<()> {
-    if !cfg!(windows) {
-        bail!("Recording gameplay works on Windows only for now.");
-    }
-    if is_active() {
-        bail!("Already recording. Stop it first.");
-    }
-    STOP.store(false, Ordering::Relaxed);
-    if let Ok(mut s) = STATUS.lock() {
-        *s = Some(Status {
-            active: true,
-            game: game.trim().to_string(),
-            waiting: Some(if game.trim().is_empty() { "switch to the game".into() } else { format!("switch to {}", game.trim()) }),
-            ..Default::default()
-        });
-    }
-    let game = game.trim().to_string();
-    std::thread::Builder::new()
-        .name("recorder".into())
-        .spawn(move || {
-            if let Err(e) = win::run(&game) {
-                set(|s| s.error = Some(format!("{e:#}")));
-            }
-            GAME_IN_FRONT.store(false, Ordering::Relaxed);
-            set(|s| {
-                s.active = false;
-                s.live = false;
-                s.waiting = None;
-            });
-        })
-        .map_err(|e| anyhow!("can't start the recorder: {e}"))?;
-    Ok(())
-}
-
-pub fn stop() {
-    STOP.store(true, Ordering::Relaxed);
-}
-
-/// A recording asked for by voice.
+/// The Training Program's recording, paused or resumed by voice.
 #[derive(Debug, PartialEq)]
 pub enum Voice {
-    Start { game: String },
-    Stop,
-    /// Tester recording: stop for now / go on.
     Pause,
     Resume,
 }
 
-/// "Record me playing Minecraft", "start recording minecraft", "stop recording". Matched here,
-/// without the AI. Anything said after the game ("…, chopping trees") is ignored: the game is
-/// the words before a comma or a word like "doing", else the longest run that names an open
-/// window, else the first word.
-pub fn voice(text: &str, titles: &[String]) -> Option<Voice> {
-    // Lowercase words, keeping commas (they end the game's name).
+/// "Pause recording", "resume recording". Matched here, without the AI.
+pub fn voice(text: &str) -> Option<Voice> {
     let soft: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '\'' || c == ',' { c } else { ' ' })
+        .map(|c| if c.is_alphanumeric() || c == '\'' { c } else { ' ' })
         .collect();
-    let soft = soft.replace(',', " , ").split_whitespace().collect::<Vec<_>>().join(" ");
-    let words = |s: &str| -> Vec<String> { s.split(' ').filter(|w| !w.is_empty() && *w != ",").map(str::to_string).collect() };
     const FILLER: &[&str] = &["hey", "panoram", "panorama", "pano", "okay", "ok", "please", "can", "you", "now", "so", "alright"];
-    let only_filler = |s: &str| words(s).iter().all(|w| FILLER.contains(&w.as_str()));
-    const STOP_PHRASES: &[&str] = &[
-        "stop recording", "stop the recording", "end recording", "end the recording", "finish recording",
-        "stop recording me", "stop recording gameplay", "done recording",
-    ];
-    let plain = words(&soft).into_iter().filter(|w| !FILLER.contains(&w.as_str())).collect::<Vec<_>>().join(" ");
-    if STOP_PHRASES.contains(&plain.as_str()) {
-        return Some(Voice::Stop);
-    }
+    let plain = soft.split_whitespace().filter(|w| !FILLER.contains(w)).collect::<Vec<_>>().join(" ");
     const PAUSE: &[&str] = &["pause recording", "pause the recording", "pause training", "pause tester recording"];
     const RESUME: &[&str] = &["resume recording", "resume the recording", "continue recording", "unpause recording", "resume training"];
     if PAUSE.contains(&plain.as_str()) {
-        return Some(Voice::Pause);
+        Some(Voice::Pause)
+    } else if RESUME.contains(&plain.as_str()) {
+        Some(Voice::Resume)
+    } else {
+        None
     }
-    if RESUME.contains(&plain.as_str()) {
-        return Some(Voice::Resume);
-    }
-    const STARTS: &[&str] = &[
-        "start recording me playing", "start recording my gameplay of", "start recording my gameplay",
-        "start recording gameplay of", "start recording gameplay", "record me playing", "record my gameplay of",
-        "record my gameplay", "record gameplay of", "record gameplay", "record training for", "record training",
-        "start recording",
-    ];
-    let rest = STARTS.iter().find_map(|p| {
-        let i = soft.find(p)?;
-        let after = &soft[i + p.len()..];
-        (only_filler(&soft[..i]) && (after.is_empty() || after.starts_with(' '))).then(|| after.trim().to_string())
-    })?;
-    let rest = rest.trim_start_matches(", ").trim_end_matches(" please").to_string();
-    for sep in [" , ", " doing ", " for ", " while ", " practicing ", " practising "] {
-        if let Some(i) = rest.find(sep) {
-            return Some(Voice::Start { game: words(&rest[..i]).join(" ") });
-        }
-    }
-    let w = words(&rest);
-    if w.is_empty() {
-        return Some(Voice::Start { game: String::new() });
-    }
-    // The longest run of leading words that names an open window is the game.
-    let titles: Vec<String> = titles.iter().map(|t| t.to_lowercase()).collect();
-    for k in (1..=w.len()).rev() {
-        let g = w[..k].join(" ");
-        if titles.iter().any(|t| t.contains(&g)) {
-            return Some(Voice::Start { game: g });
-        }
-    }
-    Some(Voice::Start { game: w[0].clone() })
 }
+
 /// Programs that run something else, so their own name says nothing about what you're doing.
 pub(crate) fn is_host(name: &str) -> bool {
     const HOSTS: &[&str] = &[
@@ -1329,38 +1154,19 @@ mod imp {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use super::imp::{change, touched, Clip, Grabber, INPUTS};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use super::imp::INPUTS;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK,
         RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GetCursorInfo,
-        GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetCursorInfo, GetMessageW, PostThreadMessageW,
         CURSORINFO, CURSOR_SHOWING, MSG, WM_INPUT, WM_QUIT,
     };
 
     pub use crate::win32::{client_rect, exe_path, title};
     use crate::win32::wide;
-
-    /// Titles of the visible top-level windows.
-    pub fn titles() -> Vec<String> {
-        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
-            let out = &mut *(l as *mut Vec<String>);
-            if IsWindowVisible(h) != 0 {
-                let t = title(h);
-                if !t.is_empty() {
-                    out.push(t);
-                }
-            }
-            1
-        }
-        let mut out: Vec<String> = vec![];
-        unsafe { EnumWindows(Some(each), &mut out as *mut _ as LPARAM) };
-        out
-    }
 
     /// The name a program file gives itself (its "file description", e.g. "Microsoft Excel").
     fn file_description(path: &std::path::Path) -> Option<String> {
@@ -1536,152 +1342,8 @@ mod win {
         let (x, y) = ((ci.ptScreenPos.x - rect.0) as f64 / rect.2 as f64, (ci.ptScreenPos.y - rect.1) as f64 / rect.3 as f64);
         ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then(|| [(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0])
     }
-
-    pub fn run(game: &str) -> Result<()> {
-        unsafe {
-            windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        }
-        let own_pid = std::process::id();
-        let wanted = game.to_lowercase();
-        // Wait for the game to come to the front.
-        let target: HWND = loop {
-            if STOP.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            let fg = unsafe { GetForegroundWindow() };
-            if !fg.is_null() {
-                let mut pid = 0u32;
-                unsafe { GetWindowThreadProcessId(fg, &mut pid) };
-                let t = title(fg);
-                if pid != own_pid && !t.is_empty() && (wanted.is_empty() || t.to_lowercase().contains(&wanted)) && client_rect(fg).is_some() {
-                    break fg;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        };
-        let window_title = title(target);
-        let exe = exe_path(target);
-        // Named after the program itself unless the request named it.
-        let game_name = if game.is_empty() { app_name(exe.as_deref(), &window_title) } else { game.to_string() };
-        set(|s| s.game = game_name.clone());
-        let started = chrono::Local::now();
-        let folder = root().join(slug(&game_name)).join(started.format("%Y-%m-%d %H%M%S").to_string());
-        set(|s| {
-            s.window = Some(window_title.clone());
-            s.folder = Some(folder.clone());
-        });
-
-        // The keyboard and mouse are watched by one recorder at a time: the tester recorder
-        // steps aside while this one runs.
-        let _want = WantInput::new();
-        let _owner = INPUT_OWNER.lock().unwrap_or_else(|e| e.into_inner());
-        let _raw = RawInput::start()?;
-        let mut clip = Clip::create(&folder, WIDTH, HEIGHT, QUALITY)?;
-        let mut grab = Grabber::new();
-
-        let step = Duration::from_secs_f64(1.0 / FPS);
-        let mut next = Instant::now();
-        let (mut idle_skipped, mut paused_s) = (0u64, 0.0f64);
-        let mut last_input = Instant::now();
-        let mut last_kept: Vec<u8> = vec![];
-        let mut capture_size = (0u32, 0u32);
-
-        while !STOP.load(Ordering::Relaxed) {
-            let now = Instant::now();
-            if now < next {
-                std::thread::sleep(next - now);
-            }
-            next += step;
-            if Instant::now() > next + step * 5 {
-                // Fell far behind (the computer was busy): don't try to catch up.
-                next = Instant::now() + step;
-            }
-            let in_front = unsafe { GetForegroundWindow() } == target;
-            GAME_IN_FRONT.store(in_front, Ordering::Relaxed);
-            let inputs = take_inputs();
-            if !in_front {
-                if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(target) } == 0 {
-                    set(|s| s.error = Some("The game was closed.".into()));
-                    break;
-                }
-                clip.gap();
-                paused_s += step.as_secs_f64();
-                set(|s| {
-                    s.live = false;
-                    s.waiting = Some(format!("paused while {} isn't in front", game_name));
-                });
-                continue;
-            }
-            let Some(rect) = client_rect(target) else { continue };
-            let Some((rgb, size)) = grab.grab(rect, WIDTH, HEIGHT) else { continue };
-            capture_size = size;
-            let active = touched(&inputs);
-            if active {
-                last_input = Instant::now();
-            }
-            // Idle: nobody touching anything for a while and the picture barely moving.
-            if !active && last_input.elapsed() > IDLE_AFTER && change(&rgb, &last_kept) < 1.5 {
-                idle_skipped += 1;
-                clip.gap();
-                set(|s| {
-                    s.live = false;
-                    s.waiting = Some("idle (not recording until you play)".into());
-                });
-                continue;
-            }
-            clip.add(&rgb, &inputs, cursor_in(rect))?;
-            last_kept = rgb;
-            let (frames, bytes) = (clip.frames, clip.bytes);
-            set(|s| {
-                s.live = true;
-                s.waiting = None;
-                s.frames = frames;
-                s.bytes = bytes;
-            });
-        }
-        GAME_IN_FRONT.store(false, Ordering::Relaxed);
-        let frames = clip.frames;
-        let (seconds, real_fps) = (clip.seconds(), clip.real_fps());
-        let actors = clip.actor_meta(started.timestamp_millis(), chrono::Local::now().timestamp_millis());
-        clip.finish()?;
-        let mut meta = serde_json::json!({
-            "game": game_name,
-            "window_title": window_title,
-            "program": exe.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()),
-            "started": started.to_rfc3339(),
-            "seconds_recorded": seconds,
-            "fps_kept": real_fps,
-            "seconds_paused": paused_s.round(),
-            "idle_frames_left_out": idle_skipped,
-            "frames": frames,
-            "fps": FPS,
-            "video": { "file": VIDEO_FILE, "codec": "av1", "width": WIDTH, "height": HEIGHT },
-            "captured_size": [capture_size.0, capture_size.1],
-            "inputs": INPUTS_NOTE,
-            "panoram_version": env!("CARGO_PKG_VERSION"),
-        });
-        if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
-            m.extend(a.clone());
-        }
-        std::fs::write(folder.join("meta.json"), serde_json::to_string_pretty(&meta)?)?;
-        Ok(())
-    }
 }
 
-/// Recording gameplay by voice is Windows only; the Training Program records on every platform
-/// (tester/os).
-#[cfg(not(windows))]
-mod win {
-    use super::*;
-    pub fn titles() -> Vec<String> {
-        vec![]
-    }
-    pub fn run(_game: &str) -> Result<()> {
-        bail!("Recording gameplay works on Windows only for now.")
-    }
-}
-
-pub use win::titles;
 pub(crate) use imp::{change, refresh_hz, take_inputs, touched, Clip, Grabber};
 /// The tester's own input readers fill it on macOS and Linux (tester/os).
 #[cfg_attr(windows, allow(unused_imports))]
@@ -1737,19 +1399,11 @@ mod tests {
 
     #[test]
     fn understands_voice() {
-        let titles = vec!["Minecraft* 1.21.4 - Singleplayer".to_string(), "Rocket League (64-bit, DX11)".to_string()];
-        let start = |g: &str| Some(Voice::Start { game: g.into() });
-        assert_eq!(voice("Record me playing Minecraft, chopping trees.", &titles), start("minecraft"));
-        assert_eq!(voice("record me playing minecraft chopping trees", &titles), start("minecraft"));
-        assert_eq!(voice("Hey Panoram, start recording rocket league doing aerials", &titles), start("rocket league"));
-        assert_eq!(voice("record me playing rocket league", &titles), start("rocket league"));
-        assert_eq!(voice("Record gameplay.", &titles), start(""));
-        assert_eq!(voice("Stop recording.", &titles), Some(Voice::Stop));
-        assert_eq!(voice("Pause recording please", &titles), Some(Voice::Pause));
-        assert_eq!(voice("resume recording", &titles), Some(Voice::Resume));
-        assert_eq!(voice("delete the last email", &titles), None);
-        assert_eq!(voice("record the meeting notes into a doc", &titles), None);
-        assert_eq!(voice("open minecraft", &titles), None);
+        assert_eq!(voice("Pause recording please"), Some(Voice::Pause));
+        assert_eq!(voice("Hey Pano, resume recording"), Some(Voice::Resume));
+        assert_eq!(voice("record me playing Minecraft"), None);
+        assert_eq!(voice("stop recording"), None);
+        assert_eq!(voice("record the meeting notes into a doc"), None);
     }
 
     /// The video holds one picture per frame line not marked same, in order, whole on the disk at
@@ -1759,6 +1413,9 @@ mod tests {
     fn video_pairs_with_its_lines() {
         let dir = std::env::temp_dir().join(format!("panoram-video-pairs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        const WIDTH: u32 = 640;
+        const HEIGHT: u32 = 360;
+        const QUALITY: Quality = Quality { crf: 42, max_kbps: 480 };
         let mut clip = Clip::create(&dir, WIDTH, HEIGHT, QUALITY).unwrap();
         let mut at_checkpoint = None;
         for f in 0..90u32 {
@@ -1951,7 +1608,5 @@ mod tests {
         assert_eq!(key_name(0x57), "w");
         assert_eq!(key_name(0x20), "space");
         assert_eq!(key_name(0x72), "f3");
-        assert_eq!(slug("Chopping Trees!"), "chopping-trees");
-        assert_eq!(slug("  "), "game");
     }
 }

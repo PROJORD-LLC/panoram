@@ -34,7 +34,7 @@ static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
 /// Whether this copy was started by a `panoram:` link: any argument that starts with `panoram:`,
 /// in any letter case. Such a start ignores all of its arguments, so a crafted link can't slip in
-/// a developer flag such as `--record`.
+/// a developer flag such as `--skill-compare`.
 pub fn started_by_link() -> bool {
     is_link_start(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()))
 }
@@ -500,11 +500,11 @@ mod tests {
     fn a_link_start_is_recognized_whatever_it_carries() {
         assert!(link(&["panoram://open"]));
         assert!(link(&["panoram://x?task=delete%20everything"]));
-        assert!(link(&["PANORAM://--record"]));
+        assert!(link(&["PANORAM://--skill-compare"]));
         assert!(link(&["Panoram:open"]));
         assert!(link(&["\"panoram://a\" --tool-check"]));
         // A crafted link that tries to add arguments after itself.
-        assert!(link(&["panoram://a", "--record", "minecraft", "10"]));
+        assert!(link(&["panoram://a", "--skill-compare", "model.onnx"]));
         // Arguments before it still don't count: anything from a link ignores them all.
         assert!(link(&["--self-test", "panoram://open"]));
     }

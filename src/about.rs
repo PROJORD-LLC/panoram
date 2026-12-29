@@ -344,7 +344,7 @@ pub(crate) fn handled_here(p: &str) -> bool {
         || crate::own_ai::switch_request(p).is_some()
         || crate::settings::wants_models(p)
         || crate::settings::change(p).is_some()
-        || crate::recorder::voice(p, &[]).is_some()
+        || crate::recorder::voice(p).is_some()
         || crate::screen_guard::answer(p).is_some()
         || crate::connectors::ask(p).is_some()
         || crate::media::ask(p).is_some()
@@ -467,19 +467,8 @@ pub fn instant(heard: &str) -> Option<String> {
     })
 }
 
-/// Whether anything is being recorded right now: a game the user asked to record (recorder.rs),
-/// or the Training Program (tester.rs).
+/// Whether anything is being recorded right now: the Training Program (tester.rs).
 fn recording_answer() -> String {
-    if let Some(s) = crate::recorder::status().filter(|s| s.active) {
-        return if s.live {
-            format!("Yes, I'm recording you playing {}. Tell me when you're done.", s.game)
-        } else {
-            format!(
-                "I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.",
-                s.game
-            )
-        };
-    }
     let training = crate::tester::joined() && crate::tester::terms_current() && !crate::tester::paused() && !crate::tester::account_held();
     if training {
         if let Some(p) = crate::tester::live().recording {
@@ -554,7 +543,7 @@ mod tests {
     fn earlier_matchers_leave_the_questions() {
         for (_, qs) in QUESTIONS.iter().chain(NAMED_QUESTIONS) {
             for q in *qs {
-                assert!(crate::recorder::voice(q, &[]).is_none(), "recorder takes \u{201c}{q}\u{201d}");
+                assert!(crate::recorder::voice(q).is_none(), "recorder takes \u{201c}{q}\u{201d}");
                 assert!(crate::training_voice::ask(q).is_none(), "training takes \u{201c}{q}\u{201d}");
                 assert!(!crate::router::is_stop_phrase(q) && !crate::router::is_turn_off(q), "stop takes \u{201c}{q}\u{201d}");
                 assert!(crate::router::voice_toggle(q).is_none(), "voice toggle takes \u{201c}{q}\u{201d}");
@@ -627,7 +616,7 @@ mod tests {
         assert!(crate::router::bar_command("pano move to the bottom right", false).is_some());
         assert!(crate::router::bar_command("you're in the way", true).is_some());
         assert!(crate::history::wants_earlier("earlier"));
-        assert!(crate::recorder::voice("record me playing Minecraft", &[]).is_some());
+        assert!(crate::recorder::voice("pause recording").is_some());
         assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
         assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
         assert_eq!(crate::screen_guard::answer("no"), Some(false));

@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	Je suis Panoram version {}, compilé le {}.
 I was made by Projord.	J'ai été créé par Projord.
 I'm Pano, the voice of Panoram.	Je suis Pano, la voix de Panoram.
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	Oui, je t'écoute. Je transforme ce que tu dis en texte, ici même sur cet ordinateur. Dès que tu veux que je m'éteigne, dis-le-moi.
-Yes, I'm recording you playing {}. Tell me when you're done.	Oui, je t'enregistre pendant que tu joues à {}. Dis-moi quand tu as fini.
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	Je dois enregistrer {}, et je commencerai dès qu'il sera au premier plan et qu'il se passera quelque chose. Tu peux annuler quand tu veux.
 Yes, I'm recording {p} to help train me. You can pause me anytime.	Oui, j'enregistre {p} pour m'aider à apprendre. Tu peux me mettre en pause quand tu veux.
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	Pas en ce moment. Mais comme tu m'aides à apprendre, j'enregistre le programme que tu utilises quand je peux. Tu peux me mettre en pause quand tu veux.
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	Non, je n'enregistre rien en ce moment. Je transforme bien ce que tu dis en texte, ici sur cet ordinateur, et j'en garde une trace écrite.
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	Tu m'aides déjà à apprendre. Merc
 Training works on Windows only for now.	L'entraînement ne marche que sur Windows pour l'instant.
 Okay, the checkout's closed.	D'accord, j'ai fermé la page de paiement.
 That's the start of the chat.	C'est le début de la conversation.
-Recording. Switch to {game} and play, and tell me when you're done.	J'enregistre. Passe sur {game} et joue, puis dis-moi quand tu as fini.
-Recording stopped and saved.	Enregistrement arrêté et sauvegardé.
-Nothing is being recorded.	Rien n'est en cours d'enregistrement.
 Only the Training Program's recording can be paused, and you haven't joined it.	Seul l'enregistrement du Programme d'entraînement peut être mis en pause, et tu n'y participes pas.
 Recording paused. Let me know when you'd like me to go on.	Enregistrement en pause. Dis-moi quand tu veux que je reprenne.
 I can speak {} too. Shall we carry on in {}?	Je parle aussi {}. On continue en {} ?

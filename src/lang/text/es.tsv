@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	Soy Panoram, versión {}, creada el {}.
 I was made by Projord.	Me hizo Projord.
 I'm Pano, the voice of Panoram.	Soy Pano, la voz de Panoram.
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	Sí, te escucho. Convierto lo que dices en texto aquí mismo, en este ordenador. Cuando quieras que me apague, solo dímelo.
-Yes, I'm recording you playing {}. Tell me when you're done.	Sí, te estoy grabando mientras juegas a {}. Avísame cuando termines.
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	Voy a grabar {}, y empezaré en cuanto esté en primer plano y pase algo. Puedes cancelarlo cuando quieras.
 Yes, I'm recording {p} to help train me. You can pause me anytime.	Sí, estoy grabando {p} para ayudar a entrenarme. Puedes pausarme cuando quieras.
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	Ahora mismo no. Pero como me ayudas a entrenarme, grabo el programa que usas cuando puedo. Puedes pausarme cuando quieras.
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	No, ahora mismo no estoy grabando nada. Lo que dices sí lo convierto en texto aquí, en este ordenador, y guardo un registro escrito.
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	Ya me estás ayudando a entrenarme. 
 Training works on Windows only for now.	Por ahora, el entrenamiento solo funciona en Windows.
 Okay, the checkout's closed.	Vale, he cerrado la página de pago.
 That's the start of the chat.	Ese es el principio del chat.
-Recording. Switch to {game} and play, and tell me when you're done.	Grabando. Cambia a {game} y juega, y avísame cuando termines.
-Recording stopped and saved.	Grabación detenida y guardada.
-Nothing is being recorded.	No se está grabando nada.
 Only the Training Program's recording can be paused, and you haven't joined it.	Solo se puede pausar la grabación del Programa de Entrenamiento, y no te has unido a él.
 Recording paused. Let me know when you'd like me to go on.	Grabación en pausa. Avísame cuando quieras que siga.
 I can speak {} too. Shall we carry on in {}?	También sé hablar {}. ¿Seguimos en {}?

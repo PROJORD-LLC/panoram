@@ -838,30 +838,13 @@ fn bar(l: &mut Local, s: &Said) -> Option<Flow> {
     DONE
 }
 
-/// "Record me playing Minecraft" / "stop recording": training data, handled here without the AI.
+/// "Pause recording" / "resume recording": the Training Program's recording, handled here without the AI.
 fn record(l: &mut Local, s: &Said) -> Option<Flow> {
     use crate::recorder::Voice;
-    let cmd = crate::recorder::voice(s.raw, &crate::recorder::titles())?;
+    let cmd = crate::recorder::voice(s.raw)?;
     let ui = l.ui;
     ui.user(s.raw.to_string());
     let said = match cmd {
-        Voice::Start { game } => match crate::recorder::start(&game) {
-            Ok(()) => {
-                let game = if game.is_empty() { "the game".to_string() } else { game };
-                ui.log(format!("Recording training data: {game}."));
-                format!("Recording. Switch to {game} and play, and tell me when you're done.")
-            }
-            Err(e) => format!("{e:#}"),
-        },
-        Voice::Stop => {
-            if crate::recorder::is_active() {
-                crate::recorder::stop();
-                ui.log("Recording stopped.");
-                "Recording stopped and saved.".to_string()
-            } else {
-                "Nothing is being recorded.".to_string()
-            }
-        }
         Voice::Pause | Voice::Resume if !crate::tester::joined() => {
             "Only the Training Program's recording can be paused, and you haven't joined it.".to_string()
         }

@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	Sono Panoram versione {}, compilata il {}.
 I was made by Projord.	Mi ha creato Projord.
 I'm Pano, the voice of Panoram.	Sono Pano, la voce di Panoram.
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	Sì, ti sto ascoltando. Trasformo quello che dici in testo, qui su questo computer. Quando vuoi che mi spenga, dimmelo.
-Yes, I'm recording you playing {}. Tell me when you're done.	Sì, ti sto registrando mentre giochi a {}. Dimmi quando hai finito.
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	Devo registrare {}, e inizierò appena sarà in primo piano e succederà qualcosa. Puoi annullare quando vuoi.
 Yes, I'm recording {p} to help train me. You can pause me anytime.	Sì, sto registrando {p} per aiutarmi a imparare. Puoi mettermi in pausa quando vuoi.
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	Non in questo momento. Però mi stai aiutando a imparare, quindi registro il programma che usi quando posso. Puoi mettermi in pausa quando vuoi.
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	No, al momento non sto registrando niente. Però trasformo quello che dici in testo, qui su questo computer, e ne tengo un registro scritto.
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	Mi stai già aiutando a imparare. Gr
 Training works on Windows only for now.	L'addestramento per ora funziona solo su Windows.
 Okay, the checkout's closed.	Ok, ho chiuso la pagina di pagamento.
 That's the start of the chat.	Questo è l'inizio della chat.
-Recording. Switch to {game} and play, and tell me when you're done.	Registro. Passa a {game} e gioca, e dimmi quando hai finito.
-Recording stopped and saved.	Registrazione fermata e salvata.
-Nothing is being recorded.	Non si sta registrando niente.
 Only the Training Program's recording can be paused, and you haven't joined it.	Si può mettere in pausa solo la registrazione del Programma di addestramento, e tu non ne fai parte.
 Recording paused. Let me know when you'd like me to go on.	Registrazione in pausa. Dimmi quando vuoi che riprenda.
 I can speak {} too. Shall we carry on in {}?	So parlare anche {}. Continuiamo in {}?

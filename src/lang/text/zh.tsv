@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	我是 Panoram {} 版，构建于 {}。
 I was made by Projord.	我是 Projord 做的。
 I'm Pano, the voice of Panoram.	我是 Pano，Panoram 的声音。
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	是的，我在听。你说的话就在这台电脑上转成文字。想让我关掉的时候，跟我说一声就行。
-Yes, I'm recording you playing {}. Tell me when you're done.	是的，我正在录制你玩{}。结束了告诉我。
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	我已设置好录制{}，等它显示在最前面、开始有动静时就开始录。你随时可以取消。
 Yes, I'm recording {p} to help train me. You can pause me anytime.	是的，我正在录制{p}，用来训练我。你随时可以让我暂停。
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	现在没有。不过你在帮忙训练我，所以能录的时候，我会录下你正在用的程序。你随时可以让我暂停。
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	没有，我现在什么都没在录。你说的话我会在这台电脑上转成文字，并留一份文字记录。
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	你已经在帮忙训练我了。谢
 Training works on Windows only for now.	训练目前只支持 Windows。
 Okay, the checkout's closed.	好的，结账页面已关闭。
 That's the start of the chat.	这是聊天的开头。
-Recording. Switch to {game} and play, and tell me when you're done.	开始录制。切换到{game}去玩吧，结束了告诉我。
-Recording stopped and saved.	录制已停止并保存。
-Nothing is being recorded.	没有在录制任何东西。
 Only the Training Program's recording can be paused, and you haven't joined it.	只有训练计划的录制可以暂停，而你还没有加入。
 Recording paused. Let me know when you'd like me to go on.	录制已暂停。想让我继续的时候告诉我。
 I can speak {} too. Shall we carry on in {}?	我也会说{}。我们接下来用{}聊吗？

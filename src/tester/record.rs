@@ -3,7 +3,7 @@
 
 use super::os::{self, Wid};
 use super::*;
-use crate::recorder::{change, refresh_hz, shrink, take_inputs, touched, Clip, Grabber, INPUTS_NOTE, INPUT_OWNER, MANUAL_WANTS};
+use crate::recorder::{change, refresh_hz, shrink, take_inputs, touched, Clip, Grabber, INPUTS_NOTE, INPUT_OWNER};
 
 /// No input for this long and nothing moving: frames are left out.
 const IDLE_AFTER: Duration = Duration::from_secs(5);
@@ -713,7 +713,7 @@ pub fn record_loop() {
             return;
         }
         // Not a tester any more (left), or a recording you started needs the keyboard and mouse.
-        if !active() || MANUAL_WANTS.load(Ordering::Relaxed) || !lock::ready() {
+        if !active() || !lock::ready() {
             stand_down(&mut open, &mut input);
             last = Instant::now();
             continue;

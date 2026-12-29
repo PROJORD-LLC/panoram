@@ -364,26 +364,6 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // Records a game for a few seconds and prints where it went: `Panoram --record minecraft 10`.
-    if std::env::args().nth(1).as_deref() == Some("--record") {
-        let game = std::env::args().nth(2).unwrap_or_default();
-        let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(10);
-        if let Err(e) = recorder::start(&game) {
-            eprintln!("can't record: {e:#}");
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_secs(secs));
-        recorder::stop();
-        while recorder::is_active() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let s = recorder::status().unwrap_or_default();
-        println!(
-            "window: {:?}\nframes: {}\nbytes: {}\nfolder: {:?}\nerror: {:?}",
-            s.window, s.frames, s.bytes, s.folder, s.error
-        );
-        return Ok(());
-    }
 
     // Tester recorder checks, neither joining nor uploading: which windows would be recorded, or
     // a short recording of one window only (`Panoram --tester-dry <title> <secs>`).

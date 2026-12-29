@@ -2,8 +2,6 @@ I'm Panoram version {}, built on {}.	Panoramのバージョン{}です。ビル�
 I was made by Projord.	Projordが作りました。
 I'm Pano, the voice of Panoram.	Panoramの声、Panoです。
 Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	はい、聞いています。話した言葉は、このパソコンの中で文字にしています。オフにしてほしいときは、いつでも言ってください。
-Yes, I'm recording you playing {}. Tell me when you're done.	はい、{}のプレイを録画しています。終わったら教えてください。
-I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	{}を録画する設定になっています。いちばん前に表示されて、何か動きがあったら録画を始めます。いつでも取りやめられます。
 Yes, I'm recording {p} to help train me. You can pause me anytime.	はい、私のトレーニングのために{p}を録画しています。いつでも一時停止できます。
 Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	今は録画していません。でもトレーニングに協力してもらっているので、できるときは使っているプログラムを録画します。いつでも一時停止できます。
 No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	いいえ、今は何も録画していません。話した言葉はこのパソコンの中で文字にして、その記録を残しています。
@@ -108,9 +106,6 @@ You're already helping train me. Thank you!	もうトレーニングに協力し
 Training works on Windows only for now.	トレーニングは今のところWindowsでしか使えません。
 Okay, the checkout's closed.	わかりました。購入画面を閉じました。
 That's the start of the chat.	ここがチャットの最初です。
-Recording. Switch to {game} and play, and tell me when you're done.	録画中です。{game}に切り替えてプレイして、終わったら教えてください。
-Recording stopped and saved.	録画を止めて、保存しました。
-Nothing is being recorded.	何も録画していません。
 Only the Training Program's recording can be paused, and you haven't joined it.	一時停止できるのはトレーニングプログラムの録画だけですが、まだ参加していません。
 Recording paused. Let me know when you'd like me to go on.	録画を一時停止しました。続けてほしいときは教えてください。
 I can speak {} too. Shall we carry on in {}?	{}も話せます。このまま{}で話しましょうか？

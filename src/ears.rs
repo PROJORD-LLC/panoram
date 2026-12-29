@@ -785,10 +785,10 @@ fn run(
     Ok(())
 }
 
-/// A game is using the graphics card: Panoram is playing one, recording one that's in front, or
-/// the window in front fills the screen.
+/// A game is using the graphics card: Panoram is playing one, or the window in front fills the
+/// screen.
 fn card_busy_with_game() -> bool {
-    crate::neural::awake::playing() || crate::recorder::game_in_front() || crate::desktop::fullscreen_in_front()
+    crate::neural::awake::playing() || crate::desktop::fullscreen_in_front()
 }
 
 /// Removes from `heard` the words the computer itself played while it was being said. Transcribes
