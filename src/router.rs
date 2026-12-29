@@ -73,7 +73,7 @@ pub const CONTROLS: &[&str] = &[
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
     "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on", "speak LANGUAGE",
-    "can i rename you", "change your name to NAME", "go back to pano", "skip ads for me", "stop skipping ads",
+    "skip ads for me", "stop skipping ads",
     "stop the ring", "snooze the ring", "snooze the ring for DURATION",
 ];
 

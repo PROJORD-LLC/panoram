@@ -12,7 +12,7 @@ use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
 use crate::{ears, voice};
 use crossbeam_channel::RecvTimeoutError;
-use setup::{agree_again_by_voice, agree_by_voice, agreement_unasked, learn_name_sound, name_by_voice, offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, AgreeUnasked, Agreed, SignedIn, NOTHING_TO_AGREE};
+use setup::{agree_again_by_voice, agree_by_voice, agreement_unasked, learn_name_sound, name_by_voice, offer_training, sign_in_by_voice, voice_print_by_voice, AgreeUnasked, Agreed, SignedIn, NOTHING_TO_AGREE};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -562,7 +562,6 @@ fn controller(
         // Never let a {name} the user said reach the AI as if Pano wrote it (profile.rs).
         let raw = crate::profile::strip_marker(&raw);
         // Renamed (name.rs): the new name said to Pano reads as "Pano" from here on.
-        let raw = crate::name::heard(&raw);
         // This is the next thing said: it answers a question waiting for a yes, or closes it.
         let answers_delete = still_open(state.pending_delete.take(), &ui);
         let answers_forget = still_open(state.pending_forget.take(), &ui);

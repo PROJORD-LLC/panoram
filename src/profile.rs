@@ -44,9 +44,6 @@ struct Stored {
     /// The computer's language was offered at setup (plan part I), either answer.
     #[serde(default)]
     language_offered: bool,
-    /// What the user renamed Pano to (name.rs); empty while it's Pano.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pano_name: String,
     /// The place the person said they live ("Paris, Texas"): the weather's place when none
     /// is named and the system gives no location. Also kept in the account (account_settings.rs).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -107,21 +104,12 @@ pub fn forget_name() {
     );
 }
 
-/// What the user renamed Pano to, if they did (name.rs).
-pub fn pano_name() -> Option<String> {
-    with(|s| (!s.pano_name.is_empty()).then(|| s.pano_name.clone()), false)
-}
-
 pub fn safe_listening_off() -> bool {
     with(|s| s.safe_listening_off, false)
 }
 
 pub fn set_safe_listening_off(off: bool) {
     with(|s| s.safe_listening_off = off, true);
-}
-
-pub fn set_pano_name(name: Option<&str>) {
-    with(|s| s.pano_name = name.unwrap_or_default().to_string(), true);
 }
 
 /// Longest home place kept, in characters.

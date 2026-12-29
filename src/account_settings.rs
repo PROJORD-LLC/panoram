@@ -40,7 +40,7 @@ const SYNC_EVERY: Duration = Duration::from_secs(300);
 /// (tone.rs `send`, `from_account`), with the same checks.
 /// `ai` is which AI Pano uses (own_ai.rs `account_value`: projord, anthropic, openai, google,
 /// openrouter or local); a key or a local model's address never leaves the computer.
-pub const KEYS: &[&str] = &["speak_replies", "language", "voice", "safe_listening", "pano_name", "home_place", "ai"];
+pub const KEYS: &[&str] = &["speak_replies", "language", "voice", "safe_listening", "home_place", "ai"];
 
 /// Setting → value, as JSON.
 pub type Values = BTreeMap<String, Value>;
@@ -103,7 +103,6 @@ pub fn local(cfg: &crate::config::Config) -> Values {
     v.insert("language".into(), json!(cfg.language));
     v.insert("voice".into(), json!(cfg.voice));
     v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
-    v.insert("pano_name".into(), json!(crate::name::custom().unwrap_or_default()));
     v.insert("home_place".into(), json!(crate::profile::home_place().unwrap_or_default()));
     v.insert("ai".into(), json!(crate::own_ai::account_value(cfg)));
     v

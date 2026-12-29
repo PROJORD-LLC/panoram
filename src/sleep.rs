@@ -36,10 +36,7 @@ fn hint() -> Option<whisper::HintGuard> {
     match std::env::var("PANORAM_WAKE_HINT") {
         Ok(v) if v == "none" => None,
         Ok(v) => Some(whisper::hint(v)),
-        Err(_) => Some(whisper::hint(match crate::name::custom() {
-            Some(n) => format!("Hey {n}, open Chrome."),
-            None => HINT.to_string(),
-        })),
+        Err(_) => Some(whisper::hint(HINT.to_string())),
     }
 }
 
@@ -160,10 +157,6 @@ fn is_name(word: &str, greeted: bool) -> bool {
 /// What follows Pano's name when `text` starts with it ("Hey Pano, open Chrome." gives "open
 /// Chrome."; "Pano." gives ""). None when it doesn't start with the name.
 pub fn after_name(text: &str) -> Option<String> {
-    // Renamed (name.rs): the new name wakes it too.
-    if let Some(rest) = crate::name::after_custom(text) {
-        return Some(rest);
-    }
     let mut rest = text.trim_start();
     let mut skipped = 0;
     loop {

@@ -114,7 +114,6 @@ const VOICE: &[(&str, &str)] = &[
     ("Ad Skipper, a connector made by Projord, is off until asked for. Once connected, Pano presses a video's own Skip button on an ad as soon as it shows up, by the button's own action, without moving the pointer, and never while doing a task in that window; it never blocks, hides or mutes ads, so an ad without a Skip button plays as usual. It stays on until disconnected, and nothing about it is recorded or sent anywhere.", "skip ads for me"),
     ("Pano pauses, resumes and skips what's playing in a music or video app, goes back or forward in it, and says what's playing.", "what's playing"),
     ("While music or a clip plays, Pano turns it down smoothly whenever someone is talking, without stopping it, and starting a new sound stops the one playing.", "pause the music"),
-    ("Pano goes by another name when the user asks to rename it: it asks what they'd like, checks the name back, and from then on answers to it and calls itself by it. Pano still wakes to its own name too, and goes back to it when asked. It never suggests renaming itself.", "can i rename you"),
     ("Where the law allows it, Pano learns the user's voice when asked, from four sentences they read, and then answers only them; other voices need to say Pano's name. The voice print stays on this computer, is never sent anywhere, and is deleted at once when the user asks Pano to forget their voice.", "only answer my voice"),
     ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
@@ -351,7 +350,6 @@ pub(crate) fn handled_here(p: &str) -> bool {
         || crate::media::ask(p).is_some()
         || crate::voiceprint::ask(p).is_some()
         || crate::lang::asks_switch(p).is_some()
-        || crate::name::rename(p).is_some()
         || crate::clock::ring_control(p).is_some()
 }
 

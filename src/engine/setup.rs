@@ -625,6 +625,24 @@ pub(super) enum Learned {
     Off,
 }
 
+/// "Never mind" while Pano asks something of its own (how the user says their name).
+fn is_cancel(text: &str) -> bool {
+    let lower = text.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let w: Vec<&str> = lower.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    let start = w.iter().take_while(|w| matches!(**w, "hey" | "hi" | "ok" | "okay" | "so" | "um" | "uh" | "pano" | "panno" | "please")).count();
+    let mut p = w[start..].join(" ");
+    for end in [" please", " now"] {
+        if let Some(s) = p.strip_suffix(end) {
+            p = s.to_string();
+        }
+    }
+    matches!(
+        p.as_str(),
+        "never mind" | "nevermind" | "cancel" | "forget it" | "forget about it" | "no thanks" | "no thank you" | "nothing"
+            | "leave it" | "not now" | "i changed my mind" | "actually never mind" | "no never mind"
+    )
+}
+
 /// Learns how the user says their name from what they just said (`audio`, `text`), with the phone
 /// recognizer (phones/), says the name back that way and asks if it's right. A yes keeps it; a no
 /// asks them to say it again. The spelling never changes.
@@ -645,7 +663,7 @@ pub(super) fn learn_name_sound(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &
                         continue;
                     }
                     ui.user(h.text.clone());
-                    if router::is_stop_phrase(&h.text) || crate::name::is_cancel(&h.text) {
+                    if router::is_stop_phrase(&h.text) || is_cancel(&h.text) {
                         ui.close_notice();
                         return Err(Learned::NotKept);
                     }
@@ -739,123 +757,6 @@ pub(super) fn learn_name_sound(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &
                     ask(&format!("Sorry, was that a yes or a no for {name}?"));
                 }
             }
-        }
-    }
-}
-
-/// Renaming Pano (name.rs): asks for the name when it wasn't given, checks it back, and keeps
-/// it once the person says yes. "Never mind", or a minute without an answer, leaves the name.
-pub(super) fn rename_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>, asked: crate::name::Rename) {
-    use crate::name::{self, Rename};
-    use crate::profile::{check_back, confirm, Confirm};
-    let ask = |text: &str| {
-        ui.notice(text.to_string(), Tone::Normal, &[]);
-        say(text);
-    };
-    // Said in the new name's own words: these lines carry the name, never "Pano" for it.
-    let done = |text: String| {
-        ui.success(text.clone());
-        say(&text);
-    };
-    let again = "Sorry, I didn't catch that. What would you like to call me? You can spell it if that's easier.";
-    let mut checking: Option<String> = None;
-    let mut checks = 0usize;
-    match asked {
-        Rename::Back => {
-            if name::custom().is_none() {
-                done("I'm already Pano.".to_string());
-            } else {
-                name::set(None);
-                ui.log("Pano's name: back to Pano.");
-                done("Okay, I'm Pano again.".to_string());
-            }
-            return;
-        }
-        Rename::To(n) => {
-            ask(&check_back(&n, "", checks));
-            checks += 1;
-            checking = Some(n);
-        }
-        Rename::Ask => ask(name::WHAT_NAME),
-    }
-    let mut unclear = 0usize;
-    let mut last = Instant::now();
-    // Asked while awake, with other programs about: a bare "close" may be about one of them.
-    let listen = Listen { rx, ui, running, setup: false, talked_over: true, doubtful: false };
-    loop {
-        let heard = match next_answer(&listen, Some(Duration::from_secs(60).saturating_sub(last.elapsed()))) {
-            Next::Heard(h) => h,
-            Next::Idle => {
-                ui.close_notice();
-                return;
-            }
-            Next::Off(_) => {
-                sleep_by_voice(running);
-                return;
-            }
-            Next::Gone => return,
-        };
-        last = Instant::now();
-        if base_command(ui, &heard.text, say) {
-            continue;
-        }
-        ui.user(heard.text.clone());
-        if name::is_cancel(&heard.text) || router::is_stop_phrase(&heard.text) {
-            done(format!("Okay, I'll stay {}.", name::get()));
-            return;
-        }
-        match checking.clone() {
-            Some(n) => match confirm(&heard.text, &n) {
-                Confirm::Yes => {
-                    name::set(Some(&n));
-                    ui.log("Pano was renamed.");
-                    done(format!("Okay, from now on I'm {n}."));
-                    return;
-                }
-                Confirm::No => {
-                    checking = None;
-                    ask("Sorry about that. What would you like to call me? You can spell it if that's easier.");
-                }
-                Confirm::Instead(m) => {
-                    ask(&check_back(&m, &heard.text, checks));
-                    checks += 1;
-                    checking = Some(m);
-                }
-                // Pano's own name said again: checked back the same way.
-                Confirm::Sound => {
-                    ask(&check_back(&n, &heard.text, checks));
-                    checks += 1;
-                }
-                // A new name said on its own ("Maxine") is a correction too.
-                Confirm::Unclear => match name::answer(&heard.text).filter(|m| !m.eq_ignore_ascii_case(&n)) {
-                    Some(m) if unclear > 0 => {
-                        ask(&check_back(&m, &heard.text, checks));
-                        checks += 1;
-                        checking = Some(m);
-                    }
-                    _ => {
-                        unclear += 1;
-                        crate::orb::unclear();
-                        ask(&format!("Sorry, was that a yes or a no for {n}?"));
-                    }
-                },
-            },
-            None => match name::answer(&heard.text) {
-                Some(n) if n.eq_ignore_ascii_case(name::DEFAULT) => {
-                    name::set(None);
-                    done("Okay, I'm Pano.".to_string());
-                    return;
-                }
-                Some(n) => {
-                    ask(&check_back(&n, &heard.text, checks));
-                    checks += 1;
-                    checking = Some(n);
-                }
-                None => {
-                    crate::orb::unclear();
-                    ask(again);
-                }
-            },
         }
     }
 }

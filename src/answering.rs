@@ -63,7 +63,7 @@ fn last_sentence(text: &str) -> &str {
 /// (the voice's copy can differ in punctuation and spacing). The person's name and Pano's own go
 /// in first, as the voice says them: "Want to join, {name}?" is said "Want to join, Jordan?".
 fn ending(text: &str) -> String {
-    let said = crate::name::said(&crate::profile::fill(text));
+    let said = crate::profile::fill(text);
     last_sentence(&said).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 

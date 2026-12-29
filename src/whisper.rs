@@ -798,7 +798,7 @@ impl Stt {
         if self.prompt.is_empty() || self.plain {
             return Vec::new();
         }
-        let learned = format!("{}{}", crate::heard_fixes::hint_words(), crate::name::hint_word());
+        let learned = crate::heard_fixes::hint_words();
         // In another language (the multilingual model), an English hint only for the steps agreed
         // to in English; otherwise the language's own prompt.
         let other = !self.lang_tokens.is_empty() && self.last_language.code != "en";

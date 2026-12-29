@@ -4,7 +4,7 @@
 //! ringing timer, stop). Each is a handler in [`HANDLERS`], tried in order; the first that takes
 //! what was said ends the turn. Anything none of them takes goes on to the router.
 
-use super::{offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn};
+use super::{offer_training, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn};
 use super::setup::{ai_by_voice, AiStart};
 use super::{away_from_what_is_in_front, change_name, learn_name_sound, waiting_for_yes};
 use crate::router;
@@ -93,7 +93,6 @@ const HANDLERS: &[Handler] = &[
     delete_answer,
     forget_answer,
     leave_answer,
-    rename,
     name,
     training,
     connectors,
@@ -416,20 +415,6 @@ fn leave_answer(l: &mut Local, s: &Said) -> Option<Flow> {
         l.reply(crate::training_voice::LEAVE_CANCELLED.to_string());
     }
     l.keep(s.raw);
-    DONE
-}
-
-/// "Can I rename you?" / "I'll call you Max" / "go back to Pano" (name.rs). Pano never offers it;
-/// asked, it takes the new name, checks it back and keeps it on this computer.
-fn rename(l: &mut Local, s: &Said) -> Option<Flow> {
-    let asked = crate::name::rename(s.raw)?;
-    l.ui.user(s.raw.to_string());
-    l.decided(s.raw, "rename", None);
-    l.keep(s.raw);
-    let say = |text: &str| {
-        let _ = l.speak.send(text.to_string());
-    };
-    rename_by_voice(l.ui, l.rx, &say, l.running, asked);
     DONE
 }
 

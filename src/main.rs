@@ -95,7 +95,6 @@ mod logs;
 mod looks;
 mod media;
 mod meter;
-mod name;
 mod notices;
 mod now;
 mod input_gate;
@@ -1110,12 +1109,6 @@ impl App {
                 self.cfg.save();
             }
             ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
-            ("pano_name", Value::String(n)) if n.is_empty() => name::set(None),
-            ("pano_name", Value::String(n)) => {
-                if let Some(n) = name::clean(n) {
-                    name::set(Some(&n));
-                }
-            }
             ("home_place", Value::String(p)) => crate::profile::set_home_place(p),
             ("language", Value::String(code)) => {
                 let Some(l) = lang::by_code(code) else { return };

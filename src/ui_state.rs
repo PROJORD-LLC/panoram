@@ -237,7 +237,7 @@ impl UiHandle {
             return;
         }
         // Said to Pano by its new name: shown with that name (name.rs `heard` made it "Pano").
-        self.push(Kind::User, crate::name::said(&text.into()));
+        self.push(Kind::User, text.into());
     }
 
     /// Whether to leave the next [`UiHandle::user`] out of the chat: the engine's own rewording
@@ -491,8 +491,7 @@ impl Captions {
         let text = if message && links.is_empty() { no_raw_output(&text) } else { text };
         let text = no_dashes(&text);
         // Pano's new name, if the person gave it one (name.rs); legal notices stay as written.
-        let text = if links.is_empty() { crate::name::said(&text) } else { text };
-        // A reply naming Panoram's terms or privacy policy links them (legal_links.rs); one from
+                // A reply naming Panoram's terms or privacy policy links them (legal_links.rs); one from
         // a web search brings its own links, or none.
         let links = if links.is_empty() && message && sources.is_empty() { crate::legal_links::panoram(&text) } else { links };
         let mut id = 0;
@@ -531,7 +530,7 @@ impl Captions {
     /// [`UiHandle::notice`], before the name and language go in).
     pub fn shows_notice(&self, raw: &str) -> bool {
         let legal = no_dashes(&crate::profile::fill(raw));
-        let plain = no_dashes(&crate::name::said(&crate::profile::fill(&crate::lang::tr(raw))));
+        let plain = no_dashes(&crate::profile::fill(&crate::lang::tr(raw)));
         self.latest.lock().is_ok_and(|l| l.pinned && (l.text == legal || l.text == plain))
     }
 

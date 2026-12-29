@@ -1317,7 +1317,7 @@ mod stream_tests {
 /// Pano's words with its new name (name.rs). The terms, read while nothing may stop them
 /// (interrupt.rs `hold`), stay word for word.
 fn spoken_as(text: String) -> String {
-    if crate::interrupt::held() { text } else { crate::name::said(&text) }
+    text
 }
 
 /// A line as the voice says it: the user's name in (or left out, with no name: profile.rs), no
