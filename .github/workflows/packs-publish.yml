@@ -23,6 +23,7 @@ on:
       - "assets/sounds/*.flac"
       - "src/widgets/**"
       - "scripts/sign-widget.mjs"
+      - "src/updates.rs"
       - ".github/workflows/packs-publish.yml"
   workflow_dispatch:
 

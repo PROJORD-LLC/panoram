@@ -172,8 +172,8 @@ fn widgets_home() -> PathBuf {
 /// Projord's data-signing keys: (key id, Ed25519 public key in base64), for the packs of what
 /// Panoram shows, says and plays (packs.rs). Made by projord-ops (npm run keys:apply -- --only
 /// data-signing), whose private half is only in GitHub's PROJORD_DATA_SIGNING_KEY; signed in CI on
-/// main (.github/workflows/packs-publish.yml). Empty: this build takes no data packs.
-pub const DATA_KEYS: &[(&str, &str)] = &[];
+/// main (.github/workflows/packs-publish.yml).
+pub const DATA_KEYS: &[(&str, &str)] = &[("d1", "kv7plLOMkPW/JzVfAfcZ7bG9H17gxiIK/I5onNHeY2E=")];
 
 /// Packs of data that change without a release: each language's lines, the looks and the sounds
 /// (packs.rs), signed with [`DATA_KEYS`].
