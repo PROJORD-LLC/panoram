@@ -373,6 +373,7 @@ fn exact_fun(f: &str, a: &[E]) -> Option<E> {
     let x = a.first()?;
     let int = |e: &E| e.num().filter(|v| v.is_integer()).map(|v| v.to_integer());
     match (f, a.len()) {
+        ("zeta", 1) => return x.num().filter(|v| v.is_integer()).and_then(|v| v.to_integer().to_i64()).and_then(super::special::zeta_exact),
         ("ln", 1) => {
             if x.is_one() {
                 return Some(n(0));

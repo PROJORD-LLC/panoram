@@ -729,25 +729,24 @@ pub fn sum(e: &E, k: &str, a: &E, b: &E) -> E {
     E::Fun("sum".into(), vec![e, sym(k), a.clone(), b.clone()])
 }
 
+/// c/k^s from k = a ≥ 1: c(ζ(s) minus the terms before a). Exact at even s (π²/6, π⁴/90, …), ζ(3)
+/// and the other odd ones as themselves, and ζ(s) for a letter s, where the sum adds up (s > 1).
 fn zeta(e: &E, k: &str, a: &E) -> Option<E> {
     let lo = a.int()?;
+    if lo < 1 || lo > 10_000 {
+        return None;
+    }
     let (c, rest) = simplify::split_coef(e);
     let E::Pow(b, p) = rest else { return None };
-    if !b.is_sym(k) {
+    if !b.is_sym(k) || p.vars().iter().any(|v| v == k) {
         return None;
     }
-    let p = p.int()?;
-    let base = match p {
-        -2 => mul(vec![frac(1, 6), pow(sym("pi"), n(2))]),
-        -4 => mul(vec![frac(1, 90), pow(sym("pi"), n(4))]),
-        -1 | 0 | 1.. => return Some(E::Fun("diverges".into(), vec![])),
-        _ => return None,
-    };
-    let below: Vec<E> = (1..lo.max(1)).map(|i| pow(n(i), n(p))).collect();
-    if lo < 1 {
-        return None;
+    let s = simplify(&neg((*p).clone()));
+    if s.int().is_some_and(|s| s <= 1) {
+        return Some(E::Fun("diverges".into(), vec![]));
     }
-    Some(simplify(&mul(vec![E::Num(c), sub(base, add(below))])))
+    let below: Vec<E> = (1..lo).map(|i| pow(n(i), (*p).clone())).collect();
+    Some(simplify(&mul(vec![E::Num(c), sub(simplify::s_fun("zeta", vec![s]), add(below))])))
 }
 
 fn numeric_series(e: &E, k: &str, a: &E) -> Option<E> {
@@ -831,6 +830,8 @@ pub fn numeric_fun(f: &str, a: &[E], env: &dyn Fn(&str) -> Option<C>) -> Option<
     let real = |v: f64| Some(C::new(v, 0.0));
     Some(match (f, args.len()) {
         ("approx", 1) => Some(x),
+        ("zeta", 1) => super::special::zeta(x),
+        ("gamma", 1) => super::special::gamma(x),
         ("sin", 1) => Some(x.sin()),
         ("cos", 1) => Some(x.cos()),
         ("tan", 1) => Some(x.tan()),

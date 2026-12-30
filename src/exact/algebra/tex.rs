@@ -118,10 +118,11 @@ fn function(e: &E, name: &str, a: &[E]) -> String {
     match (name, a) {
         ("sqrt", [x]) => format!(r"\sqrt{{{}}}", tex(x)),
         ("abs", [x]) => format!(r"\left|{}\right|", tex(x)),
+        ("zeta", [x]) => format!(r"\zeta\left({}\right)", tex(x)),
         ("gamma", [x]) => format!(r"\Gamma\left({}\right)", tex(x)),
         ("factorial", [x]) => format!("{}!", atom(x)),
         ("diverges", []) => r"\text{diverges}".into(),
-        ("approx", _) => format!(r"\approx {}", digits::decimal(e, 15).unwrap_or_default()),
+        ("approx", _) => format!(r"\approx {}", digits::decimal(e, 15).unwrap_or_default().trim_start_matches("≈ ")),
         ("sum" | "product", [body, k, lo, hi]) => {
             let op = if name == "sum" { r"\sum" } else { r"\prod" };
             format!(r"{op}_{{{}={}}}^{{{}}} {}", tex(k), tex(lo), tex(hi), atom(body))

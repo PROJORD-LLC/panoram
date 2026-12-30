@@ -383,7 +383,8 @@ impl Parser {
             }
             Some(Tok::Name(name)) => {
                 self.at += 1;
-                if FUNCTIONS.contains(&name.as_str()) {
+                // ζ( is the Riemann zeta function, as maths writes it; ζ alone stays a letter.
+                if FUNCTIONS.contains(&name.as_str()) || (name == "zeta" && self.peek() == Some(&Tok::Op('('))) {
                     return self.call(&name);
                 }
                 Ok(E::Sym(name))

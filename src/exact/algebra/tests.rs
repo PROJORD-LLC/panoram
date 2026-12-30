@@ -162,3 +162,22 @@ fn spoken_sums_use_the_same_core() {
     assert_eq!(super::super::math::eval("en", "0.1 plus 0.2"), Some(0.3));
 }
 
+#[test]
+fn zeta_is_a_function_and_its_series() {
+    let run = |e: &str| super::tool::run_shown(&serde_json::json!({ "expression": e })).unwrap();
+    let (text, shown) = run(r"\zeta(s) = \sum_{n=1}^{\infty} \frac{1}{n^s}");
+    assert!(text.contains("Result: true wherever the sum adds up: s > 1"), "{text}");
+    assert!(shown.unwrap().ends_with(r"\text{true for } s > 1"));
+    let (text, _) = run(r"\sum_{n=1}^{\infty} \frac{1}{n^s}");
+    assert!(text.contains("Result: zeta(s)") && text.contains("only for s > 1"), "{text}");
+    assert!(run(r"\sum_{n=1}^{\infty} \frac{1}{n^6}").0.contains("Result: pi^6/945"));
+    assert_eq!(run(r"\zeta(3)").1.as_deref(), Some(r"\zeta(3) \approx 1.20205690315959"));
+    assert!(run(r"\zeta(-1)").0.contains("Result: -1/12"));
+    assert!(run(r"\zeta(1)").0.contains("undefined"));
+    assert_eq!(run(r"\zeta(1/2 + 14.134725141734693 i)").1.as_deref(), Some(r"\zeta(1/2 + 14.134725141734693 i) \approx 0"));
+    assert!(run(r"\zeta(2) = \frac{\pi^2}{6}").0.contains("Result: true."));
+    // ζ with no bracket after it stays a letter.
+    assert!(run(r"\zeta \cdot 2 + 1").0.contains("Result: 2*zeta + 1"));
+    // The widget shows one ≈, not two.
+    assert!(!run(r"\sum_{n=1}^{\infty} \frac{(-1)^n}{n^3}").1.unwrap_or_default().contains("≈"));
+}

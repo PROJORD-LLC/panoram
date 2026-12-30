@@ -151,6 +151,36 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         .collect();
     let mut out = vec![format!("Read as: {}", read.join("; "))];
     out.extend(notes);
+    // One equation that holds whatever its letters are (ζ(s) = Σ 1/n^s, ζ(2) = π²/6): true, and
+    // for a sum that became ζ, only where the sum adds up.
+    if equations && exprs.len() == 1 && matches!(action.as_str(), "solve" | "evaluate" | "simplify") && simplify::is_zero(&simplify(&exprs[0])) {
+        let sides = split_top(&pieces[0], &['=']);
+        let mut letters: Vec<String> = vec![];
+        if plain.contains("sum") {
+            for e in sides.iter().filter_map(|p| parse_piece(p).ok()) {
+                for s in zeta_letters(&simplify(&e)) {
+                    if !letters.contains(&s) {
+                        letters.push(s);
+                    }
+                }
+            }
+        }
+        let written = if latex::looks_like(&text) {
+            text.trim().trim_matches('$').trim().to_string()
+        } else {
+            sides.iter().filter_map(|p| parse_piece(p).ok()).map(|e| tex::tex(&e)).collect::<Vec<_>>().join(" = ")
+        };
+        let (line, mark) = match letters.as_slice() {
+            [] if exprs[0].vars().is_empty() => ("Result: true.".to_string(), r"\text{true}".to_string()),
+            [] => ("Result: true for every value.".to_string(), r"\text{true}".to_string()),
+            ls => (
+                format!("Result: true wherever the sum adds up: {}.", ls.iter().map(|s| format!("{s} > 1 (the real part of {s}, for a complex {s})")).collect::<Vec<_>>().join(" and ")),
+                format!(r"\text{{true for }} {}", ls.iter().map(|s| parse::parse(s).map(|e| format!("{} > 1", tex::tex(&e))).unwrap_or_default()).collect::<Vec<_>>().join(r",\; ")),
+            ),
+        };
+        out.push(line);
+        return Ok((out.join("\n"), Some(format!(r"{written} \quad {mark}"))));
+    }
     let named: Vec<String> = match input.get("variables").and_then(Value::as_array) {
         Some(v) => v.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         None => vec![],
@@ -208,6 +238,12 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         _ => unreachable!(),
     };
     out.extend(describe(&result, digits));
+    // Σ 1/n^s is ζ(s) only where it adds up.
+    if first.to_string().contains("sum(") {
+        for s in zeta_letters(&result) {
+            out.push(format!("The sum adds up only for {s} > 1 (the real part of {s}, for a complex {s}); it diverges otherwise."));
+        }
+    }
     // What the widget shows: the formula as it was written (else as read), and its result.
     let as_written = if latex::looks_like(&text) && matches!(action.as_str(), "evaluate" | "simplify" | "expand" | "factor") {
         text.trim().trim_matches('$').trim().to_string()
@@ -220,14 +256,54 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
             _ => tex::tex(&first),
         }
     };
+    // A value the engine keeps as it is (ζ(3)) shows its decimal rather than itself again; one
+    // with ζ in it shows both.
+    let decimal = || {
+        // Below rounding error (ζ at one of its zeros) is 0.
+        if result.vars().is_empty() && result.value().is_some_and(|v| v.norm() < 1e-12) {
+            return Some("0".to_string());
+        }
+        digits::decimal(&result, 15).filter(|_| result.vars().is_empty()).map(|d| d.trim_start_matches("≈ ").trim_end_matches('…').replace("*i", r"\,i"))
+    };
+    let kept = result == simplify(&first) && !matches!(result, E::Num(_)) && !first.to_string().contains("sum(");
     let shown = match &result {
         _ if result.has_undef() => None,
+        _ if kept && decimal().is_some() => decimal().map(|d| format!(r"{as_written} \approx {d}")),
+        _ if zeta_in(&result) && decimal().is_some() => decimal().map(|d| format!(r"{as_written} = {} \approx {d}", tex::tex(&result))),
         E::Fun(f, _) if f == "approx" => Some(format!("{as_written} {}", tex::tex(&result))),
         E::Fun(f, a) if f == "diverges" && a.is_empty() => Some(format!(r"{as_written} \text{{ diverges}}")),
         E::Fun(f, _) if matches!(f.as_str(), "one_sided" | "values") => None,
         _ => Some(format!("{as_written} = {}", tex::tex(&result))),
     };
     Ok((out.join("\n"), shown))
+}
+
+/// Whether ζ appears in `e`.
+fn zeta_in(e: &E) -> bool {
+    e.to_string().contains("zeta(")
+}
+
+/// What ζ is taken at in `e`, where that has a letter in it.
+fn zeta_letters(e: &E) -> Vec<String> {
+    let mut out = vec![];
+    fn walk(e: &E, out: &mut Vec<String>) {
+        match e {
+            E::Fun(f, a) if f == "zeta" && a.len() == 1 && !a[0].vars().is_empty() => {
+                let s = a[0].to_string();
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            E::Fun(_, a) | E::Add(a) | E::Mul(a) => a.iter().for_each(|x| walk(x, out)),
+            E::Pow(b, p) => {
+                walk(b, out);
+                walk(p, out);
+            }
+            _ => {}
+        }
+    }
+    walk(e, &mut out);
+    out
 }
 
 /// "Result:" and "Decimal:" lines, with a note for what was found numerically.
