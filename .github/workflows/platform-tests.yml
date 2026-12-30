@@ -1,7 +1,9 @@
 # Tests on macOS and Linux, sharing one build cache.
 #
-# - A push to main runs them and saves the compiled libraries, so later runs start warm: GitHub
-#   lets every branch read main's cache, never another branch's.
+# - A push to main runs them on Linux and saves the compiled libraries, so later runs start warm:
+#   GitHub lets every branch read main's cache, never another branch's. macOS runs only when the
+#   push touches Mac code (a line naming macos, Cargo.toml or Cargo.lock, build.rs, this file), on
+#   a version tag (once per release), or as below: a macOS minute is listed at ten Linux minutes.
 # - On a work branch, a commit whose message has [platform-test] runs them there (for example
 #   "Clips on macOS: rotation [platform-test]"). Put the test filter after it to run only some:
 #   "[platform-test] clip::".
@@ -13,6 +15,7 @@ name: platform tests
 on:
   push:
     paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/platform-tests.yml"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       filter:
@@ -23,14 +26,43 @@ concurrency:
   group: platform-tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
+  # Which systems this run tests: Linux always; macOS when asked for, on a tag, or when the push
+  # touches Mac code.
+  systems:
     if: >-
       github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, 'refs/tags/v') ||
       contains(github.event.head_commit.message, '[platform-test]')
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          mac=false
+          if [ "$EVENT" = workflow_dispatch ] || [[ "$REF" == refs/tags/v* ]] || [[ "$MESSAGE" == *"[platform-test]"* ]]; then
+            mac=true
+          elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            mac=true
+          elif git diff --name-only "$BEFORE" HEAD | grep -qE '^(Cargo\.toml|Cargo\.lock|build\.rs|\.github/workflows/platform-tests\.yml)$|mac'; then
+            mac=true
+          elif git diff "$BEFORE" HEAD -- src | grep -E '^[+-]' | grep -qi 'macos'; then
+            mac=true
+          fi
+          if [ "$mac" = true ]; then echo 'os=["macos-latest","ubuntu-24.04"]' >> "$GITHUB_OUTPUT"; else echo 'os=["ubuntu-24.04"]' >> "$GITHUB_OUTPUT"; fi
+  test:
+    needs: systems
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04]
+        os: ${{ fromJSON(needs.systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

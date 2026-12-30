@@ -1,6 +1,7 @@
 # Builds Panoram for Windows, macOS and Linux on GitHub's runners. A manual run (workflow_dispatch)
-# or a push to main just builds and keeps the files as workflow artifacts, once the legal pages
-# this code asks people to agree to are live on projord.com (scripts/check-legal-pages.mjs).
+# just builds and keeps the files as workflow artifacts, once the legal pages this code asks people
+# to agree to are live on projord.com (scripts/check-legal-pages.mjs). A push to main builds
+# nothing here: its tests run in platform-tests.yml, and only a tag ships.
 #
 # To ship, push a version tag (git tag v1.2.3 && git push origin v1.2.3), optionally after making a
 # draft release for it with the notes. The tag builds everything (the Mac app notarized), then
@@ -54,9 +55,7 @@ name: release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    tags: ["v*"]  # paths below don't apply to tags: a tag always builds and ships
-    paths: ["src/**", "Cargo.*", "build.rs", "assets/**", "notices/**", "THIRD-PARTY-NOTICES.txt", ".github/workflows/release.yml"]
+    tags: ["v*"]
 
 permissions:
   contents: write
