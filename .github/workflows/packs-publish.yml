@@ -60,9 +60,9 @@ jobs:
       - name: Build the widget packs
         working-directory: packs/widgets
         run: cargo build --release --locked --target wasm32-unknown-unknown
-      - name: Tests (each pack against its built-in widget, the language tables)
-        env: { PANORAM_PACKS_BUILT: "1" }
       - name: Tests, each pack against its built-in widget and the language tables
+        env: { PANORAM_PACKS_BUILT: "1" }
+        run: "cargo test --profile quick --locked -- packed:: lang::"
       - name: Sign and publish what changed
         env:
           PROJORD_WIDGETS_SIGNING_KEY: "${{ secrets.PROJORD_WIDGETS_SIGNING_KEY }}"
