@@ -111,12 +111,22 @@ fn group_text(t: &T) -> Result<String, String> {
     }
 }
 
-/// Where a term ends: the next "+", "-" or "=" at this level after something was taken.
+/// Where a term ends: the next "+", "-" or "=" at this level, outside brackets, after something
+/// was taken.
 fn term_end(items: &[T], from: usize, stop_at_sign: bool) -> usize {
     let mut j = from;
     let mut taken = false;
+    let mut depth = 0usize;
     while j < items.len() {
         match &items[j] {
+            T::Ch('(' | '[') => {
+                depth += 1;
+                taken = true;
+            }
+            // A bracket closing one opened before the term: the term ends with it.
+            T::Ch(')' | ']') if depth == 0 => return j,
+            T::Ch(')' | ']') => depth -= 1,
+            _ if depth > 0 => {}
             T::Ch('=') => return j,
             T::Ch('+') | T::Ch('-') if stop_at_sign && taken => return j,
             t if is_space(t) => {}

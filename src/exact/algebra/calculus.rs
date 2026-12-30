@@ -784,6 +784,7 @@ pub fn product(e: &E, k: &str, a: &E, b: &E) -> E {
             }
             simplify(&expand(&s_mul((lo..=hi).map(|i| simplify(&e.subst(k, &n(i)))).collect())))
         }
+        (Some(lo), None) if b.is_sym("oo") => products::infinite(&e, k, lo).unwrap_or_else(|| E::Fun("product".into(), vec![e, sym(k), a.clone(), b.clone()])),
         _ => E::Fun("product".into(), vec![e, sym(k), a.clone(), b.clone()]),
     }
 }

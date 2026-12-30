@@ -156,6 +156,7 @@ fn fixed(e: &E, places: usize) -> Option<BigInt> {
         E::Num(v) => Some(v.numer() * &one / v.denom()),
         E::Sym(s) if s == "pi" => Some(pi(places)),
         E::Sym(s) if s == "e" => Some(euler(places)),
+        E::Sym(s) if s == "euler_gamma" => Some(euler_gamma(places)),
         E::Add(v) => v.iter().try_fold(BigInt::zero(), |acc, t| Some(acc + fixed(t, places)?)),
         E::Mul(v) => v.iter().try_fold(one.clone(), |acc, t| Some(mulf(&acc, &fixed(t, places)?))),
         E::Pow(b, x) => {
@@ -229,6 +230,46 @@ fn euler(places: usize) -> BigInt {
         k += 1;
     }
     sum / BigInt::from(10).pow(guard as u32)
+}
+
+/// ln 2 times 10^places: 2·atanh(1/3) = Σ 2 / ((2j+1)·3^(2j+1)).
+fn ln2(places: usize) -> BigInt {
+    let one = BigInt::from(10).pow(places as u32);
+    let mut power: BigInt = &one * 2 / 3;
+    let mut sum = BigInt::zero();
+    let mut j = 0u64;
+    while !power.is_zero() {
+        sum += &power / BigInt::from(2 * j + 1);
+        power /= 9;
+        j += 1;
+    }
+    sum
+}
+
+/// Euler's constant γ times 10^places, by Brent and McMillan's method: with n = 2^m,
+/// γ ≈ U/V − ln n, where V = Σ (n^j/j!)² and U = Σ (n^j/j!)²·H_j, wrong by about e^(−4n).
+fn euler_gamma(places: usize) -> BigInt {
+    let guard = 12usize;
+    let p = places + guard;
+    let one = BigInt::from(10).pow(p as u32);
+    // The error e^(−4n) is under 10^(−p) once n ≥ p·ln 10 / 4.
+    let m = (p as f64 * std::f64::consts::LN_10 / 4.0 + 1.0).log2().ceil() as u32;
+    let n = BigInt::from(1u8) << m;
+    let n2 = &n * &n;
+    let ln_n = ln2(p) * BigInt::from(m);
+    // A_0 = −ln n, B_0 = 1; B_j = B_{j−1}·n²/j², A_j = (A_{j−1}·n²/j + B_j)/j.
+    let (mut a, mut b) = (-ln_n.clone(), one.clone());
+    let (mut u, mut v) = (a.clone(), b.clone());
+    let mut j = 1u64;
+    while !b.is_zero() || !a.is_zero() {
+        let jj = BigInt::from(j);
+        b = &b * &n2 / (&jj * &jj);
+        a = (&a * &n2 / &jj + &b) / &jj;
+        u += &a;
+        v += &b;
+        j += 1;
+    }
+    (u * &one / v) / BigInt::from(10).pow(guard as u32)
 }
 
 /// The closest fraction with a denominator up to `max_den` (continued fractions).

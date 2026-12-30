@@ -105,6 +105,16 @@ pub fn run(input: &Value) -> Result<String, String> {
     if !ACTIONS.contains(&action.as_str()) {
         return Err(format!("Unknown action \"{action}\": {}.", ACTIONS.join(", ")));
     }
+    // γ in a value to work out, with nothing else unknown, is Euler's constant, as maths writes it.
+    let mut notes = vec![];
+    if matches!(action.as_str(), "evaluate" | "simplify") && !equations {
+        let mut free = BTreeSet::new();
+        exprs.iter().for_each(|e| e.symbols(&mut free));
+        if free.len() == 1 && free.contains("gamma") {
+            exprs = exprs.iter().map(|e| e.subst("gamma", &sym("euler_gamma"))).collect();
+            notes.push("γ was read as Euler's constant, 0.5772156649...".to_string());
+        }
+    }
     let read: Vec<String> = pieces
         .iter()
         .zip(&exprs)
@@ -118,6 +128,7 @@ pub fn run(input: &Value) -> Result<String, String> {
         })
         .collect();
     let mut out = vec![format!("Read as: {}", read.join("; "))];
+    out.extend(notes);
     let named: Vec<String> = match input.get("variables").and_then(Value::as_array) {
         Some(v) => v.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         None => vec![],

@@ -14,6 +14,7 @@ pub mod latex;
 pub mod matrix;
 pub mod parse;
 pub mod poly;
+pub mod products;
 pub mod simplify;
 pub mod solve;
 pub mod tool;
@@ -45,7 +46,8 @@ pub enum E {
     Undef,
 }
 
-pub const CONSTANTS: [&str; 4] = ["pi", "e", "i", "oo"];
+/// The constants: pi, e, i, infinity and Euler's constant γ (euler_gamma).
+pub const CONSTANTS: [&str; 5] = ["pi", "e", "i", "oo", "euler_gamma"];
 
 pub fn q(n: i64) -> Q {
     Q::from_integer(BigInt::from(n))
@@ -213,6 +215,7 @@ fn numeric(e: &E, env: &dyn Fn(&str) -> Option<C>) -> Option<C> {
         E::Sym(s) => match s.as_str() {
             "pi" => c(std::f64::consts::PI),
             "e" => c(std::f64::consts::E),
+            "euler_gamma" => c(0.577_215_664_901_532_9),
             "i" => Some(C::new(0.0, 1.0)),
             "oo" => c(f64::INFINITY),
             _ => env(s),
