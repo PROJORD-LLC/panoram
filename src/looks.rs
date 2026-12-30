@@ -42,6 +42,7 @@ pub const LOOKS: &[Look] = &[
     Look { name: "WeatherWidget", sources: &[("src/widgets/weather.rs", "pub fn new("), ("src/widgets/weather.rs", "fn sky_px("), ("src/widgets/weather.rs", "fn paint(")] },
     Look { name: "PlayerWidget", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
     Look { name: "TimerWidget", sources: &[("src/widgets/timer.rs", "pub fn sync("), ("src/clock/timer.rs", "pub fn sign(")] },
+    Look { name: "ProgressWidget", sources: &[("src/widgets/progress.rs", "pub fn sync("), ("src/transfers.rs", "pub fn shown(")] },
     Look { name: "AddOnWidget", sources: &[("src/widgets/addon/mod.rs", "pub fn step("), ("src/widgets/addon/mod.rs", "fn paint(")] },
     Look { name: "CheckoutWidget", sources: &[("src/widgets/checkout.rs", "pub struct Room {"), ("src/bar_media.rs", "pub fn checkout_room(")] },
 ];

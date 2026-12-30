@@ -250,11 +250,10 @@ fn language(l: &mut Local, s: &Said) -> Option<Flow> {
         return DONE;
     }
     if lang.code != "en" {
-        ui.message(format!("Getting my {} voice ready\u{2026}", lang.own_name));
-        let status = |s: String| ui.caption(s);
-        let ready = crate::voices::ensure_pack(lang.code, &status)
+        ui.message(format!("Getting my {} voice ready.", lang.own_name));
+        let ready = crate::voices::ensure_pack(lang.code)
             .map_err(|e| format!("{e:#}"))
-            .and_then(|_| voice::model(&status).and_then(|m| m.add_language(lang.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
+            .and_then(|_| voice::model().and_then(|m| m.add_language(lang.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
         if let Err(e) = ready {
             ui.error(format!("Couldn't get the {} voice: {e}", lang.english_name));
             ui.warning("I couldn't download that voice. Check the internet connection and ask me again.");

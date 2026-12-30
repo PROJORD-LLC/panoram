@@ -382,17 +382,19 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     Ok(Some(latest.to_string()))
 }
 
-/// Streams the file to disk. Returns its size and SHA-256 (lowercase hex).
-/// How far the update's download is, 0 to 100 (shown in the bar while it runs).
-static PERCENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How much of the update has downloaded, and its size, in bytes (the progress widget shows it).
+static DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How far the update's download is, 0 to 100.
-pub fn percent() -> u64 {
-    PERCENT.load(std::sync::atomic::Ordering::Relaxed)
+/// How much of the update has downloaded, and its size, in bytes.
+pub fn progress() -> (u64, u64) {
+    (DONE.load(std::sync::atomic::Ordering::Relaxed), SIZE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// Streams the file to disk. Returns its size and SHA-256 (lowercase hex).
 fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result<(u64, String)> {
-    PERCENT.store(0, std::sync::atomic::Ordering::Relaxed);
+    DONE.store(0, std::sync::atomic::Ordering::Relaxed);
+    SIZE.store(size, std::sync::atomic::Ordering::Relaxed);
     let resp = get(agent, url, None)?;
     let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(path)?;
@@ -411,9 +413,7 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result
         }
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])?;
-        if size > 0 {
-            PERCENT.store((total * 100 / size).min(100), std::sync::atomic::Ordering::Relaxed);
-        }
+        DONE.store(total, std::sync::atomic::Ordering::Relaxed);
     }
     file.sync_all()?;
     let hex = crate::fetch::hex(&hasher.finalize());

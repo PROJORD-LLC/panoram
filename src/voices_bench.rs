@@ -322,8 +322,8 @@ fn voice_moves_to_new_files() {
         return;
     }
     let root = crate::config::models_dir().parent().unwrap().to_path_buf();
-    ensure(&dir(), &|s| println!("{s}")).unwrap();
-    ensure_pack("ja", &|s| println!("{s}")).unwrap();
+    ensure(&dir()).unwrap();
+    ensure_pack("ja").unwrap();
     for (f, _) in FILES.iter().chain(GB_FILES) {
         if *f != "gb_gold.json.gz" && *f != "guess_gb-q8.bin" {
             assert!(dir().join(f).is_file(), "{f} not downloaded");

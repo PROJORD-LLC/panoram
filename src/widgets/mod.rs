@@ -30,6 +30,7 @@ pub mod list;
 pub mod parts;
 pub mod picture;
 pub mod player;
+pub mod progress;
 pub mod timer;
 pub mod wallet_card;
 pub mod weather;
@@ -51,13 +52,15 @@ pub enum Kind {
     Player,
     /// The next timer to end (exact/timer.rs): its clock, label and track.
     Timer,
+    /// What's downloading (transfers.rs): how far, and what it is.
+    Progress,
     /// A downloaded widget (addon/): its code and parts install on first use, signed and sandboxed.
     AddOn,
     Checkout,
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Weather, Kind::Player, Kind::Timer, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Weather, Kind::Player, Kind::Timer, Kind::Progress, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +85,9 @@ pub enum Says {
     /// The message that opened it, and the lines it hands Pano (`say`, sandbox.rs); Pano says
     /// when it stops by itself.
     ItsOwnLines,
+    /// Nothing: a status, like the bubble's status line, shown and never spoken (what's
+    /// downloading and how far).
+    Status,
 }
 
 /// What a widget takes besides voice.
@@ -106,6 +112,7 @@ impl Kind {
             Kind::Weather => "WeatherWidget",
             Kind::Player => "PlayerWidget",
             Kind::Timer => "TimerWidget",
+            Kind::Progress => "ProgressWidget",
             Kind::AddOn => "AddOnWidget",
             Kind::Checkout => "CheckoutWidget",
         }
@@ -120,6 +127,7 @@ impl Kind {
             Kind::Weather => "weather",
             Kind::Player => "player",
             Kind::Timer => "timer",
+            Kind::Progress => "progress",
             Kind::AddOn => "add-on",
             Kind::Checkout => "checkout",
         }
@@ -128,7 +136,7 @@ impl Kind {
     pub const fn leaves(self) -> Leaves {
         match self {
             Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather => Leaves::WithMessage,
-            Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
+            Kind::Player | Kind::Timer | Kind::Progress | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
 
@@ -142,6 +150,7 @@ impl Kind {
             Kind::Timer => Says::ItsMessageAndTheEnd,
             Kind::Checkout => Says::ItsMessageAndTheEnd,
             Kind::AddOn => Says::ItsOwnLines,
+            Kind::Progress => Says::Status,
         }
     }
 
@@ -155,7 +164,7 @@ impl Kind {
 
     /// Whether it's drawn in a panel stretched across the bubble (else at its own width).
     pub const fn panel(self) -> bool {
-        matches!(self, Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer)
+        matches!(self, Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer | Kind::Progress)
     }
 
     /// The heavy parts (textures, pictures, sounds, large data) a built-in widget downloads the
@@ -164,7 +173,7 @@ impl Kind {
     /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer | Kind::Progress | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 
@@ -248,25 +257,32 @@ pub(crate) fn panel(x: f32, y: f32, w: f32, h: f32, d: f32, c: &mut [f32; 3], a:
 /// clockwise, in the usage ring's colour, its ends round, as the bubble's own orb draws it
 /// (orb.rs). The timer draws its time left the same way.
 pub(crate) fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    arc_px(dx, dy, r, half, 0.0, f, crate::orb::usage_colour(f), c, a, k);
+}
+
+/// A ring's faint track, and an arc on it in `col`, starting `from` turns clockwise from the top
+/// and `len` turns long, its ends round (the progress widget's).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn arc_px(dx: f32, dy: f32, r: f32, half: f32, from: f32, len: f32, col: [f32; 3], c: &mut [f32; 3], a: &mut f32, k: f32) {
+    use std::f32::consts::TAU;
     let od = dx.hypot(dy);
     let on = (half + 0.5 - (od - r).abs()).clamp(0.0, 1.0);
     if on <= 0.0 {
         return;
     }
     over(c, a, look().text, on * look().line * k);
-    if f <= 0.0 {
+    if len <= 0.0 {
         return;
     }
-    let end = f.min(1.0) * std::f32::consts::TAU;
-    let mut ang = dx.atan2(-dy);
-    if ang < 0.0 {
-        ang += std::f32::consts::TAU;
-    }
+    let start = from.rem_euclid(1.0) * TAU;
+    let end = len.min(1.0) * TAU;
+    let ang = (dx.atan2(-dy) - start).rem_euclid(TAU);
     // On the arc, how far from its line; past it, how far from the round end at either side.
-    let dist = if ang <= end { (od - r).abs() } else { dx.hypot(dy + r).min((dx - r * end.sin()).hypot(dy + r * end.cos())) };
+    let cap = |t: f32| (dx - r * t.sin()).hypot(dy + r * t.cos());
+    let dist = if ang <= end { (od - r).abs() } else { cap(start).min(cap(start + end)) };
     let arc = (half + 0.5 - dist).clamp(0.0, 1.0);
     if arc > 0.0 {
-        over(c, a, crate::orb::usage_colour(f), arc * k);
+        over(c, a, col, arc * k);
     }
 }
 

@@ -1006,7 +1006,7 @@ mod tests {
     fn write_check_clips() {
         let out = std::path::PathBuf::from(std::env::var("PANORAM_TURN_CLIPS").expect("set PANORAM_TURN_CLIPS to a folder"));
         std::fs::create_dir_all(&out).unwrap();
-        let model = crate::voice::model(&|s| eprintln!("{s}")).unwrap();
+        let model = crate::voice::model().unwrap();
         for (tag, text) in CHECK_LINES {
             for v in crate::voices::VOICES {
                 let spoken = model.say(v.id, text, 1.0).unwrap();

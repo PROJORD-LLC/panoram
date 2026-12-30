@@ -440,21 +440,21 @@ fn run(
     let lang = crate::lang::default();
     // Nothing is heard yet: a newer hearing version from Projord goes into use (updates.rs).
     crate::updates::take(&crate::updates::HEARING);
-    let dir = whisper::ready(ui)?;
+    let dir = whisper::ready()?;
     // Pano's setup model, with the speech model's download (nothing without a release).
-    if let Err(e) = crate::router_model::ready(ui) {
+    if let Err(e) = crate::router_model::ready() {
         crate::logs::append("router model", &format!("not downloaded: {e:#}"));
     }
     if !running.load(Ordering::Relaxed) {
         return Ok(());
     }
-    ui.status("Loading speech model…");
+    ui.status("Loading speech model");
     let mut stt = match Stt::load(&dir) {
         Ok(s) => s,
         // A newer version that doesn't load: back to the shipped one.
         Err(e) if crate::updates::active(&crate::updates::HEARING).is_some() => {
             crate::updates::refuse(&crate::updates::HEARING, &e);
-            Stt::load(&whisper::ready(ui)?)?
+            Stt::load(&whisper::ready()?)?
         }
         Err(e) => return Err(e),
     };

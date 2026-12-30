@@ -18,7 +18,7 @@ I stopped because the task was taking too many steps.	मैं रुक गई
 There's no learned model for the program in front. Use play or keep_going instead.	सामने वाले प्रोग्राम के लिए कोई सीखा हुआ मॉडल नहीं है। इसकी जगह play या keep_going इस्तेमाल करें।
 The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	तेज़ प्लेयर यहाँ नहीं चल सकता: सामने वाली विंडो चेकआउट, पेमेंट, मेल या चैट की है, जहाँ उसके तेज़ी से बटन दबाने से कुछ खरीदा या भेजा जा सकता है। यह गेम्स के लिए है।
 Window focused.	विंडो फ़ोकस की गई।
-Watching the screen…	स्क्रीन देख रही हूँ…
+Watching the screen	स्क्रीन देख रही हूँ
 Reuters says" or "according to Wikipedia".	Reuters के मुताबिक" या "Wikipedia के अनुसार"।
 I couldn't check the web, so this may be out of date.	मैं वेब नहीं देख पाई, इसलिए हो सकता है यह जानकारी पुरानी हो।
 Nothing yet this session.	इस सेशन में अभी तक कुछ नहीं।
@@ -85,7 +85,7 @@ That sign-in didn't go through. You can close this tab.	वह साइन-इ�
 Daisy, Daisy, give me your answer, do.	डेज़ी, डेज़ी, मुझे अपना जवाब दो।
 I'm half crazy, all for the love of you.	मैं आधा पागल हूँ, बस तुम्हारे प्यार में।
 But you'll look sweet upon the seat of a bicycle built for two.	पर दो लोगों वाली साइकिल की सीट पर तुम बहुत प्यारी लगोगी।
-Loading speech model…	स्पीच मॉडल लोड हो रहा है…
+Loading speech model	स्पीच मॉडल लोड हो रहा है
 When you're ready, copy your {} key and let me know.	जब आप तैयार हों, अपनी {} key कॉपी करें और मुझे बता दें।
 Should I download the free model?	क्या मैं मुफ़्त मॉडल डाउनलोड कर दूँ?
 The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	क्लिपबोर्ड में {} key नहीं है। पेज से key कॉपी करें, फिर मुझे बता दें।
@@ -93,7 +93,7 @@ The clipboard doesn't hold a {} key. Copy the key from the page, then let me kno
 Sorry, I didn't catch that. Should I download the free model?	माफ़ कीजिए, मैं समझ नहीं पाई। क्या मैं मुफ़्त मॉडल डाउनलोड कर दूँ?
 Voice replies are on.	बोलकर जवाब चालू हैं।
 I'm already speaking {}.	मैं पहले से ही {} बोल रही हूँ।
-Getting my {} voice ready…	मेरी {} आवाज़ तैयार हो रही है…
+Getting my {} voice ready.	मेरी {} आवाज़ तैयार हो रही है।
 I couldn't download that voice. Check the internet connection and ask me again.	मैं वह आवाज़ डाउनलोड नहीं कर पाई। इंटरनेट कनेक्शन देखें और मुझसे फिर से कहें।
 Okay. This is {}, {}.	ठीक है। यह {} है, {}।
 Okay. I'll talk like an old computer until we're done.	ठीक है। जब तक हम काम पूरा नहीं कर लेते, मैं पुराने कंप्यूटर की तरह बोलूँगी।
@@ -353,9 +353,8 @@ Here they are.	ये रहीं।
 Hi, I'm {}.	नमस्ते, मैं {} हूँ।
 Which one would you like?	आप कौन-सी चाहेंगे?
 Hi, I'm {}. This is how I'd sound reading your replies.	नमस्ते, मैं {} हूँ। आपके जवाब पढ़ते हुए मेरी आवाज़ ऐसी सुनाई देगी।
-Thinking…	सोच रही हूँ…
+Thinking	सोच रही हूँ
 Listening	सुन रही हूँ
-Loading speech model…	स्पीच मॉडल लोड हो रहा है…
 Voice replies off	बोलकर जवाब बंद
 Voice replies on	बोलकर जवाब चालू
 Here they are.	ये रहीं।
@@ -471,3 +470,23 @@ What you say becomes text on this computer. Once setup is done, that text and pi
 Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.	सेटअप पूरा होने के बाद, आपके कहने पर मैं आपके लिए यह कंप्यूटर चला सकता हूँ: प्रोग्राम और पेज खोलना, क्लिक करना, टाइप करना और सवालों के जवाब देना।
 This version can't use the AI you set up before, so I've removed it. You can choose Projord's AI or your own again any time.	यह वर्शन आपकी पहले सेट की गई AI इस्तेमाल नहीं कर सकता, इसलिए मैंने उसे हटा दिया है। आप कभी भी फिर से Projord की AI या अपनी AI चुन सकते हैं।
 This version can't use the AI you set up before, so I've removed it and made you a free Projord account. If you already have one, I can use that one instead.	यह वर्शन आपकी पहले सेट की गई AI इस्तेमाल नहीं कर सकता, इसलिए मैंने उसे हटा दिया है और आपके लिए एक मुफ़्त Projord खाता बना दिया है। अगर आपके पास पहले से एक है, तो मैं वही इस्तेमाल कर सकता हूँ।
+Downloading {}	{} डाउनलोड हो रहा है
+Downloaded {}	{} डाउनलोड हो गया
+Couldn't download {}	{} डाउनलोड नहीं हो सका
+{} of {} GB	{} में से {} GB
+{} of {} MB	{} में से {} MB
+{} of {} KB	{} में से {} KB
+{} GB so far	अब तक {} GB
+{} MB so far	अब तक {} MB
+{} KB so far	अब तक {} KB
+Pano's voice	Pano की आवाज़
+Pano's British voice	Pano की ब्रिटिश आवाज़
+the speech model	स्पीच मॉडल
+Pano's setup model	Pano का सेटअप मॉडल
+the voice print model	वॉइस प्रिंट मॉडल
+Pano's ear for names	नामों के लिए Pano के कान
+Pano's maths reader	Pano का गणित रीडर
+Pano's name model	Pano का नाम मॉडल
+Projord's game model	Projord का गेम मॉडल
+{}'s sounds	{} की आवाज़ें
+the {} widget	{} विजेट

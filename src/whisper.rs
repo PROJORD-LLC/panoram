@@ -1,7 +1,6 @@
 //! Local speech-to-text: OpenAI's Whisper (base.en), on Panoram's engine on the graphics card (or candle on
 //! the processor). The model (145 MB at half precision) is downloaded once from Hugging Face.
 
-use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
 use candle_core::{Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
@@ -419,7 +418,7 @@ pub fn hearing_dir() -> std::path::PathBuf {
 /// while the download runs in the background, and changes over at the next start. base.en and the
 /// half copy are removed only once what replaces them is on disk and checked ([`tidy`]). A newer
 /// version from Projord in use (updates.rs) is heard with as it is.
-pub fn ready(ui: &UiHandle) -> Result<std::path::PathBuf> {
+pub fn ready() -> Result<std::path::PathBuf> {
     if let Some(dir) = crate::updates::active(&crate::updates::HEARING) {
         return Ok(dir);
     }
@@ -431,15 +430,15 @@ pub fn ready(ui: &UiHandle) -> Result<std::path::PathBuf> {
     }
     let now = hearing_dir();
     if on_disk(&dir) || (now != dir && crate::lang::default().code == "en") {
-        let (ui, to) = (ui.clone(), dir.clone());
+        let to = dir.clone();
         std::thread::Builder::new().name("speech-update".into()).spawn(move || {
-            if let Err(e) = ensure_model(&to, &ui) {
+            if let Err(e) = ensure_model(&to) {
                 crate::logs::append("speech", &format!("speech model update: {e:#}"));
             }
         })?;
         return Ok(now);
     }
-    ensure_model(&dir, ui)?;
+    ensure_model(&dir)?;
     tidy(&dir);
     Ok(dir)
 }
@@ -472,22 +471,15 @@ fn tidy(dir: &Path) {
 /// builds.projord.com; when it can't be had and no other copy is here, its half-precision copy
 /// there, then OpenAI's original on Hugging Face. A cut-off or wrong file from one source moves on
 /// to the next. A copy from the original is narrowed to half precision when it first loads.
-pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
+pub fn ensure_model(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let all = files(dir);
     if all.iter().all(crate::fetch::is_checked) {
         return Ok(());
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let report = |p: &crate::fetch::Progress| {
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
-            ui.status(format!("Downloading speech model\u{2026} {n}%"));
-        }
-    };
+    let report = |_: &crate::fetch::Progress| {};
     let had = on_disk(dir);
-    if !had {
-        ui.log("Getting the speech model ready (one time only)\u{2026}".to_string());
-    }
     let e = match crate::fetch::get("the speech model", &SOURCES, &all, &stop, &report) {
         Ok(()) => return Ok(()),
         Err(e) => e,
@@ -1311,9 +1303,8 @@ mod tests {
     #[test]
     #[ignore]
     fn speech_first_start_from_projords_copy() {
-        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
         let dir = std::env::temp_dir().join(format!("panoram-first-start-{}", std::process::id()));
-        super::ensure_model(&dir, &ui).unwrap();
+        super::ensure_model(&dir).unwrap();
         assert!(super::files(&dir).iter().all(crate::fetch::is_checked), "Projord's copy not downloaded");
         assert!(!dir.join("model.safetensors").exists(), "the 32-bit file was downloaded too");
         assert!(!dir.join(super::HALF_FILE).exists(), "the half-precision file was downloaded too");

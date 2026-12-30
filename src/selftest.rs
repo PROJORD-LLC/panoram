@@ -2,7 +2,6 @@
 //! any AI service. Screen capture, the change detector, key parsing, the mel filterbank, and
 //! (with a WAV file) local Whisper transcription.
 
-use crate::ui_state::UiHandle;
 use crate::{hands, screen, whisper};
 use anyhow::{bail, Context, Result};
 use std::time::Instant;
@@ -66,8 +65,7 @@ pub fn run(wav: Option<String>) -> Result<()> {
         })
         .count();
     println!("  pitched 30 ms frames: {pitched} (the bubble shows from 4)");
-    let ui = UiHandle::new(eframe::egui::Context::default());
-    let dir = whisper::ready(&ui)?;
+    let dir = whisper::ready()?;
     let t = Instant::now();
     let mut stt = whisper::Stt::load(&dir)?;
     let _ = stt.set_language(crate::lang::default());

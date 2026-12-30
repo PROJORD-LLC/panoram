@@ -60,6 +60,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+thread_local! {
+    /// The download someone waits for on this thread (the game model, asked for by autoplay):
+    /// what it's called, and its place in the progress widget once a file downloads.
+    static SHOWN: std::cell::RefCell<Option<(&'static str, Option<crate::transfers::Transfer>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Counts `n` more bytes to download (`total`) or come (else) on this thread's shown download.
+fn shown_add(n: u64, total: bool) {
+    SHOWN.with_borrow_mut(|s| {
+        let Some((what, t)) = s.as_mut() else { return };
+        let t = t.get_or_insert_with(|| crate::transfers::start(what));
+        if total {
+            t.add_total(n);
+        } else {
+            t.add(n);
+        }
+    });
+}
+
 /// Projord's model keys: (key id, Ed25519 public key in base64). A manifest signed by any of them
 /// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` is Gate's
 /// own, sealed on the owner's PC, used when the owner taps Approve on Gate's page or, with Gate's
@@ -685,6 +704,7 @@ impl Store {
                 continue;
             }
             let part = dir.join(format!("{}.part", f.name));
+            shown_add(f.size, true);
             let mut out = Hashing { file: std::fs::File::create(&part)?, sha: Sha256::new(), size: 0, limit: f.size };
             let got = source.file(kind, m.version, &f.name, f.size, &mut out, &go);
             let sha = crate::fetch::hex(&out.sha.finalize_reset());
@@ -740,6 +760,7 @@ impl Write for Hashing {
         }
         self.sha.update(b);
         self.file.write_all(b)?;
+        shown_add(b.len() as u64, false);
         Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -979,15 +1000,27 @@ pub fn want_game() -> bool {
     }
     let started = std::thread::Builder::new().name("game model download".into()).spawn(|| {
         crate::player::lowest_priority();
-        // Someone asked for it and waits: the orb shows the download, as every download does
-        // (fetch.rs, orb.rs `transfer`).
+        // Someone asked for it and waits: the orb and the progress widget show the download, as
+        // every download does (fetch.rs, orb.rs `transfer`, transfers.rs).
         let _shown = crate::orb::transfer();
+        SHOWN.set(Some(("Projord's game model", None)));
         let s = store();
+        let (mut failed, mut ready) = (false, false);
         for kind in [&PROJORD_GAME, &PROJORD_GAME_FILLER] {
-            if let Err(e) = s.check(kind, &Server::new(), kind.group.keys, env!("CARGO_PKG_VERSION")) {
-                log(&format!("{}: {e:#}", kind.name));
+            match s.check(kind, &Server::new(), kind.group.keys, env!("CARGO_PKG_VERSION")) {
+                Ok(r) => ready |= r,
+                Err(e) => {
+                    log(&format!("{}: {e:#}", kind.name));
+                    failed = true;
+                }
             }
             s.tidy(kind);
+        }
+        // Done, failed, or paused for a game (nothing to show: it carries on later).
+        match SHOWN.take() {
+            Some((_, Some(t))) if failed => t.fail(),
+            Some((_, Some(t))) if ready => t.finish(),
+            _ => {}
         }
         CHECKING.store(false, Ordering::SeqCst);
         GAME_FETCHED.notify();

@@ -134,18 +134,14 @@ pub fn pack_dir(code: &str) -> PathBuf {
 /// Downloads a language's voices and pronunciation files, when missing or changed. When the
 /// download fails but the files an earlier version downloaded are here ([`REPLACED`]), the
 /// language speaks with those and the new ones come at a later try.
-pub fn ensure_pack(code: &str, say: &dyn Fn(String)) -> Result<()> {
+pub fn ensure_pack(code: &str) -> Result<()> {
     let Some((_, list)) = PACKS.iter().find(|(c, _)| *c == code) else { return Ok(()) };
     let to = pack_dir(code);
     std::fs::create_dir_all(&to)?;
     let files: Vec<crate::fetch::File> = list.iter().map(|(f, sha)| crate::fetch::File::new(f, to.join(f), sha)).collect();
     let source = format!("{REPO}/{code}"); // gate: fetch::get checks each source
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let got = crate::fetch::get("Pano's voice", &[source.as_str()], &files, &stop, &|p| {
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
-            say(format!("Downloading Pano's voice\u{2026} {n}%"));
-        }
-    });
+    let got = crate::fetch::get("Pano's voice", &[source.as_str()], &files, &stop, &|_| {});
     usable_anyway(got, &to, list)
 }
 
@@ -407,15 +403,11 @@ pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
     FILES.iter().map(|(f, sha)| crate::fetch::File::new(f, dir.join(f), sha)).collect()
 }
 
-/// Copies or downloads whatever's missing or changed. `say` gets progress for the status line.
+/// Copies or downloads whatever's missing or changed (the progress widget shows the download).
 /// Offline with an earlier version's files, Pano speaks with those ([`REPLACED`]).
-pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
+pub fn ensure(dir: &Path) -> Result<()> {
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let got = crate::fetch::get("Pano's voice", &SOURCES, &files(dir), &stop, &|p| {
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
-            say(format!("Downloading Pano's voice\u{2026} {n}%"));
-        }
-    });
+    let got = crate::fetch::get("Pano's voice", &SOURCES, &files(dir), &stop, &|_| {});
     usable_anyway(got, dir, FILES)
 }
 

@@ -459,6 +459,39 @@ fn every_element_in_the_bar() {
             save("36-timer-message", &mut shows("Your timer for 10 minutes is set.", None, &[]));
             crate::clock::timer::cancel_all();
         }
+        // A download two fifths done, one with no size known, one done and one failed.
+        {
+            crate::transfers::IN_THIS_BAR.set(true);
+            let picture_of = |name: &str| {
+                let mut bar = Bar::new(dpi, AREA);
+                run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+                run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
+                save(name, &mut bar);
+            };
+            crate::transfers::clear();
+            let t = crate::transfers::start("Projord's game model");
+            t.add_total(210_000_000);
+            t.add(84_400_000);
+            picture_of("41-download");
+            drop(t);
+            let t = crate::transfers::start("Pano's voice");
+            t.add(12_300_000);
+            picture_of("42-download-no-size");
+            drop(t);
+            let t = crate::transfers::start("Pano's voice");
+            t.add_total(326_000_000);
+            t.add(326_000_000);
+            t.finish();
+            picture_of("43-download-done");
+            crate::transfers::clear();
+            let t = crate::transfers::start("the speech model");
+            t.add_total(148_000_000);
+            t.add(61_000_000);
+            t.fail();
+            picture_of("44-download-failed");
+            crate::transfers::clear();
+            crate::transfers::IN_THIS_BAR.set(false);
+        }
     }
 }
 

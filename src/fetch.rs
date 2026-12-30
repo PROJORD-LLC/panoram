@@ -98,6 +98,8 @@ struct Shown<'a> {
     report: &'a dyn Fn(&Progress),
     /// The orb splits into six while a real download runs (part P, orb.rs).
     _orb: Option<crate::orb::Activity>,
+    /// Its place in the progress widget's list (transfers.rs), unless quiet.
+    transfer: Option<crate::transfers::Transfer>,
 }
 
 impl<'a> Shown<'a> {
@@ -107,15 +109,21 @@ impl<'a> Shown<'a> {
             j.push(job.clone());
         }
         wake();
-        Shown { job, report, _orb: (!quiet).then(crate::orb::transfer) }
+        Shown { job, report, _orb: (!quiet).then(crate::orb::transfer), transfer: (!quiet).then(|| crate::transfers::start(what)) }
     }
 
     fn add_total(&self, n: u64) {
         self.job.total.fetch_add(n, Ordering::Relaxed);
+        if let Some(t) = &self.transfer {
+            t.add_total(n);
+        }
     }
 
     fn add_done(&self, n: u64) {
         let before = self.job.done.fetch_add(n, Ordering::Relaxed);
+        if let Some(t) = &self.transfer {
+            t.add(n);
+        }
         let total = self.job.total.load(Ordering::Relaxed);
         let t = total.max(1);
         if (before + n) * 100 / t != before * 100 / t {
@@ -196,7 +204,18 @@ pub fn get(what: &str, sources: &[&str], files: &[File], cancel: &AtomicBool, re
     if let Some(f) = missing.iter().find(|f| !is_sha256(&f.sha256)) {
         bail!("{} has no SHA-256 in Panoram's code", f.name);
     }
-    let shown = Shown::new(what, false, report);
+    let mut shown = Shown::new(what, false, report);
+    let got = get_missing(&missing, sources, cancel, &shown);
+    // The progress widget shows how it ended: done, failed, or (stopped on purpose) nothing.
+    match (&got, shown.transfer.take()) {
+        (Ok(()), Some(t)) => t.finish(),
+        (Err(e), Some(t)) if !is_cancelled(e) => t.fail(),
+        _ => {}
+    }
+    got
+}
+
+fn get_missing(missing: &[&File], sources: &[&str], cancel: &AtomicBool, shown: &Shown) -> Result<()> {
     let agent = agent();
     let mut manifests: HashMap<&str, Option<Manifest>> = HashMap::new();
     // The sizes, from the first manifest that has each file, so the progress is right from the
@@ -223,8 +242,8 @@ pub fn get(what: &str, sources: &[&str], files: &[File], cancel: &AtomicBool, re
             }
             let m = manifests.get(src).cloned().flatten();
             let result = match m.as_ref().and_then(|m| entry(m, f)) {
-                Some(e) if !e.parts.is_empty() => in_parts(&agent, src, f, &e, &shown, cancel),
-                _ => whole(&agent, src, f, &shown, !counted[i], cancel),
+                Some(e) if !e.parts.is_empty() => in_parts(&agent, src, f, &e, shown, cancel),
+                _ => whole(&agent, src, f, shown, !counted[i], cancel),
             };
             match result {
                 Ok(()) => {

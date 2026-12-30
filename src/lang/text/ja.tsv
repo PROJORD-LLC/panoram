@@ -18,7 +18,7 @@ I stopped because the task was taking too many steps.	手順が多くなりす�
 There's no learned model for the program in front. Use play or keep_going instead.	前面のプログラムには学習済みのモデルがありません。代わりにplayかkeep_goingを使ってください。
 The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	ここでは高速プレイヤーは使えません。前面のウィンドウが購入、支払い、メール、チャットのウィンドウなので、すばやい操作で何かを買ったり送ったりしてしまうおそれがあります。高速プレイヤーはゲーム用です。
 Window focused.	ウィンドウを前面にしました。
-Watching the screen…	画面を見ています…
+Watching the screen	画面を見ています
 Reuters says" or "according to Wikipedia".	ロイターによると"や"ウィキペディアによれば"のように。
 I couldn't check the web, so this may be out of date.	ウェブを確認できなかったので、情報が古いかもしれません。
 Nothing yet this session.	このセッションではまだ何もありません。
@@ -85,7 +85,7 @@ That sign-in didn't go through. You can close this tab.	サインインできま
 Daisy, Daisy, give me your answer, do.	デイジー、デイジー、答えておくれ。
 I'm half crazy, all for the love of you.	君が好きで、気が変になりそう。
 But you'll look sweet upon the seat of a bicycle built for two.	でも二人乗りの自転車に乗れば、君はきっとすてきだよ。
-Loading speech model…	音声モデルを読み込んでいます…
+Loading speech model	音声モデルを読み込んでいます
 When you're ready, copy your {} key and let me know.	準備ができたら、{}のキーをコピーして教えてください。
 Should I download the free model?	無料のモデルをダウンロードしますか？
 The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	クリップボードに{}のキーがありません。ページからキーをコピーして、教えてください。
@@ -93,7 +93,7 @@ The clipboard doesn't hold a {} key. Copy the key from the page, then let me kno
 Sorry, I didn't catch that. Should I download the free model?	すみません、聞き取れませんでした。無料のモデルをダウンロードしますか？
 Voice replies are on.	音声での返事はオンです。
 I'm already speaking {}.	もう{}で話しています。
-Getting my {} voice ready…	{}の声を準備しています…
+Getting my {} voice ready.	{}の声を準備しています。
 I couldn't download that voice. Check the internet connection and ask me again.	その声をダウンロードできませんでした。インターネット接続を確認して、もう一度頼んでください。
 Okay. This is {}, {}.	わかりました。こちらは{}、{}です。
 Okay. I'll talk like an old computer until we're done.	わかりました。終わるまで、昔のコンピューターみたいに話しますね。
@@ -353,9 +353,8 @@ Here they are.	こちらです。
 Hi, I'm {}.	こんにちは、{}です。
 Which one would you like?	どれがいいですか？
 Hi, I'm {}. This is how I'd sound reading your replies.	こんにちは、{}です。返事を読み上げるときは、こんな声になります。
-Thinking…	考えています…
+Thinking	考えています
 Listening	聞いています
-Loading speech model…	音声モデルを読み込んでいます…
 Voice replies off	音声での返事：オフ
 Voice replies on	音声での返事：オン
 Here they are.	こちらです。
@@ -471,3 +470,23 @@ What you say becomes text on this computer. Once setup is done, that text and pi
 Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.	セットアップが終わったら、お願いされたときにこのコンピューターを代わりに操作できます。プログラムやページを開く、クリックする、入力する、質問に答えるなどです。
 This version can't use the AI you set up before, so I've removed it. You can choose Projord's AI or your own again any time.	このバージョンでは、以前に設定したAIを使えないため、削除しました。ProjordのAIかご自分のAIを、いつでもまた選べます。
 This version can't use the AI you set up before, so I've removed it and made you a free Projord account. If you already have one, I can use that one instead.	このバージョンでは、以前に設定したAIを使えないため、削除して無料のProjordアカウントを作成しました。すでにアカウントをお持ちなら、そちらを使うこともできます。
+Downloading {}	{}をダウンロード中
+Downloaded {}	{}をダウンロードしました
+Couldn't download {}	{}をダウンロードできませんでした
+{} of {} GB	{} / {} GB
+{} of {} MB	{} / {} MB
+{} of {} KB	{} / {} KB
+{} GB so far	これまでに{} GB
+{} MB so far	これまでに{} MB
+{} KB so far	これまでに{} KB
+Pano's voice	Panoの声
+Pano's British voice	Panoのイギリス英語の声
+the speech model	音声モデル
+Pano's setup model	Panoのセットアップモデル
+the voice print model	声紋モデル
+Pano's ear for names	Panoの名前の聞き取り
+Pano's maths reader	Panoの数式リーダー
+Pano's name model	Panoの名前モデル
+Projord's game model	Projordのゲームモデル
+{}'s sounds	{}のサウンド
+the {} widget	{}ウィジェット

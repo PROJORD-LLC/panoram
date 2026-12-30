@@ -18,7 +18,7 @@ I stopped because the task was taking too many steps.	步骤太多了，所以�
 There's no learned model for the program in front. Use play or keep_going instead.	最前面的程序没有学过的模型。请改用 play 或 keep_going。
 The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	快速播放器不能在这里运行：最前面的窗口是结账、付款、邮件或聊天窗口，快速按键可能会买下或发出什么东西。它是给游戏用的。
 Window focused.	窗口已切到前面。
-Watching the screen…	正在看屏幕…
+Watching the screen	正在看屏幕
 Reuters says" or "according to Wikipedia".	路透社报道"或"据维基百科"。
 I couldn't check the web, so this may be out of date.	我没能查网络，所以这可能不是最新的。
 Nothing yet this session.	这次还没有内容。
@@ -85,7 +85,7 @@ That sign-in didn't go through. You can close this tab.	登录没有成功。你
 Daisy, Daisy, give me your answer, do.	黛西，黛西，给我你的回答吧。
 I'm half crazy, all for the love of you.	我为你的爱几乎发狂。
 But you'll look sweet upon the seat of a bicycle built for two.	但你坐在双人自行车上，一定很可爱。
-Loading speech model…	正在加载语音模型…
+Loading speech model	正在加载语音模型
 When you're ready, copy your {} key and let me know.	准备好了就复制你的 {} 密钥，然后告诉我。
 Should I download the free model?	要我下载免费模型吗？
 The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	剪贴板里没有 {} 密钥。从页面复制密钥，然后告诉我。
@@ -93,7 +93,7 @@ The clipboard doesn't hold a {} key. Copy the key from the page, then let me kno
 Sorry, I didn't catch that. Should I download the free model?	抱歉，我没听清。要我下载免费模型吗？
 Voice replies are on.	语音回复已开启。
 I'm already speaking {}.	我已经在说{}了。
-Getting my {} voice ready…	正在准备我的{}声音…
+Getting my {} voice ready.	正在准备我的{}声音。
 I couldn't download that voice. Check the internet connection and ask me again.	我没能下载那个声音。请检查网络连接，再问我一次。
 Okay. This is {}, {}.	好的。这是{}，{}。
 Okay. I'll talk like an old computer until we're done.	好的。我会像老式电脑那样说话，直到我们结束。
@@ -353,9 +353,8 @@ Here they are.	都在这里。
 Hi, I'm {}.	你好，我是{}。
 Which one would you like?	你想要哪一个？
 Hi, I'm {}. This is how I'd sound reading your replies.	你好，我是{}。我读你的回复时就是这个声音。
-Thinking…	正在思考…
+Thinking	正在思考
 Listening	正在听
-Loading speech model…	正在加载语音模型…
 Voice replies off	语音回复：关
 Voice replies on	语音回复：开
 Here they are.	都在这里。
@@ -471,3 +470,23 @@ What you say becomes text on this computer. Once setup is done, that text and pi
 Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.	设置完成后，你让我做事时，我可以替你操作这台电脑：打开程序和网页、点击、打字，以及回答问题。
 This version can't use the AI you set up before, so I've removed it. You can choose Projord's AI or your own again any time.	这个版本无法使用你之前设置的 AI，所以我已经把它移除了。你随时可以重新选择 Projord 的 AI 或你自己的。
 This version can't use the AI you set up before, so I've removed it and made you a free Projord account. If you already have one, I can use that one instead.	这个版本无法使用你之前设置的 AI，所以我已经把它移除，并为你创建了一个免费的 Projord 账户。如果你已经有账户，我可以改用那个。
+Downloading {}	正在下载{}
+Downloaded {}	{}已下载
+Couldn't download {}	无法下载{}
+{} of {} GB	{} / {} GB
+{} of {} MB	{} / {} MB
+{} of {} KB	{} / {} KB
+{} GB so far	已下载 {} GB
+{} MB so far	已下载 {} MB
+{} KB so far	已下载 {} KB
+Pano's voice	Pano 的声音
+Pano's British voice	Pano 的英式声音
+the speech model	语音模型
+Pano's setup model	Pano 的设置模型
+the voice print model	声纹模型
+Pano's ear for names	Pano 的名字识别
+Pano's maths reader	Pano 的数学阅读器
+Pano's name model	Pano 的名字模型
+Projord's game model	Projord 的游戏模型
+{}'s sounds	{}的声音
+the {} widget	{}小组件

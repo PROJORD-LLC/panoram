@@ -83,19 +83,14 @@ pub fn sources() -> Vec<&'static str> {
 
 /// Gets the released file onto this computer (copied from the full build when it carries it), with
 /// the speech model's first download. Nothing happens without a release.
-pub fn ready(ui: &crate::ui_state::UiHandle) -> Result<()> {
+pub fn ready() -> Result<()> {
     let files = files(&crate::config::models_dir());
     if files.is_empty() || files.iter().all(crate::fetch::is_checked) {
         warm();
         return Ok(());
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let report = |p: &crate::fetch::Progress| {
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
-            ui.status(format!("Downloading Pano's setup model\u{2026} {n}%"));
-        }
-    };
-    crate::fetch::get("Pano's setup model", &sources(), &files, &stop, &report)?;
+    crate::fetch::get("Pano's setup model", &sources(), &files, &stop, &|_| {})?;
     warm();
     Ok(())
 }

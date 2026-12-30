@@ -167,6 +167,7 @@ mod voiceprint;
 mod wake;
 mod wav;
 mod fetch;
+mod transfers;
 mod fonts;
 mod bundle;
 mod widgets;
@@ -716,8 +717,8 @@ struct App {
     /// The installed version was started to take over (updater::restart).
     update_restarted: bool,
     /// While an update downloads and installs: the orb split into six (which keeps the bar up)
-    /// and the last percent shown.
-    update_shown: Option<(orb::Activity, u64)>,
+    /// and its place in the progress widget.
+    update_shown: Option<(orb::Activity, transfers::Transfer)>,
     /// Turned on once as Panoram started.
     turned_on_at_start: bool,
     /// Started by the computer at sign-in, with setup done: it starts asleep (part K).
@@ -880,7 +881,7 @@ impl App {
         self.cfg.save();
         self.ui.clear();
         usage::reset();
-        self.ui.status("Starting…");
+        self.ui.status("Starting");
         let greeting = self.start_notice(greeting);
         self.engine = Some(match first {
             Some(first) => Engine::start_woken(s, self.ui.clone(), bar, greeting, Some(first)),
@@ -1156,20 +1157,21 @@ impl eframe::App for App {
                 care::Request::DeleteData => self.delete_data(ctx),
             }
         }
-        // An update on its way: the bar stays up with the six orbs and how far it is. Asleep,
+        // An update on its way: the six orbs, and the progress widget with how far it is. Asleep,
         // nothing shows: it installs quietly.
         match self.updater.state() {
             updater::State::Installing(v) if self.sleeper.is_none() => {
-                let n = updater::percent() / 10 * 10;
-                if self.update_shown.as_ref().is_none_or(|(_, shown)| *shown != n) {
-                    let guard = self.update_shown.take().map(|(g, _)| g).unwrap_or_else(orb::transfer);
-                    self.ui.caption(format!("Updating Panoram to {v}\u{2026} {n}%"));
-                    self.update_shown = Some((guard, n));
-                }
+                let (done, size) = updater::progress();
+                let (_, shown) = self.update_shown.get_or_insert_with(|| (orb::transfer(), transfers::start(&format!("Panoram {v}"))));
+                shown.set(done, size);
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
-            _ if self.update_shown.take().is_some() => self.ui.clear_caption(),
-            _ => {}
+            updater::State::Ready(_) => {
+                if let Some((_, shown)) = self.update_shown.take() {
+                    shown.finish();
+                }
+            }
+            _ => self.update_shown = None,
         }
         // An update installed: while Pano is asleep, the new version takes over at once (asleep
         // too); while it's on, it's said once, in green, and waits for sleep.

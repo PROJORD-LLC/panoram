@@ -20,6 +20,7 @@ use crate::widgets::flight::FlightCard;
 use crate::widgets::weather::WeatherCard;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
+use crate::widgets::progress::Progress;
 use crate::widgets::timer::Timer;
 use crate::widgets::wallet_card::Shown as WalletCard;
 use crate::widgets::{At, Input, Kind, Leaves, Widget};
@@ -91,6 +92,8 @@ pub(crate) struct Media {
     player_version: u64,
     /// The next timer to end (exact/timer.rs).
     timer: Option<Timer>,
+    /// What's downloading (transfers.rs).
+    progress: Option<Progress>,
     /// A downloaded widget (widgets/addon/), and when it came (its clock).
     addon: Option<(AddOn, std::time::Instant)>,
     checkout: Option<Room>,
@@ -168,6 +171,9 @@ impl Media {
         let (timer, resized) = Timer::sync(self.timer.take(), dpi, max_w);
         self.timer = timer;
         changed |= resized;
+        let (progress, resized) = Progress::sync(self.progress.take(), dpi, max_w, self.reduce);
+        self.progress = progress;
+        changed |= resized;
         // A downloaded widget: taken in, closed, or run for this frame; Pano says its lines.
         let (new, close) = crate::widgets::addon::take();
         if close && self.addon.take().is_some() {
@@ -203,13 +209,14 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 8] = [
+        let all: [Option<&dyn Widget>; 9] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.flight.as_ref().map(|w| w as &dyn Widget),
             self.weather.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
             self.timer.as_ref().map(|w| w as &dyn Widget),
+            self.progress.as_ref().map(|w| w as &dyn Widget),
             self.addon.as_ref().map(|(w, _)| w as &dyn Widget),
             self.checkout.as_ref().map(|w| w as &dyn Widget),
         ];
@@ -426,6 +433,7 @@ mod tests {
         let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
         let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
         let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
+        let progress = Progress::lay_out(crate::widgets::progress::tests::key(&long), dpi, room);
         let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
         let weather = WeatherCard::new(&crate::weather::tests::sample(), dpi, room, false);
         Media {
@@ -436,6 +444,7 @@ mod tests {
             weather: Some(weather),
             player: Some(player),
             timer: Some(timer),
+            progress: Some(progress),
             addon: Some((addon, std::time::Instant::now())),
             checkout: Some(Room { dpi }),
             reduce: true,
@@ -467,9 +476,12 @@ mod tests {
             swap(&mut a.timer, &mut b.timer);
         }
         if on(6) {
-            swap(&mut a.addon, &mut b.addon);
+            swap(&mut a.progress, &mut b.progress);
         }
         if on(7) {
+            swap(&mut a.addon, &mut b.addon);
+        }
+        if on(8) {
             swap(&mut a.checkout, &mut b.checkout);
         }
     }

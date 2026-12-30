@@ -523,7 +523,7 @@ fn check_clips(folder: &str) -> Result<Vec<Clip>> {
             }
         }
     } else {
-        let model = crate::voice::model(&|s| eprintln!("{s}")).map_err(|e| anyhow!(e))?;
+        let model = crate::voice::model().map_err(|e| anyhow!(e))?;
         for p in WAKES {
             synthesize(&model, p, true, &mut clips);
         }
@@ -682,7 +682,7 @@ pub fn wake_bench() -> Result<String> {
         "Turn left at the next light, then keep going straight.",
         "I can't believe how fast this year went by.",
     ];
-    let model = crate::voice::model(&|s| eprintln!("{s}")).map_err(|e| anyhow!(e))?;
+    let model = crate::voice::model().map_err(|e| anyhow!(e))?;
     let mut sound: Vec<f32> = Vec::new();
     let mut seed = 7u32;
     'fill: loop {
@@ -929,7 +929,7 @@ mod tests {
     #[ignore]
     fn stop_is_heard_over_the_ring() {
         use crate::meter::VoiceMeter;
-        let model = crate::voice::model(&|s| eprintln!("{s}")).expect("Pano's voice");
+        let model = crate::voice::model().expect("Pano's voice");
         let mut stt = load_stt().expect("the speech model");
         let (ring, alert) = crate::chime::ring_for_test();
         let start = alert / 10f32.powf(crate::chime::ALERT_DB / 20.0);

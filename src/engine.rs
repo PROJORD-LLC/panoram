@@ -699,7 +699,7 @@ fn controller(
             let _ = speak.send(line);
             continue;
         }
-        ui.status("Thinking…");
+        ui.status("Thinking");
 
         let recent: Vec<String> = transcript.lines();
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
@@ -1457,10 +1457,9 @@ fn follow_language(lang: &'static crate::lang::Language, ui: &UiHandle) {
         return;
     }
     if lang.code != "en" {
-        let status = |s: String| ui.caption(s);
-        let ready = crate::voices::ensure_pack(lang.code, &status)
+        let ready = crate::voices::ensure_pack(lang.code)
             .map_err(|e| format!("{e:#}"))
-            .and_then(|_| voice::model(&status).and_then(|m| m.add_language(lang.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
+            .and_then(|_| voice::model().and_then(|m| m.add_language(lang.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
         if let Err(e) = ready {
             ui.log(format!("Heard {}, but its voice couldn't be had, so I'm staying in {}: {e}", lang.english_name, crate::lang::current().english_name));
             crate::lang::heard(crate::lang::current());

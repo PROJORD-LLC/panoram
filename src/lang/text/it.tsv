@@ -18,7 +18,7 @@ I stopped because the task was taking too many steps.	Mi sono fermato perché l'
 There's no learned model for the program in front. Use play or keep_going instead.	Non c'è un modello appreso per il programma in primo piano. Usa invece play o keep_going.
 The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	Il giocatore veloce non può funzionare qui: la finestra in primo piano è un checkout, un pagamento, una mail o una chat, dove i suoi tasti rapidi potrebbero comprare o inviare qualcosa. È fatto per i giochi.
 Window focused.	Finestra attivata.
-Watching the screen…	Guardo lo schermo…
+Watching the screen	Guardo lo schermo
 Reuters says" or "according to Wikipedia".	Reuters riporta" o "secondo Wikipedia".
 I couldn't check the web, so this may be out of date.	Non sono riuscito a controllare sul web, quindi potrebbe non essere aggiornato.
 Nothing yet this session.	Ancora niente in questa sessione.
@@ -85,7 +85,7 @@ That sign-in didn't go through. You can close this tab.	L'accesso non è andato 
 Daisy, Daisy, give me your answer, do.	Daisy, Daisy, give me your answer, do.
 I'm half crazy, all for the love of you.	I'm half crazy, all for the love of you.
 But you'll look sweet upon the seat of a bicycle built for two.	But you'll look sweet upon the seat of a bicycle built for two.
-Loading speech model…	Caricamento del modello vocale…
+Loading speech model	Caricamento del modello vocale
 When you're ready, copy your {} key and let me know.	Quando vuoi, copia la tua chiave {} e dimmelo.
 Should I download the free model?	Scarico il modello gratuito?
 The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	Negli appunti non c'è una chiave {}. Copia la chiave dalla pagina, poi dimmelo.
@@ -93,7 +93,7 @@ The clipboard doesn't hold a {} key. Copy the key from the page, then let me kno
 Sorry, I didn't catch that. Should I download the free model?	Scusa, non ho capito. Scarico il modello gratuito?
 Voice replies are on.	Le risposte vocali sono attive.
 I'm already speaking {}.	Parlo già {}.
-Getting my {} voice ready…	Preparo la mia voce in {}…
+Getting my {} voice ready.	Preparo la mia voce in {}.
 I couldn't download that voice. Check the internet connection and ask me again.	Non sono riuscito a scaricare quella voce. Controlla la connessione a Internet e chiedimelo di nuovo.
 Okay. This is {}, {}.	Ok. Ecco {}, {}.
 Okay. I'll talk like an old computer until we're done.	Ok. Parlerò come un vecchio computer finché non abbiamo finito.
@@ -353,9 +353,8 @@ Here they are.	Eccole.
 Hi, I'm {}.	Ciao, sono {}.
 Which one would you like?	Quale preferisci?
 Hi, I'm {}. This is how I'd sound reading your replies.	Ciao, sono {}. Ecco come suonerei leggendo le tue risposte.
-Thinking…	Sto pensando…
+Thinking	Sto pensando
 Listening	In ascolto
-Loading speech model…	Caricamento del modello vocale…
 Voice replies off	Risposte vocali disattivate
 Voice replies on	Risposte vocali attive
 Here they are.	Eccole.
@@ -471,3 +470,23 @@ What you say becomes text on this computer. Once setup is done, that text and pi
 Once setup is done, I can use this computer for you when you ask: open programs and pages, click, type, and answer questions.	Finita la configurazione, posso usare questo computer per te quando me lo chiedi: aprire programmi e pagine, fare clic, scrivere e rispondere alle domande.
 This version can't use the AI you set up before, so I've removed it. You can choose Projord's AI or your own again any time.	Questa versione non può usare l'IA che avevi configurato prima, quindi l'ho rimossa. Puoi scegliere di nuovo l'IA di Projord o la tua quando vuoi.
 This version can't use the AI you set up before, so I've removed it and made you a free Projord account. If you already have one, I can use that one instead.	Questa versione non può usare l'IA che avevi configurato prima, quindi l'ho rimossa e ti ho creato un account Projord gratuito. Se ne hai già uno, posso usare quello.
+Downloading {}	Download di {}
+Downloaded {}	{} scaricato
+Couldn't download {}	Impossibile scaricare {}
+{} of {} GB	{} di {} GB
+{} of {} MB	{} di {} MB
+{} of {} KB	{} di {} KB
+{} GB so far	{} GB finora
+{} MB so far	{} MB finora
+{} KB so far	{} KB finora
+Pano's voice	la voce di Pano
+Pano's British voice	la voce britannica di Pano
+the speech model	il modello vocale
+Pano's setup model	il modello di configurazione di Pano
+the voice print model	il modello di impronta vocale
+Pano's ear for names	l'orecchio di Pano per i nomi
+Pano's maths reader	il lettore di matematica di Pano
+Pano's name model	il modello del nome di Pano
+Projord's game model	il modello di gioco di Projord
+{}'s sounds	i suoni di {}
+the {} widget	il widget {}

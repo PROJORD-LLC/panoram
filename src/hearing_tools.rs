@@ -30,7 +30,7 @@ pub fn say_lines(list: &str, folder: &str) -> Result<String> {
     let text = std::fs::read_to_string(list).with_context(|| format!("read {list}"))?;
     let out = Path::new(folder);
     std::fs::create_dir_all(out)?;
-    let model = crate::voice::model(&|s| eprintln!("{s}")).map_err(|e| anyhow!(e))?;
+    let model = crate::voice::model().map_err(|e| anyhow!(e))?;
     let mut packs = std::collections::HashSet::new();
     let (mut made, mut kept, mut failed) = (0, 0, 0);
     for (n, row) in text.lines().enumerate() {
@@ -56,7 +56,7 @@ pub fn say_lines(list: &str, folder: &str) -> Result<String> {
         for v in ids {
             let lang = crate::voices::info(v).lang;
             if lang != "en" && packs.insert(lang) {
-                crate::voices::ensure_pack(lang, &|s| eprintln!("{s}"))?;
+                crate::voices::ensure_pack(lang)?;
             }
         }
         let speed: f32 = speed.parse().unwrap_or(1.0);
@@ -109,7 +109,7 @@ pub fn hear_words(list: &str, out: &str) -> Result<String> {
     let text = std::fs::read_to_string(list).with_context(|| format!("read {list}"))?;
     // A computer that hasn't run Panoram yet (a training machine) fetches them as the app does.
     crate::phones::ensure(&crate::phones::dir())?;
-    crate::voices::ensure(&crate::voices::dir(), &|_| {})?;
+    crate::voices::ensure(&crate::voices::dir())?;
     let rec = crate::phones::recognizer()?;
     let voice = crate::voices::Model::load(&crate::voices::dir())?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);

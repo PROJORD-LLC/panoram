@@ -431,14 +431,10 @@ fn published(dir: &Path) -> crate::fetch::File {
 
 /// Downloads the model unless the one wanted is there (checked against its SHA-256, so a corrupt
 /// or old file is replaced): from Projord, else Hugging Face.
-pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
+pub fn ensure(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let stop = std::sync::atomic::AtomicBool::new(false);
-    crate::fetch::get("the voice print model", &[REPO, BACKUP], &[published(dir)], &stop, &|p| { // gate: fetch::get checks each source
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && *n > 0) {
-            say(format!("Getting ready to learn your voice… {n}%"));
-        }
-    })
+    crate::fetch::get("the voice print model", &[REPO, BACKUP], &[published(dir)], &stop, &|_| {}) // gate: fetch::get checks each source
 }
 
 /// The speaker model on Panoram's engine, and its last layer.
@@ -707,7 +703,7 @@ fn work(rx: Receiver<Job>) {
                 }
             }
             let d = dir();
-            ensure(&d, &|_| {})?;
+            ensure(&d)?;
             let m = Model::load(&d, false)?;
             *model = Some(m);
         }
@@ -1073,7 +1069,7 @@ mod tests {
         let (mine, others) = (list("PANORAM_VOICEPRINT_YOU"), list("PANORAM_VOICEPRINT_OTHERS"));
         let read = |p: &Path| crate::whisper::read_wav(p).unwrap();
         let d = dir();
-        ensure(&d, &|_| {}).unwrap();
+        ensure(&d).unwrap();
         let windows_each: usize = std::env::var("PANORAM_VOICEPRINT_WINDOWS").ok().and_then(|v| v.parse().ok()).unwrap_or(CHECK_WINDOWS);
         println!("windows per clip: {windows_each}");
         for cpu_only in [false, true] {

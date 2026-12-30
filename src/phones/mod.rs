@@ -121,7 +121,7 @@ pub fn recognizer() -> Result<Recognizer> {
 /// name can't be found in what was heard.
 pub fn learn(pcm16: &[f32], text: &str, name: &str) -> Result<Option<String>> {
     let heard = recognizer()?.phones(pcm16)?;
-    let model = crate::voice::model(&|_| {}).map_err(|e| anyhow!(e))?;
+    let model = crate::voice::model().map_err(|e| anyhow!(e))?;
     let voice = crate::voice::voice();
     let guide = |w: &str| model.phonemes(&voice, w).unwrap_or_default();
     Ok(sounds_from(&heard, text, name, &guide))

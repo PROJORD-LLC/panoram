@@ -104,7 +104,7 @@ fn sleep_by_voice(running: &AtomicBool) {
 /// anytime by asking.
 fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &voice::Speak, voice_meter: Arc<VoiceMeter>) {
     crate::profile::set_language_offered();
-    if crate::voices::ensure_pack(l.code, &|s| ui.caption(s)).is_err() {
+    if crate::voices::ensure_pack(l.code).is_err() {
         return;
     }
     let ask = crate::lang::tr_in(l, &format!("I can speak {} too. Shall we carry on in {}?", l.own_name, l.own_name));
@@ -1137,7 +1137,7 @@ pub(super) fn voice_print_by_voice(
             ui.message(vp::PREPARING);
             say(vp::PREPARING);
         }
-        if let Err(e) = vp::ensure(&vp::dir(), &|s| ui.status(s)) {
+        if let Err(e) = vp::ensure(&vp::dir()) {
             ui.error(format!("Voice print model: {e:#}"));
             ui.warning(vp::BROKEN);
             say(vp::BROKEN);

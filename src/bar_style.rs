@@ -605,6 +605,7 @@ mod tests {
             ("src/widgets/list.rs", &["orb_px", "dot", "tokens_px", "paint_pic"], &["NAME_SHARE"]),
             ("src/widgets/player.rs", &["default_cover"], &[]),
             ("src/widgets/timer.rs", &[], &["TICK_DRAW"]),
+            ("src/widgets/progress.rs", &[], &["EASE_S", "ARC", "TURNS_PER_S"]),
             ("src/widgets/game.rs", &[], &[]),
             ("src/widgets/flight.rs", &[], &[]),
             ("src/widgets/weather.rs", &["sky_px"], &[]),

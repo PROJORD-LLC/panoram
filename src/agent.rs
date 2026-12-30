@@ -991,7 +991,6 @@ fn execute_batch(
         // download is, then plays (owner, Dec 27, 2026: Pano said it was playing while the model
         // was still downloading). A stop ends the wait.
         if call.action == "autoplay" && crate::game::model().is_none() && crate::updates::want_game() {
-            ctx.ui.caption("Downloading");
             let cancel = &ctx.cancel;
             crate::updates::GAME_FETCHED.wait_timeout_until(GAME_FETCH_WAIT, || !crate::updates::game_fetching() || cancel.load(Ordering::Relaxed));
         }
@@ -1577,7 +1576,7 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, view: 
         }
         Action::WaitForScreenChange(timeout) => {
             // Tier 1 -> Tier 3 wake-up: block on the pixel-diff watcher, not on the model.
-            ctx.ui.status("Watching the screen…");
+            ctx.ui.status("Watching the screen");
             let seq = ctx.eyes.seq();
             let changed = ctx
                 .eyes
