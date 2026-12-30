@@ -21,5 +21,5 @@ pub static LANG: Language = Language {
     verbs: &[],
     offer_yes: &[],
     verbs_last: false,
-    text: "",
+    text: include_str!("text/en.tsv"),
 };

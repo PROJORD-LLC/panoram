@@ -1,0 +1,115 @@
+# Publishes Panoram's own packs (src/packs.rs) on the one update path, so what Panoram shows, says
+# and plays changes without a release. Runs on main when a pack's sources change; signs and
+# uploads only packs whose files differ from the live ones (scripts/sign-widget.mjs --if-changed),
+# after the tests that check them pass.
+#
+# - Widget packs (packs/widgets/<widget>, built to WebAssembly): updates/widgets/pano-<widget>,
+#   signed with PROJORD_WIDGETS_SIGNING_KEY (w1).
+# - Data packs: text-<language> (src/lang/text/<code>.tsv as lines.tsv), looks
+#   (assets/projord-look.json as looks.json) and sounds (assets/sounds/*.flac): updates/data/<name>,
+#   signed with PROJORD_DATA_SIGNING_KEY (d1). Skipped until that key is set.
+#
+# Secrets as widgets-publish.yml, plus PROJORD_DATA_SIGNING_KEY (projord-ops:
+# npm run keys:apply -- --only data-signing; its public half goes in DATA_KEYS in src/updates.rs).
+name: packs publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packs/**"
+      - "src/lang/text/**"
+      - "assets/projord-look.json"
+      - "assets/sounds/*.flac"
+      - "src/widgets/**"
+      - "scripts/sign-widget.mjs"
+      - ".github/workflows/packs-publish.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packs-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: platform-tests
+          workspaces: |
+            .
+            packs/widgets
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev \
+            libasound2-dev libspeechd-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libxrandr-dev libxkbcommon-dev libxi-dev libxtst-dev libx11-dev libdbus-1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev \
+            cmake nasm
+      - name: Build the widget packs
+        working-directory: packs/widgets
+        run: cargo build --release --locked --target wasm32-unknown-unknown
+      - name: Tests (each pack against its built-in widget, the language tables)
+        env: { PANORAM_PACKS_BUILT: "1" }
+        run: cargo test --profile quick --locked -- packed:: lang::
+      - name: Sign and publish what changed
+        env:
+          PROJORD_WIDGETS_SIGNING_KEY: "${{ secrets.PROJORD_WIDGETS_SIGNING_KEY }}"
+          PROJORD_DATA_SIGNING_KEY: "${{ secrets.PROJORD_DATA_SIGNING_KEY }}"
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_R2_RELEASES_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}"
+        run: |
+          set -euo pipefail
+          SIGN="node scripts/sign-widget.mjs"
+          R2_ACCESS_KEY_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id)
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_DEFAULT_REGION=auto
+          export AWS_SECRET_ACCESS_KEY=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d' ' -f1)
+          put() { aws s3 cp "$2" "s3://projord-builds/updates/$1" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --cache-control "$3" --only-show-errors; }
+          # The files first, each version in its own folder, then the document that names them.
+          publish() {
+            local group="$1" name="$2" dir="$3"
+            [ -f "$dir/update.json" ] || return 0
+            local serial; serial=$(jq -r '.manifest | fromjson | .serial' "$dir/update.json")
+            for f in $(jq -r '.manifest | fromjson | .files[].name' "$dir/update.json"); do
+              put "$group/$name/$serial/$f" "$dir/$f" "public, max-age=31536000, immutable"
+            done
+            put "$group/$name.json" "$dir/update.json" "public, max-age=300"
+            echo "published $group/$name as serial $serial"
+          }
+          out=$(mktemp -d)
+          for src in packs/widgets/*/manifest.json; do
+            w=$(basename "$(dirname "$src")")
+            name="pano-$w"
+            dir="$out/$name"; mkdir -p "$dir"
+            cp "$src" "$dir/manifest.json"
+            cp "packs/widgets/target/wasm32-unknown-unknown/release/pano_$w.wasm" "$dir/widget.wasm"
+            $SIGN sign --key-id w1 --keys-from src/widgets/addon/manifest.rs --if-changed "$dir"
+            publish widgets "$name" "$dir"
+          done
+          if [ -z "$PROJORD_DATA_SIGNING_KEY" ]; then
+            echo "::notice::PROJORD_DATA_SIGNING_KEY isn't set: the text, looks and sounds packs wait for it"
+            exit 0
+          fi
+          data() {
+            $SIGN sign-data --key-id d1 --keys-from src/updates.rs --if-changed "$1" "$2"
+            publish data "$1" "$2"
+          }
+          for t in src/lang/text/*.tsv; do
+            code=$(basename "$t" .tsv | tr 'A-Z' 'a-z')
+            dir="$out/text-$code"; mkdir -p "$dir"; cp "$t" "$dir/lines.tsv"
+            data "text-$code" "$dir"
+          done
+          mkdir -p "$out/looks"; cp assets/projord-look.json "$out/looks/looks.json"; data looks "$out/looks"
+          mkdir -p "$out/sounds"; cp assets/sounds/*.flac "$out/sounds/"; data sounds "$out/sounds"

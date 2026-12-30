@@ -169,8 +169,28 @@ fn widgets_home() -> PathBuf {
     crate::config::app_dir().join("widgets")
 }
 
+/// Projord's data-signing keys: (key id, Ed25519 public key in base64), for the packs of what
+/// Panoram shows, says and plays (packs.rs). Made by projord-ops (npm run keys:apply -- --only
+/// data-signing), whose private half is only in GitHub's PROJORD_DATA_SIGNING_KEY; signed in CI on
+/// main (.github/workflows/packs-publish.yml). Empty: this build takes no data packs.
+pub const DATA_KEYS: &[(&str, &str)] = &[];
+
+/// Packs of data that change without a release: each language's lines, the looks and the sounds
+/// (packs.rs), signed with [`DATA_KEYS`].
+pub const DATA: Group = Group {
+    name: "data",
+    domain: "panoram-data-v2\n",
+    keys: DATA_KEYS,
+    base: "https://builds.projord.com/updates/data", // gate: an address; Server::get checks each request
+    format: 2,
+    item_files: Files::Plain(64),
+    item_max: 32 * MB,
+    item_swaps: "at once",
+    home: None,
+};
+
 /// Every group whose items can be named.
-const NAMED_GROUPS: &[&Group] = &[&SKILLS, &WIDGETS];
+const NAMED_GROUPS: &[&Group] = &[&SKILLS, &WIDGETS, &DATA];
 
 /// The files an item may list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -879,6 +899,30 @@ pub fn widget(name: &str) -> Result<PathBuf> {
     bail!("Projord has no widget called {name}")
 }
 
+/// The folder of the version of the pack `name` in `group` in use, fetching nothing (packs.rs).
+pub fn pack_dir(group: &'static Group, name: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    store().active(&named(group, name)?).map(|(_, dir)| dir)
+}
+
+/// A file of the pack `name` in `group` in use, read and checked against the SHA-256 its signed
+/// manifest gave. None when there's no such pack or file here, or the file changed.
+pub fn pack_file(group: &'static Group, name: &str, file: &str) -> Option<Vec<u8>> {
+    if cfg!(test) {
+        return None;
+    }
+    let kind = named(group, name)?;
+    let (_, dir) = store().active(&kind)?;
+    let version = store().entry(&kind).active?;
+    let entry = version.files.iter().find(|f| f.name == file)?;
+    let bytes = std::fs::read(dir.join(file)).ok()?;
+    use sha2::Digest;
+    let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+    (sha == entry.sha256.to_lowercase()).then_some(bytes)
+}
+
 /// The folder of the version of widget `name` in use, fetching nothing. None when it isn't here,
 /// or was revoked or withdrawn.
 pub fn widget_dir(name: &str) -> Option<PathBuf> {
@@ -949,6 +993,24 @@ pub fn check(first: bool) {
                 log(&format!("{}: {e:#}", kind.name));
             }
             s.tidy(kind);
+        }
+        // Panoram's own packs (packs.rs): fetched without being asked for, in use at once.
+        for (group, name) in crate::packs::all() {
+            if crate::neural::awake::playing() {
+                break;
+            }
+            if group.keys.is_empty() {
+                continue;
+            }
+            let Some(kind) = named(group, &name) else { continue };
+            if std::ptr::eq(group, &WIDGETS) && crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, &name, &format!("widgets/{name}")).is_err() {
+                continue;
+            }
+            if let Err(e) = s.check(&kind, &server, group.keys, env!("CARGO_PKG_VERSION")) {
+                log(&format!("{}: {e:#}", kind.key()));
+            }
+            s.take(&kind);
+            s.tidy(&kind);
         }
         // Named items this computer has (skills): newer versions, revocations and withdrawals.
         for kind in s.named_here() {

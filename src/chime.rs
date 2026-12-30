@@ -14,7 +14,7 @@
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 static INTRO: &[u8] = include_bytes!("../assets/sounds/intro.flac");
@@ -53,9 +53,57 @@ pub enum Sound {
 const RATE: usize = 48_000;
 const CHANNELS: usize = 2;
 
+/// The FLAC Panoram plays for `name`: the sounds pack's when one is in use and in the sounds'
+/// format (packs.rs), else the built-in copy. A pack's file is kept for the run, once per version.
+fn from_pack(name: &str, built_in: &'static [u8]) -> &'static [u8] {
+    static KEPT: Mutex<Vec<(String, &'static [u8])>> = Mutex::new(Vec::new());
+    let Some(b) = crate::packs::sound(name).filter(|b| b.len() > 26 && stream_info(b).0 == RATE && stream_info(b).1 == CHANNELS) else {
+        return built_in;
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = kept.iter().find(|k| k.0 == name && *k.1 == **b) {
+        return k.1;
+    }
+    let leaked: &'static [u8] = Box::leak(b.to_vec().into_boxed_slice());
+    kept.retain(|k| k.0 != name);
+    kept.push((name.to_string(), leaked));
+    leaked
+}
+
+/// A FLAC's samples, decoded once per file.
+fn decoded(flac: &'static [u8]) -> &'static [u8] {
+    static DONE: Mutex<Vec<(usize, &'static [u8])>> = Mutex::new(Vec::new());
+    let key = flac.as_ptr() as usize;
+    if let Some(d) = DONE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|d| d.0 == key) {
+        return d.1;
+    }
+    let samples: &'static [u8] = Box::leak(decode(flac).into_boxed_slice());
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).push((key, samples));
+    samples
+}
+
 impl Sound {
-    /// The built-in FLAC copy of the sound.
+    /// Its file's name in the sounds pack and assets/sounds, without ".flac".
+    pub fn name(self) -> &'static str {
+        match self {
+            Sound::Intro => "intro",
+            Sound::Start => "start",
+            Sound::Quit => "quit",
+            Sound::Sleep => "sleep",
+            Sound::Stopped => "stopped",
+            Sound::HeardNothing => "heard_nothing",
+            Sound::Waiting => "waiting",
+            Sound::TaskFinished => "task_finished",
+        }
+    }
+
+    /// The FLAC it plays: the sounds pack's, or the built-in copy.
     fn flac(self) -> &'static [u8] {
+        from_pack(self.name(), self.built_in())
+    }
+
+    /// The built-in FLAC copy of the sound.
+    fn built_in(self) -> &'static [u8] {
         let wav = match self {
             Sound::Intro => INTRO,
             Sound::Start => START,
@@ -72,8 +120,7 @@ impl Sound {
     /// The 16-bit samples (little-endian, left and right in turn, as in the WAV files), decoded
     /// once, on first use.
     fn samples(self) -> &'static [u8] {
-        static DECODED: [OnceLock<Vec<u8>>; 10] = [const { OnceLock::new() }; 10];
-        DECODED[self as usize].get_or_init(|| decode(self.flac()))
+        decoded(self.flac())
     }
 
     /// How long it plays, from the FLAC header (nothing is decoded).
@@ -167,10 +214,7 @@ const PEAK_LIMIT: f32 = 0.891;
 fn samples_of(p: Played) -> &'static [u8] {
     match p {
         Played::Chime(s) => s.samples(),
-        Played::TimerRing => {
-            static RING: OnceLock<Vec<u8>> = OnceLock::new();
-            RING.get_or_init(|| decode(TIMER_RING))
-        }
+        Played::TimerRing => decoded(from_pack("timer_ring", TIMER_RING)),
     }
 }
 

@@ -26,7 +26,7 @@ pub const KEYS: &[(&str, &str)] = &[("w1", "FHAatZr41to2p+A4ZpELNzklhe0K1pOYRPV+
 /// What Panoram may hand a widget (sandbox.rs calls it with these): `pointer` (mouse or touch while
 /// it's focused), `voice` (a line Panoram routed to it), `saved` (what it saved last time),
 /// `assets` (its own verified files' bytes).
-pub const INPUTS: &[&str] = &["pointer", "voice", "saved", "assets"];
+pub const INPUTS: &[&str] = &["pointer", "voice", "saved", "assets", "data"];
 /// What a widget may hand back, each checked by Panoram, which then chooses whether to act:
 /// `draw` (shapes in its own rect), `say` (a line), `sound` (one of its own clips by file name),
 /// `move` (a game event, kept as data), `save` (its own small state), `schedule` (one of its

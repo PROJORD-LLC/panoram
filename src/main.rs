@@ -3,6 +3,7 @@
 #![cfg_attr(any(not(debug_assertions), feature = "local-servers"), windows_subsystem = "windows")]
 
 mod about;
+mod packs;
 mod net;
 mod computer_key;
 mod answering;

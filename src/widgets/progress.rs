@@ -237,6 +237,16 @@ impl Widget for Progress {
         }
     }
 
+    /// The words, how far (0 to 1, null while the size isn't known) and the state.
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        let state = match self.state {
+            State::Running => "running",
+            State::Done => "done",
+            State::Failed => "failed",
+        };
+        Some(serde_json::json!({ "first": self.key.0, "second": self.key.1, "percent": self.key.2, "fraction": self.to, "state": state }))
+    }
+
     /// While the ring eases to a new percent, and while the arc turns (never with Reduce Motion).
     fn moving(&self, reduce: bool) -> bool {
         let easing = self.since.elapsed().as_secs_f32() < EASE_S && self.to.is_some_and(|to| (to - self.from).abs() > f32::EPSILON);

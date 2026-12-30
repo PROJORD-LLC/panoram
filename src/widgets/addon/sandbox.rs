@@ -7,16 +7,26 @@
 //!
 //! Its imports (module `pano`), all of them:
 //! - `draw`: `rect(x, y, w, h, colour, alpha, round)`, `circle(x, y, r, colour, alpha)`,
-//!   `text(ptr, len, x, y)`, `image(asset, x, y, w, h)`. Pure drawing: colours are the style set's
-//!   by number ([`colour`]), text is in the one style, an image is one of its own assets, and
-//!   everything is clipped to its own rect.
+//!   `text(ptr, len, x, y)`, `image(asset, x, y, w, h)`, and for Panoram's own widgets (packs.rs)
+//!   `label(ptr, len, x, y, size, colour, dim, max_w)` (the one text style at size 1, the text's,
+//!   or 2, a clock's; colour -1 is the text's; cut with "…" past max_w), `arc(x, y, r, width, from, len, colour, alpha)` (on its
+//!   faint track, in turns from the top; colour 30 is the usage ring's for how much is left),
+//!   `line(x1, y1, x2, y2, width, colour, alpha)`, `panel(x, y, w, h)` (the shared panel),
+//!   `maths(ptr, len, x, y, max_w)` (a formula, laid out by Panoram within max_w) and `sky(kind, night, x, y, size)`
+//!   (the weather's picture of a sky, kinds in weather.rs `Sky`'s order). Pure drawing: colours are the
+//!   style set's by number ([`colour`]), text is in the one style, an image is one of its own
+//!   assets, and everything is clipped to its own rect.
+//! - Measuring, which draws nothing: `measure(ptr, len, size, max_w)` a line's width as drawn within max_w, `text_h(size)` a
+//!   line's height, `maths_w(ptr, len, max_w)` and `maths_h(ptr, len, max_w)` a formula's size, and
+//!   `size(w, h)` its own size for this frame (else the manifest's).
 //! - `emit(kind_ptr, kind_len, data_ptr, data_len)`: one output ([`Output`]): `say` a line,
 //!   `sound` one of its own clips by file name, `move` a game event (data for Panoram), `save` its
 //!   own small state. Refused ([`DENIED`], noted) unless declared and well formed.
 //!
 //! Its exports, which Panoram calls: `frame(t)` (required; `t` is the only time it gets),
 //! `input(kind, x, y)` for `pointer`, and `alloc(len) -> ptr` with `data(kind, index, ptr, len)`
-//! for `saved` (kind 0), `voice` (kind 1) and `assets` (kind 2, by index), each only when declared.
+//! for `saved` (kind 0), `voice` (kind 1), `assets` (kind 2, by index) and `data` (kind 3: what
+//! Panoram shows in one of its own widgets, as JSON), each only when declared.
 //!
 //! Hard limits: the module's size ([`MODULE_MAX`]), its memory ([`MEMORY_MAX`]), its work per call
 //! ([`FRAME_FUEL`], counted by the interpreter) and what it hands back per frame. Hitting one, or
@@ -52,6 +62,49 @@ pub enum Shape {
     Circle { x: f32, y: f32, r: f32, colour: u32, alpha: f32 },
     Text { x: f32, y: f32, text: String },
     Image { asset: u32, x: f32, y: f32, w: f32, h: f32 },
+    /// Text in the one style at `size` 1 (the text's) or 2 (a clock's), in a style colour or the
+    /// text's.
+    Label { x: f32, y: f32, text: String, size: u8, colour: Option<u32>, dim: bool, max_w: f32 },
+    /// An arc on a faint ring, as the timer and progress rings are drawn.
+    Arc { x: f32, y: f32, r: f32, width: f32, from: f32, len: f32, colour: u32, alpha: f32 },
+    Line { x1: f32, y1: f32, x2: f32, y2: f32, width: f32, colour: u32, alpha: f32 },
+    /// The shared panel behind a widget.
+    Panel { x: f32, y: f32, w: f32, h: f32 },
+    /// A formula, laid out by Panoram's maths layout.
+    Maths { x: f32, y: f32, latex: String, max_w: f32 },
+    /// A sky, as the weather draws it.
+    Sky { kind: u32, night: bool, x: f32, y: f32, size: f32 },
+}
+
+/// The text size and line height for a label's size: 1 the text's, 2 a clock's.
+pub fn text_size(size: u8) -> (f32, f32) {
+    use crate::bar_style::{CLOCK_LINE, CLOCK_PX, LINE, TEXT_PX};
+    if size >= 2 {
+        (CLOCK_PX, CLOCK_LINE)
+    } else {
+        (TEXT_PX, LINE)
+    }
+}
+
+/// A line's width in the one text style at a label's size as drawn within `max_w` (cut short
+/// past it), in logical pixels at `dpi`.
+pub fn text_width(text: &str, size: u8, max_w: f32, dpi: f32) -> f32 {
+    let (px, line) = text_size(size);
+    crate::overlay::layout(&[(text, false, 1)], px * dpi, line * dpi, max_w * dpi, &[]).w as f32 / dpi
+}
+
+/// A formula's size in logical pixels within `max_w`, as drawn at `dpi`, without a panel.
+pub fn maths_size(latex: &str, max_w: f32, dpi: f32) -> (f32, f32) {
+    crate::widgets::maths::ink(latex, dpi, max_w * dpi).map_or((0.0, 0.0), |i| (i.w as f32 / dpi, i.h as f32 / dpi))
+}
+
+/// A width a widget gave, kept to what a bubble can be.
+fn width(w: f32) -> f32 {
+    if w.is_finite() {
+        w.clamp(1.0, 4096.0)
+    } else {
+        4096.0
+    }
 }
 
 /// One output, checked: what the widget asks for. Panoram decides whether it happens.
@@ -104,6 +157,10 @@ impl Declared {
 pub struct Host {
     declared: Declared,
     pub shapes: Vec<Shape>,
+    /// Its own size this frame, when it set one.
+    pub size: Option<(f32, f32)>,
+    /// The scale it's drawn at, so what it measures matches what's drawn to the pixel.
+    pub dpi: f32,
     outputs: Vec<Output>,
     /// What it tried that was refused, once each, for the log.
     pub refused: Vec<String>,
@@ -220,6 +277,53 @@ fn linker(engine: &Engine) -> Result<Linker<Host>> {
         }
     })
     .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "label", |mut c: Caller<'_, Host>, ptr: i32, len: i32, x: f32, y: f32, size: i32, colour: i32, dim: i32, max_w: f32| -> i32 {
+        match read_str(&c, ptr, len) {
+            Some(text) => push(&mut c, Shape::Label { x, y, text, size: size.clamp(1, 2) as u8, colour: u32::try_from(colour).ok(), dim: dim != 0, max_w: width(max_w) }),
+            None => DENIED,
+        }
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "arc", |mut c: Caller<'_, Host>, x: f32, y: f32, r: f32, width: f32, from: f32, len: f32, colour: i32, alpha: f32| -> i32 {
+        push(&mut c, Shape::Arc { x, y, r, width, from, len: len.clamp(0.0, 1.0), colour: colour.max(0) as u32, alpha: alpha.clamp(0.0, 1.0) })
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "line", |mut c: Caller<'_, Host>, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, colour: i32, alpha: f32| -> i32 {
+        push(&mut c, Shape::Line { x1, y1, x2, y2, width, colour: colour.max(0) as u32, alpha: alpha.clamp(0.0, 1.0) })
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "panel", |mut c: Caller<'_, Host>, x: f32, y: f32, w: f32, h: f32| -> i32 { push(&mut c, Shape::Panel { x, y, w, h }) })
+        .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "maths", |mut c: Caller<'_, Host>, ptr: i32, len: i32, x: f32, y: f32, max_w: f32| -> i32 {
+        match read_str(&c, ptr, len) {
+            Some(latex) => push(&mut c, Shape::Maths { x, y, latex, max_w: width(max_w) }),
+            None => DENIED,
+        }
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "sky", |mut c: Caller<'_, Host>, kind: i32, night: i32, x: f32, y: f32, size: f32| -> i32 {
+        push(&mut c, Shape::Sky { kind: kind.max(0) as u32, night: night != 0, x, y, size: size.clamp(0.0, 512.0) })
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "measure", |c: Caller<'_, Host>, ptr: i32, len: i32, size: i32, max_w: f32| -> f32 {
+        let dpi = c.data().dpi;
+        read_str(&c, ptr, len).map_or(0.0, |t| text_width(&t, size.clamp(1, 2) as u8, width(max_w), dpi))
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "text_h", |_c: Caller<'_, Host>, size: i32| -> f32 { text_size(size.clamp(1, 2) as u8).1 })
+        .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "maths_w", |c: Caller<'_, Host>, ptr: i32, len: i32, max_w: f32| -> f32 { read_str(&c, ptr, len).map_or(0.0, |t| maths_size(&t, width(max_w), c.data().dpi).0) })
+        .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "maths_h", |c: Caller<'_, Host>, ptr: i32, len: i32, max_w: f32| -> f32 { read_str(&c, ptr, len).map_or(0.0, |t| maths_size(&t, width(max_w), c.data().dpi).1) })
+        .map_err(|e| anyhow!("{e}"))?;
+    l.func_wrap("pano", "size", |mut c: Caller<'_, Host>, w: f32, h: f32| -> i32 {
+        if !(w.is_finite() && h.is_finite()) || w < 0.0 || h < 0.0 || w > 4096.0 || h > 4096.0 {
+            return c.data_mut().refuse("a size out of range".into());
+        }
+        c.data_mut().size = Some((w, h));
+        0
+    })
+    .map_err(|e| anyhow!("{e}"))?;
     l.func_wrap("pano", "image", |mut c: Caller<'_, Host>, asset: i32, x: f32, y: f32, w: f32, h: f32| -> i32 {
         let own = usize::try_from(asset).is_ok_and(|i| i < c.data().declared.assets.len());
         if !own {
@@ -260,7 +364,7 @@ impl Sandbox {
         let engine = Engine::new(&config);
         let module = Module::new(&engine, module).map_err(|e| anyhow!("the module isn't valid: {e}"))?;
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_MAX).memories(1).tables(4).instances(1).trap_on_grow_failure(true).build();
-        let host = Host { declared, shapes: vec![], outputs: vec![], refused: vec![], limits };
+        let host = Host { declared, shapes: vec![], size: None, dpi: 1.0, outputs: vec![], refused: vec![], limits };
         let mut store = Store::new(&engine, host);
         store.limiter(|h| &mut h.limits);
         store.set_fuel(FRAME_FUEL).map_err(|e| anyhow!("{e}"))?;
@@ -319,6 +423,19 @@ impl Sandbox {
         f.call(&mut self.store, (kind, x, y)).map_err(stopped)
     }
 
+    /// Sets the scale it's drawn at (for `measure`).
+    pub fn set_dpi(&mut self, dpi: f32) {
+        self.store.data_mut().dpi = dpi;
+    }
+
+    /// What Panoram shows in one of its own widgets, as JSON, when it declared `data`.
+    pub fn data(&mut self, json: &[u8]) -> Result<()> {
+        if !self.store.data().declared.takes("data") {
+            return Ok(());
+        }
+        self.give(3, 0, json)
+    }
+
     /// A line Panoram routed to it ("move the seven onto the eight"), when it declared `voice`.
     pub fn voice(&mut self, line: &str) -> Result<()> {
         if !self.store.data().declared.takes("voice") {
@@ -351,9 +468,16 @@ fn stopped(e: wasmi::Error) -> anyhow::Error {
     }
 }
 
+/// The style set's opacities, for packs: the panel's, dimmed text's and a track's.
+pub fn alphas() -> serde_json::Value {
+    let l = crate::bar_style::look();
+    serde_json::json!({ "panel": l.panel, "dim": l.dim, "line": l.line })
+}
+
 /// The style set's colour for a number a widget uses: 0 the text, 1 the bubble's own colour,
 /// 2 links' blue, 3 the stand-in tile, then each orb's three tones (highlight, body, rim) in
-/// [`ORBS`]' order from 4. Unknown numbers are the text's colour.
+/// [`ORBS`]' order from 4, then 28 the green of something done or on time, 29 the red of something
+/// that failed and 31 the amber of something late. Unknown numbers are the text's colour.
 pub fn colour(n: u32) -> [f32; 3] {
     let l = crate::bar_style::look();
     match n {
@@ -361,6 +485,9 @@ pub fn colour(n: u32) -> [f32; 3] {
         1 => l.fill,
         2 => l.link,
         3 => l.tile,
+        28 => l.green,
+        29 => l.red,
+        31 => l.amber,
         n => {
             let i = (n - 4) as usize;
             ORBS.get(i / 3).map_or(l.text, |o| l.orb(o)[i % 3])

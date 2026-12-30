@@ -79,6 +79,8 @@ pub struct WeatherCard {
     /// The inside's width and height (the panel's padding not included).
     w: f32,
     h: f32,
+    /// What a pack drawing it is handed.
+    pack: serde_json::Value,
 }
 
 impl WeatherCard {
@@ -122,7 +124,20 @@ impl WeatherCard {
         let top_h = ((temp.h + place.h) as f32).max(CLOCK_RING * d);
         let days_h = if days.is_empty() { 0.0 } else { GAP * d + 2.0 * LINE * d + ICON * d };
         let h = top_h + days_h + if credit_own_line { HALF * d + LINE * d } else { 0.0 };
-        WeatherCard { dpi, sky: fc.now.sky, night: fc.now.night, temp, place, days, credit, credit_own_line, w, h }
+        let pack = serde_json::json!({
+            "temp": degrees(fc.now.temp_c, fahrenheit),
+            "place": place_text,
+            "credit": fc.credit,
+            "sky": fc.now.sky.index(),
+            "night": fc.now.night,
+            "days": fc.days.iter().take(5).enumerate().map(|(i, day)| serde_json::json!({
+                "name": if i == 0 { "Today".to_string() } else { day.date.format("%a").to_string() },
+                "sky": day.sky.index(),
+                "high": degrees(day.high_c, fahrenheit),
+                "low": degrees(day.low_c, fahrenheit),
+            })).collect::<Vec<_>>(),
+        });
+        WeatherCard { dpi, sky: fc.now.sky, night: fc.now.night, temp, place, days, credit, credit_own_line, w, h, pack }
     }
 
     fn top_h(&self) -> f32 {
@@ -145,7 +160,7 @@ fn seg(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 /// A pixel of a sky picture in a square of side `s`, (x, y) from its top left. The sun or moon,
 /// a cloud over it, and under the cloud what falls: rain in the link blue, snow in the words'
 /// colour, a bolt in amber; fog is three soft lines. Colours from the style set.
-fn sky_px(sky: Sky, night: bool, x: f32, y: f32, s: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+pub(crate) fn sky_px(sky: Sky, night: bool, x: f32, y: f32, s: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let (u, v) = (x / s, y / s);
     if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
         return;
@@ -220,6 +235,10 @@ fn sky_px(sky: Sky, night: bool, x: f32, y: f32, s: f32, c: &mut [f32; 3], a: &m
 impl Widget for WeatherCard {
     fn kind(&self) -> Kind {
         Kind::Weather
+    }
+
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        Some(self.pack.clone())
     }
 
     fn size(&self) -> (f32, f32) {

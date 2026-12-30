@@ -48,14 +48,21 @@ pub fn take() -> Option<String> {
 pub struct Maths {
     dpi: f32,
     ink: layout::Ink,
+    latex: String,
 }
+
+/// A formula's ink at a scale, at most `max_w` across (downloaded widgets' `maths`, packs.rs).
+pub fn ink(latex: &str, dpi: f32, max_w: f32) -> Option<layout::Ink> {
+    layout::draw(&tree::read(latex), TEXT_PX * dpi, max_w.max(1.0))
+}
+
 
 impl Maths {
     /// The formula laid out in the room across the bubble; None without the font.
     pub fn new(latex: &str, dpi: f32, max_w: f32) -> Option<Maths> {
         let pad = PAD * dpi;
         let ink = layout::draw(&tree::read(latex), TEXT_PX * dpi, (max_w - 2.0 * pad).max(1.0))?;
-        Some(Maths { dpi, ink })
+        Some(Maths { dpi, ink, latex: latex.to_string() })
     }
 }
 
@@ -89,5 +96,10 @@ impl Widget for Maths {
 
     fn moving(&self, _reduce: bool) -> bool {
         false
+    }
+
+    /// The formula, as LaTeX (the pack lays it out with `maths`).
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "latex": self.latex }))
     }
 }

@@ -16,3 +16,6 @@ supabase/.temp
 # Local-only folders
 /docs/
 /CLAUDE.md
+
+# Widget packs build here (packs/widgets)
+/packs/widgets/target

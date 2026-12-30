@@ -155,6 +155,8 @@ pub struct FlightCard {
     flying: bool,
     w: f32,
     h: f32,
+    /// What a pack drawing it is handed.
+    pack: serde_json::Value,
 }
 
 impl FlightCard {
@@ -174,7 +176,22 @@ impl FlightCard {
         let rows = from.as_ref().map_or(0, |e| e.details.len()).max(to.as_ref().map_or(0, |e| e.details.len()));
         let h = Self::details_y(d) + rows as f32 * LINE * d + 2.0 * pad;
         let progress = if f.status == Status::Cancelled { None } else { f.progress(now).map(|p| p as f32) };
-        Some(FlightCard { dpi, chip, tone, from, to, progress, flying: f.status.in_the_air(), w, h })
+        let tone_n = match tone {
+            Tone::Good => 28,
+            Tone::Late => 31,
+            Tone::Off => 29,
+            Tone::Plain => 0,
+        };
+        let end = |e: &End, leaves: bool| serde_json::json!({ "place": place(e), "details": details(e, leaves).into_iter().map(|(t, dim)| serde_json::json!({ "text": t, "dim": dim })).collect::<Vec<_>>() });
+        let pack = serde_json::json!({
+            "chip": words,
+            "tone": tone_n,
+            "from": f.departure.as_ref().map(|e| end(e, true)),
+            "to": f.arrival.as_ref().map(|e| end(e, false)),
+            "progress": progress,
+            "flying": f.status.in_the_air(),
+        });
+        Some(FlightCard { dpi, chip, tone, from, to, progress, flying: f.status.in_the_air(), w, h, pack })
     }
 
     /// The rows, from the panel's inside top: the chip, the places, the track, the details.
@@ -196,6 +213,10 @@ impl Widget for FlightCard {
 
     fn size(&self) -> (f32, f32) {
         (self.w + 2.0 * PAD * self.dpi, self.h)
+    }
+
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        Some(self.pack.clone())
     }
 
     /// A pixel of the panel: the chip, the two ends at either side, the track across between.

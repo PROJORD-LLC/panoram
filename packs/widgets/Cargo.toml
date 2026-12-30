@@ -1,0 +1,17 @@
+# Panoram's own widget packs (src/widgets/packed.rs): each draws one built-in widget from the
+# data Panoram hands it. Built for wasm32-unknown-unknown and signed by CI on main
+# (.github/workflows/packs-publish.yml). Its own workspace: not part of Panoram's build.
+[workspace]
+resolver = "2"
+members = ["sdk", "progress", "timer", "maths", "weather", "flight"]
+
+[workspace.dependencies]
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+sdk = { path = "sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

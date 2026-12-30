@@ -31,6 +31,7 @@ pub mod maths;
 pub mod parts;
 pub mod picture;
 pub mod player;
+pub mod packed;
 pub mod progress;
 pub mod timer;
 pub mod wallet_card;
@@ -216,6 +217,11 @@ pub trait Widget {
     /// Whether the next frame looks different. With Reduce Motion on, a widget changes only to
     /// show something that changed (a track playing on), never moves for its own sake.
     fn moving(&self, reduce: bool) -> bool;
+    /// What a pack drawing it instead is handed (packed.rs), in Pano's language; None for a
+    /// widget no pack draws.
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 // --- Drawing helpers every widget shares ------------------------------------------------------

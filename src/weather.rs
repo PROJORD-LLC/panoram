@@ -60,6 +60,14 @@ pub enum Sky {
 }
 
 impl Sky {
+    /// Every sky, in the order widget packs number them.
+    pub const ALL: [Sky; 8] = [Sky::Clear, Sky::PartlyCloudy, Sky::Cloudy, Sky::Fog, Sky::Rain, Sky::Sleet, Sky::Snow, Sky::Thunder];
+
+    /// Its number for widget packs.
+    pub fn index(self) -> usize {
+        Sky::ALL.iter().position(|s| *s == self).unwrap_or(2)
+    }
+
     fn read(s: &str) -> Sky {
         match s {
             "clear" => Sky::Clear,

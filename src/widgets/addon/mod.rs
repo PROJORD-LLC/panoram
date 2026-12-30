@@ -13,8 +13,10 @@
 //!   one text style, inside its own rect. A crash or a limit hit stops this widget only, and Pano
 //!   says so; a widget revoked or withdrawn while it runs is stopped at the next check too.
 //!
-//! The widgets built in (the list, the Wallet card, the player, the checkout) stay native code:
-//! they're needed offline, or carry money and legal flows that mustn't depend on a download.
+//! Every widget built in stays native code: it's needed offline, and the list, the Wallet card, the
+//! player and the checkout carry money and legal flows that mustn't depend on a download. The
+//! progress, timer, maths, weather and flight widgets can be drawn by a signed pack of Panoram's
+//! own instead (packed.rs), their built-in code the fallback.
 //!
 //! Nothing in the app opens one yet: the first downloadable widget (the games) brings the tool the
 //! main model calls to open it, and that tool's description comes from the open model (steer).
@@ -47,6 +49,11 @@ pub struct AddOn {
     shapes: Vec<Shape>,
     /// Its own text, laid out once per string.
     texts: HashMap<String, TextBlock>,
+    /// Its labels (text, size, dimmed) and formulas, laid out once each at its scale.
+    labels: HashMap<(String, u8, bool, u32), TextBlock>,
+    inks: HashMap<(String, u32), crate::widgets::maths::layout::Ink>,
+    /// Its size, when it sets its own (Panoram's own widgets size to what they show).
+    own_size: Option<(f32, f32)>,
     pictures: Vec<Option<Arc<crate::widgets::Picture>>>,
     fitted: HashMap<(u32, usize, usize), crate::widgets::Fitted>,
     /// Its rect's scale: the display's, times how far it was shrunk to fit the room.
@@ -87,14 +94,18 @@ impl AddOn {
         // Kept beside its versions, so a new version finds it: `<root>/<name>/saved.bin`.
         let saved = dir.parent().unwrap_or(dir).join("saved.bin");
         let state = std::fs::read(&saved).ok().filter(|b| b.len() <= sandbox::SAVE_MAX);
-        let sandbox = Sandbox::new(&module, Declared::of(&m), &assets, state.as_deref())?;
+        let mut sandbox = Sandbox::new(&module, Declared::of(&m), &assets, state.as_deref())?;
         let [w, _] = m.size;
         let fit = if w * dpi > room && w > 0.0 { room / (w * dpi) } else { 1.0 };
+        sandbox.set_dpi(dpi * fit);
         Ok(AddOn {
             manifest: m,
             sandbox: Some(sandbox),
             shapes: vec![],
             texts: HashMap::new(),
+            labels: HashMap::new(),
+            inks: HashMap::new(),
+            own_size: None,
             pictures,
             fitted: HashMap::new(),
             scale: dpi * fit,
@@ -136,6 +147,7 @@ impl AddOn {
         match s.frame(t) {
             Ok(shapes) => {
                 self.shapes = shapes.to_vec();
+                self.own_size = s.host().size;
                 let outputs = s.take_outputs();
                 let refused = s.host().refused.clone();
                 for o in outputs {
@@ -154,6 +166,22 @@ impl AddOn {
                 if !self.texts.contains_key(text) {
                     let b = layout(&[(text.as_str(), false, 1)], TEXT_PX * d, LINE * d, self.manifest.size[0] * d, &[]);
                     self.texts.insert(text.clone(), b);
+                }
+            }
+            if let Shape::Label { text, size, dim, max_w, .. } = sh {
+                let key = (text.clone(), *size, *dim, max_w.to_bits());
+                if !self.labels.contains_key(&key) {
+                    let (px, line) = sandbox::text_size(*size);
+                    let b = layout(&[(text.as_str(), *dim, 1)], px * d, line * d, max_w * d, &[]);
+                    self.labels.insert(key, b);
+                }
+            }
+            if let Shape::Maths { latex, max_w, .. } = sh {
+                let key = (latex.clone(), max_w.to_bits());
+                if !self.inks.contains_key(&key) {
+                    if let Some(i) = crate::widgets::maths::ink(latex, d, max_w * d) {
+                        self.inks.insert(key, i);
+                    }
                 }
             }
             if let Shape::Image { asset, w, h, .. } = sh {
@@ -211,6 +239,20 @@ impl AddOn {
         }
     }
 
+    /// What Panoram shows in it (one of Panoram's own widgets, packed.rs), as JSON.
+    pub fn data(&mut self, json: &str) {
+        if let Some(sb) = self.sandbox.as_mut() {
+            if let Err(e) = sb.data(json.as_bytes()) {
+                self.stop(&format!("{e:#}"));
+            }
+        }
+    }
+
+    /// Lines it asked Pano to say are dropped: Panoram's own widgets never speak.
+    pub fn quiet(&mut self) {
+        self.said.clear();
+    }
+
     /// A line Panoram chose to hand it ("move the seven onto the eight").
     pub fn voice(&mut self, line: &str) {
         if let Some(sb) = self.sandbox.as_mut() {
@@ -235,13 +277,28 @@ impl Widget for AddOn {
         if !self.running() {
             return (0.0, 0.0);
         }
-        (self.manifest.size[0] * self.scale, self.manifest.size[1] * self.scale)
+        let [w, h] = self.manifest.size;
+        let (w, h) = self.own_size.unwrap_or((w, h));
+        (w * self.scale, h * self.scale)
     }
 
     /// Its shapes, in order, clipped to its own rect.
     fn paint(&self, x: f32, y: f32, _at: &At, c: &mut [f32; 3], a: &mut f32, k: f32) {
-        let (w, h) = self.size();
-        if x < 0.0 || y < 0.0 || x >= w || y >= h {
+        self.paint_across(x, y, self.size().0, c, a, k);
+    }
+
+    /// It's asked for a frame each time the bar draws while it runs.
+    fn moving(&self, _reduce: bool) -> bool {
+        self.running()
+    }
+}
+
+impl AddOn {
+    /// Its shapes, in order, clipped to its height and `across` wide (its own width, or the
+    /// panel's when one of Panoram's own widgets is stretched across the bubble).
+    pub fn paint_across(&self, x: f32, y: f32, across: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        let (_, h) = self.size();
+        if x < 0.0 || y < 0.0 || x >= across || y >= h {
             return;
         }
         let d = self.scale;
@@ -270,6 +327,46 @@ impl Widget for AddOn {
                         super::text_px(b, x - tx * d, y - ty * d, c, a, k);
                     }
                 }
+                Shape::Label { x: tx, y: ty, text, size, colour, dim, max_w } => {
+                    if let Some(b) = self.labels.get(&(text.clone(), *size, *dim, max_w.to_bits())) {
+                        let col = colour.map_or(look().text, sandbox::colour);
+                        super::text_in(b, x - tx * d, y - ty * d, col, c, a, k);
+                    }
+                }
+                Shape::Arc { x: ax, y: ay, r, width, from, len, colour, alpha } => {
+                    let col = if *colour == 30 { crate::orb::usage_colour(*len) } else { sandbox::colour(*colour) };
+                    super::arc_px(x - ax * d, y - ay * d, r * d, width * d / 2.0, *from, *len, col, c, a, k * alpha);
+                }
+                Shape::Line { x1, y1, x2, y2, width, colour, alpha } => {
+                    let (px, py) = (x / d, y / d);
+                    let (dx, dy) = (x2 - x1, y2 - y1);
+                    let l2 = dx * dx + dy * dy;
+                    let t = if l2 > 0.0 { (((px - x1) * dx + (py - y1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    let dist = (px - (x1 + t * dx)).hypot(py - (y1 + t * dy)) * d;
+                    let cover = (width * d / 2.0 + 0.5 - dist).clamp(0.0, 1.0);
+                    if cover > 0.0 {
+                        over(c, a, sandbox::colour(*colour), cover * alpha * k);
+                    }
+                }
+                Shape::Panel { x: px, y: py, w: pw, h: ph } => {
+                    super::panel(x - px * d, y - py * d, pw * d, ph * d, d, c, a, k);
+                }
+                Shape::Maths { x: mx, y: my, latex, max_w } => {
+                    if let Some(i) = self.inks.get(&(latex.clone(), max_w.to_bits())) {
+                        let (ix, iy) = (x - mx * d, y - my * d);
+                        if ix >= 0.0 && iy >= 0.0 && (ix as usize) < i.w && (iy as usize) < i.h {
+                            let m = i.alpha[iy as usize * i.w + ix as usize];
+                            if m > 0 {
+                                over(c, a, look().text, m as f32 / 255.0 * k);
+                            }
+                        }
+                    }
+                }
+                Shape::Sky { kind, night, x: sx, y: sy, size } => {
+                    if let Some(s) = crate::weather::Sky::ALL.get(*kind as usize) {
+                        super::weather::sky_px(*s, *night, x - sx * d, y - sy * d, size * d, c, a, k);
+                    }
+                }
                 Shape::Image { asset, x: ix, y: iy, w: iw, h: ih } => {
                     let key = (*asset, (*iw * d) as usize, (*ih * d) as usize);
                     if let Some(f) = self.fitted.get(&key) {
@@ -280,11 +377,6 @@ impl Widget for AddOn {
             }
         }
         let _ = look();
-    }
-
-    /// It's asked for a frame each time the bar draws while it runs.
-    fn moving(&self, _reduce: bool) -> bool {
-        self.running()
     }
 }
 

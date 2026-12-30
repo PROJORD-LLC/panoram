@@ -142,9 +142,32 @@ pub const LIGHT: [f32; 3] = [255.0; 3];
 
 static LOOK: LazyLock<Look> = LazyLock::new(|| parse(include_str!(concat!(env!("OUT_DIR"), "/projord-look.json"))).expect("assets/projord-look.json"));
 
-/// Projord's look.
+/// The looks pack's look while one is in use (packs.rs), else null: the built-in one.
+static PACKED: std::sync::atomic::AtomicPtr<Look> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// The update path's generation the looks pack was last read at.
+static READ_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Projord's look: the looks pack's when one is in use and reads whole, else the built-in one.
+/// Asked for every pixel, so it costs two atomic reads until a new version is in use.
 pub fn look() -> &'static Look {
-    &LOOK
+    use std::sync::atomic::Ordering;
+    if cfg!(test) {
+        return &LOOK;
+    }
+    let generation = crate::updates::generation();
+    if READ_AT.swap(generation, Ordering::AcqRel) != generation {
+        // A new version may be in use: read the pack once. The look it replaces is kept (a pixel
+        // may be drawing with it); a version changes seldom.
+        let packed = crate::packs::looks().and_then(|t| parse(&t)).map_or(std::ptr::null_mut(), |l| Box::into_raw(Box::new(l)));
+        PACKED.store(packed, Ordering::Release);
+    }
+    let p = PACKED.load(Ordering::Acquire);
+    if p.is_null() {
+        &LOOK
+    } else {
+        // SAFETY: set only from Box::into_raw above and never freed.
+        unsafe { &*p }
+    }
 }
 
 impl Look {

@@ -100,6 +100,8 @@ pub(crate) struct Media {
     /// A downloaded widget (widgets/addon/), and when it came (its clock).
     addon: Option<(AddOn, std::time::Instant)>,
     checkout: Option<Room>,
+    /// Packs drawing some of these widgets instead of their built-in code (widgets/packed.rs).
+    packs: crate::widgets::packed::Packs,
     pub reduce: bool,
     /// The room across the bubble inside its padding: panels stretch to it, so they span the
     /// bubble with the same padding on both sides.
@@ -127,6 +129,16 @@ impl Media {
         let others = self.size().1;
         let max_h = if self.room_h > 0.0 { (self.room_h - others - if others > 0.0 { GAP * dpi } else { 0.0 }).max((2.0 * PAD + crate::bar_style::PIC) * dpi) } else { f32::INFINITY };
         self.list = items.and_then(|i| List::new(i, dpi, max_w, max_h));
+        self.sync_packs(dpi, max_w);
+    }
+
+    /// Opens, feeds, steps or closes the packs drawing widgets showing. Returns whether a size
+    /// may have changed.
+    fn sync_packs(&mut self, dpi: f32, max_w: f32) -> bool {
+        let mut packs = std::mem::take(&mut self.packs);
+        let changed = packs.sync(self.natives(), dpi, max_w, self.reduce);
+        self.packs = packs;
+        changed
     }
 
     /// For pictures: the payment card as if it came `s` seconds ago, at that moment's tilt.
@@ -197,6 +209,7 @@ impl Media {
                 Err(e) => crate::logs::append("widgets", &format!("{name} didn't open: {e:#}")),
             }
         }
+        changed |= self.sync_packs(dpi, max_w);
         if let Some((w, since)) = self.addon.as_mut() {
             w.step(since.elapsed().as_secs_f32());
             let said = w.take_said();
@@ -211,8 +224,13 @@ impl Media {
         changed
     }
 
-    /// Every widget showing, in the order they stack.
+    /// Every widget showing, in the order they stack: a pack's drawing where one draws it.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
+        self.natives().map(|w| self.packs.get(w.kind()).map_or(w, |p| p as &dyn Widget))
+    }
+
+    /// Every widget showing, as its built-in code draws it.
+    fn natives(&self) -> impl Iterator<Item = &dyn Widget> {
         let all: [Option<&dyn Widget>; 10] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),

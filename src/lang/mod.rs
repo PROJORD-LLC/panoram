@@ -492,17 +492,41 @@ pub fn is_offer_yes(lang: &Language, heard: &str) -> bool {
 
 /// A line in a given language, whichever Pano speaks now (the setup's offer).
 pub fn tr_in(lang: &'static Language, text: &str) -> String {
+    if let Some(t) = pack_table(lang).and_then(|t| t.find(text)) {
+        return t;
+    }
     if lang.code == "en" {
         return text.to_string();
     }
     table(lang).find(text).unwrap_or_else(|| text.to_string())
 }
 
+/// The lines of a language's text pack (packs.rs), when one is in use: read once per version.
+fn pack_table(lang: &'static Language) -> Option<&'static Table> {
+    static PACKS: std::sync::Mutex<Vec<(usize, &'static Table)>> = std::sync::Mutex::new(Vec::new());
+    let text = crate::packs::text(lang.code)?;
+    let key = text.as_ptr() as usize;
+    let mut g = PACKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, t)) = g.iter().find(|(k, _)| *k == key) {
+        return Some(t);
+    }
+    let t: &'static Table = Box::leak(Box::new(Table::parse(text)));
+    g.push((key, t));
+    Some(t)
+}
+
 /// Pano's line in the current language: the line written for it, or the English one when there
 /// isn't one. Lines with values in them ("Downloading Pano's voice… 40%") are found by their
 /// fixed words, and each value is itself looked up, in case it's a line too.
 pub fn tr(text: &str) -> Cow<'_, str> {
-    if is_english() || text.trim().is_empty() {
+    if text.trim().is_empty() {
+        return Cow::Borrowed(text);
+    }
+    // A line changed by a text pack, English included.
+    if let Some(t) = pack_table(current()).and_then(|t| t.find(text)) {
+        return Cow::Owned(t);
+    }
+    if is_english() {
         return Cow::Borrowed(text);
     }
     match table(current()).find(text) {

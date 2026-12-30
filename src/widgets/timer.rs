@@ -19,6 +19,8 @@ pub struct Timer {
     /// The clock, large, and the label under it.
     clock: TextBlock,
     label: TextBlock,
+    /// The label's words.
+    words: String,
     /// The inside's width and height (the panel's padding not included).
     w: f32,
     h: f32,
@@ -54,12 +56,13 @@ impl Timer {
         let lead = (RING_SQUARE + GAP) * d;
         let text_w = (max_w - 2.0 * pad - lead).max(MIN_TEXT_W * d);
         let clock = layout(&[(key.0.as_str(), false, 1)], CLOCK_PX * d, CLOCK_LINE * d, text_w, &[]);
+        let words = label.clone();
         let label = layout(&[(label.as_str(), false, 1)], TEXT_PX * d, LINE * d, text_w, &[]);
         let words_w = (clock.w.max(label.w) as f32).min(text_w);
         // At least a block wide, panel included, so it keeps its size as the clock counts down.
         let w = (lead + words_w).max(BLOCK_W * d - 2.0 * pad);
         let h = (clock.h + label.h) as f32;
-        Timer { dpi, clock, label, w, h: h.max(RING_SQUARE * d), ends, total: sign.total, key, ticked: Instant::now() }
+        Timer { dpi, clock, label, words, w, h: h.max(RING_SQUARE * d), ends, total: sign.total, key, ticked: Instant::now() }
     }
 
     /// How much of the timer is left, 0 to 1.
@@ -105,6 +108,11 @@ impl Widget for Timer {
         let top = mid - (self.clock.h + self.label.h) as f32 / 2.0;
         text_px(&self.clock, tx, y - top, c, a, k);
         text_px(&self.label, tx, y - top - self.clock.h as f32, c, a, k);
+    }
+
+    /// The clock and label, and how much is left (0 to 1).
+    fn pack_data(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "clock": self.key.0, "label": self.words, "left": self.left() }))
     }
 
     /// Its clock: drawn for a moment each time it changes (a second), not every frame.

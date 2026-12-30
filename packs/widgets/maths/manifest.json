@@ -1,0 +1,1 @@
+{"name":"pano-maths","version":"1.0.0","min_panoram":"0.5.8","module":{"file":"widget.wasm","sha256":""},"inputs":["data"],"outputs":["draw"],"size":[1,1]}
