@@ -23,6 +23,8 @@ pub mod tex;
 pub mod tool;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod textbook;
 
 use num_bigint::BigInt;
 use num_complex::Complex64;

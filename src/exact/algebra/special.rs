@@ -57,6 +57,32 @@ pub fn zeta_exact(k: i64) -> Option<E> {
     }
 }
 
+/// erf(x) for a real x: its series near 0, a continued fraction for erfc further out.
+pub fn erf(x: f64) -> f64 {
+    if x.is_infinite() {
+        return x.signum();
+    }
+    if x.abs() < 3.0 {
+        let (mut term, mut total, x2) = (x, x, x * x);
+        for n in 1..200 {
+            term *= -x2 / n as f64;
+            let add = term / (2 * n + 1) as f64;
+            total += add;
+            if add.abs() < 1e-17 * total.abs() {
+                break;
+            }
+        }
+        return 2.0 / PI.sqrt() * total;
+    }
+    let a = x.abs();
+    let mut k = a;
+    for n in (1..80).rev() {
+        k = a + (n as f64 / 2.0) / k;
+    }
+    let erfc = (-a * a).exp() / (PI.sqrt() * k);
+    x.signum() * (1.0 - erfc)
+}
+
 /// Γ(z) as a decimal (Lanczos, g = 7), the left half-plane by reflection. None at its poles.
 pub fn gamma(z: C) -> Option<C> {
     if z.im == 0.0 && z.re <= 0.0 && z.re.fract() == 0.0 {
@@ -145,5 +171,7 @@ mod tests {
         assert!(close(gamma(C::new(5.0, 0.0)).unwrap(), 24.0));
         assert!(close(gamma(C::new(0.5, 0.0)).unwrap(), PI.sqrt()));
         assert!(zeta(C::new(1.0, 0.0)).is_none());
+        assert!((erf(0.5) - 0.520_499_877_813_046_5).abs() < 1e-14);
+        assert!((erf(3.5) - 0.999_999_256_901_627_7).abs() < 1e-14);
     }
 }

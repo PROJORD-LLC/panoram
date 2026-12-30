@@ -287,6 +287,14 @@ fn command(name: &str, items: &[T], i: &mut usize, out: &mut Vec<N>) {
             *i += 1;
             out.push(N::Text(blackboard(&t)));
         }
+        // x ≡ 2 (mod 3) and 10 mod 3.
+        "pmod" => {
+            skip_space(items, i);
+            let t = items.get(*i).map(text_of).unwrap_or_default();
+            *i += 1;
+            out.push(N::Text(format!(" (mod {t})")));
+        }
+        "bmod" | "mod" => out.push(N::Text(" mod ".into())),
         "text" | "textrm" | "mathrm" | "operatorname" | "mbox" | "textbf" | "textit" => {
             skip_space(items, i);
             let t = items.get(*i).map(text_of).unwrap_or_default();

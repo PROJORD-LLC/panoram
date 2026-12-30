@@ -369,10 +369,177 @@ pub fn s_fun(f: &str, a: Vec<E>) -> E {
     E::Fun(f.to_string(), a)
 }
 
+/// 1 for oo, -1 for -oo.
+fn infinity(x: &E) -> Option<i64> {
+    if x.is_sym("oo") {
+        return Some(1);
+    }
+    // A nonzero number times infinity.
+    match x {
+        E::Mul(v) if v.iter().filter(|t| t.is_sym("oo")).count() == 1 => {
+            let rest = s_mul(v.iter().filter(|t| !t.is_sym("oo")).cloned().collect());
+            let c = rest.value().filter(|c| c.im == 0.0 && c.re != 0.0)?;
+            Some(if c.re > 0.0 { 1 } else { -1 })
+        }
+        _ => None,
+    }
+}
+
+fn frac_q(a: i64, b: i64) -> Q {
+    Q::new(BigInt::from(a), BigInt::from(b))
+}
+
+/// The coordinates a function lives in: x, y, z as far as it uses them, else its letters in order.
+fn space(es: &[E]) -> Vec<String> {
+    let mut all = BTreeSet::new();
+    for e in es {
+        e.symbols(&mut all);
+    }
+    let all: Vec<String> = all.into_iter().filter(|v| !CONSTANTS.contains(&v.as_str())).collect();
+    let xyz: Vec<String> = ["x", "y", "z"].iter().map(|s| s.to_string()).collect();
+    if all.iter().all(|v| xyz.contains(v)) {
+        let last = all.iter().filter_map(|v| xyz.iter().position(|w| w == v)).max().unwrap_or(0);
+        return xyz[..=last.max(1)].to_vec();
+    }
+    all
+}
+
 fn exact_fun(f: &str, a: &[E]) -> Option<E> {
     let x = a.first()?;
     let int = |e: &E| e.num().filter(|v| v.is_integer()).map(|v| v.to_integer());
     match (f, a.len()) {
+        // Γ: (n-1)! at whole numbers, a multiple of √π at halves, (x-1)! with letters.
+        ("gamma", 1) => {
+            if let Some(v) = x.num() {
+                if v.is_integer() {
+                    return Some(if v <= &Q::zero() { E::Undef } else { s_fun("factorial", vec![E::Num(v - Q::one())]) });
+                }
+                let twice = v * q(2);
+                if twice.is_integer() && v > &Q::zero() {
+                    // Γ(k + 1/2) = (2k)! √π / (4^k k!).
+                    let k = (v - frac_q(1, 2)).to_integer().to_u64()?;
+                    if k > 2000 {
+                        return None;
+                    }
+                    let f = |m: u64| (1..=m).fold(BigInt::from(1), |acc, i| acc * i);
+                    let c = Q::new(f(2 * k), BigInt::from(4).pow(k as u32) * f(k));
+                    return Some(s_mul(vec![E::Num(c), s_pow(sym("pi"), frac(1, 2))]));
+                }
+                return None;
+            }
+            if !x.vars().is_empty() {
+                return Some(s_fun("factorial", vec![simplify(&sub(x.clone(), n(1)))]));
+            }
+            None
+        }
+        ("erf", 1) => {
+            if x.is_zero() {
+                return Some(n(0));
+            }
+            infinity(x).map(|s| n(s))
+        }
+        ("erfc", 1) => Some(simplify(&sub(n(1), s_fun("erf", vec![x.clone()])))).filter(|e| !matches!(e, E::Add(v) if v.iter().any(|t| matches!(t, E::Mul(_) | E::Fun(..))))),
+        ("Si", 1) => {
+            if x.is_zero() {
+                return Some(n(0));
+            }
+            infinity(x).map(|s| s_mul(vec![frac(s, 2), sym("pi")]))
+        }
+        ("Ci", 1) => infinity(x).filter(|s| *s > 0).map(|_| n(0)),
+        ("tanh", 1) if infinity(x).is_some() => infinity(x).map(n),
+        ("max" | "min", _) if a.len() > 1 => {
+            let vals: Vec<Q> = a.iter().map(|e| e.num().cloned()).collect::<Option<_>>()?;
+            let best = if f == "max" { vals.into_iter().max()? } else { vals.into_iter().min()? };
+            Some(E::Num(best))
+        }
+        ("totient", 1) => {
+            let m = int(x)?.to_u64().filter(|m| (1..=10u64.pow(12)).contains(m))?;
+            let (mut rest, mut phi, mut p) = (m, m, 2u64);
+            while p * p <= rest {
+                if rest % p == 0 {
+                    while rest % p == 0 {
+                        rest /= p;
+                    }
+                    phi -= phi / p;
+                }
+                p += 1;
+            }
+            if rest > 1 {
+                phi -= phi / rest;
+            }
+            Some(n(phi as i64))
+        }
+        ("divisor_sigma", 1) => {
+            let m = int(x)?.to_u64().filter(|m| (1..=10u64.pow(12)).contains(m))?;
+            let mut total = 0u64;
+            let mut d = 1u64;
+            while d * d <= m {
+                if m % d == 0 {
+                    total += d;
+                    if d * d != m {
+                        total += m / d;
+                    }
+                }
+                d += 1;
+            }
+            Some(n(total as i64))
+        }
+        // A set: its members once each, in order.
+        ("set", _) => {
+            let mut v: Vec<E> = a.to_vec();
+            v.sort();
+            v.dedup();
+            if v != a {
+                return Some(E::Fun("set".into(), v));
+            }
+            None
+        }
+        ("union" | "intersection" | "difference", 2) => {
+            let (E::Fun(fa, sa), E::Fun(fb, sb)) = (x, &a[1]) else { return None };
+            if fa != "set" || fb != "set" {
+                return None;
+            }
+            let v: Vec<E> = match f {
+                "union" => sa.iter().chain(sb).cloned().collect(),
+                "intersection" => sa.iter().filter(|t| sb.contains(t)).cloned().collect(),
+                _ => sa.iter().filter(|t| !sb.contains(t)).cloned().collect(),
+            };
+            Some(s_fun("set", v))
+        }
+        ("abs", 1) if matches!(x, E::Fun(s, _) if s == "set") => {
+            let E::Fun(_, v) = x else { return None };
+            Some(n(v.len() as i64))
+        }
+        ("gradient" | "laplacian", 1) if !matches!(x, E::Mat(_)) => {
+            let vars = space(&[x.clone()]);
+            let d = |e: &E, v: &str| super::calculus::diff(e, v);
+            Some(if f == "gradient" {
+                E::Mat(vec![vars.iter().map(|v| d(x, v)).collect()])
+            } else {
+                s_add(vars.iter().map(|v| d(&d(x, v), v)).collect())
+            })
+        }
+        ("divergence" | "curl", 1) => {
+            let E::Mat(m) = x else { return None };
+            let comps = super::parse::vector(m)?;
+            let vars = ["x", "y", "z"];
+            if comps.len() > 3 {
+                return None;
+            }
+            let d = |e: &E, v: &str| super::calculus::diff(e, v);
+            if f == "divergence" {
+                return Some(s_add(comps.iter().zip(vars).map(|(c, v)| d(c, v)).collect()));
+            }
+            if comps.len() != 3 {
+                return None;
+            }
+            let (p, qq, r) = (&comps[0], &comps[1], &comps[2]);
+            Some(E::Mat(vec![vec![
+                simplify(&sub(d(r, "y"), d(qq, "z"))),
+                simplify(&sub(d(p, "z"), d(r, "x"))),
+                simplify(&sub(d(qq, "x"), d(p, "y"))),
+            ]]))
+        }
         ("zeta", 1) => return x.num().filter(|v| v.is_integer()).and_then(|v| v.to_integer().to_i64()).and_then(super::special::zeta_exact),
         ("ln", 1) => {
             if x.is_one() {
@@ -425,6 +592,18 @@ fn exact_fun(f: &str, a: &[E]) -> Option<E> {
             }
             Some(E::Num(Q::from_integer((1..=k).fold(BigInt::from(1), |acc, i| acc * i))))
         }
+        ("permutations", 2) => {
+            let (nn, k) = (int(x)?.to_i64()?, int(&a[1])?.to_i64()?);
+            if k < 0 || nn < 0 || k > nn || nn > 100_000 {
+                return Some(n(0));
+            }
+            Some(E::Num(Q::from_integer((nn - k + 1..=nn).fold(BigInt::from(1), |acc, i| acc * i))))
+        }
+        // With letters: n!/(k!(n-k)!), so it compares with that form.
+        ("binomial" | "choose" | "nCr", 2) if !x.vars().is_empty() || !a[1].vars().is_empty() => {
+            let f = |e: E| s_fun("factorial", vec![simplify(&e)]);
+            Some(simplify(&div(f(x.clone()), mul(vec![f(a[1].clone()), f(sub(x.clone(), a[1].clone()))]))))
+        }
         ("binomial" | "choose" | "nCr", 2) => {
             let (nn, k) = (int(x)?.to_i64()?, int(&a[1])?.to_i64()?);
             if k < 0 || nn < 0 || k > nn || nn > 100_000 {
@@ -463,6 +642,7 @@ fn exact_fun(f: &str, a: &[E]) -> Option<E> {
                 _ => ratio(cv, sv),
             })
         }
+        ("atan", 1) if infinity(x).is_some() => Some(s_mul(vec![frac(infinity(x).unwrap_or(1), 2), sym("pi")])),
         ("asin" | "acos" | "atan", 1) => {
             let v = x.num()?;
             let table: &[(Q, Q)] = &[];

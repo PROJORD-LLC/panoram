@@ -102,6 +102,28 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         let words = crate::widgets::maths::speech::say(&latex, crate::lang::current().code);
         return Ok((format!("Read aloud: {words}"), Some(latex)));
     }
+    // ± is two values: each worked out.
+    // \pm and \mp, not the start of \pmod or \mpmath-like names.
+    let sign_cmd = regex::Regex::new(r"\\(pm|mp)([^a-zA-Z]|$)").ok();
+    let has = |c: &str| sign_cmd.as_ref().is_some_and(|r| r.captures_iter(&text).any(|m| &m[1] == c));
+    if text.contains(['±', '∓']) || has("pm") || has("mp") {
+        let flip = text.contains('∓') || has("mp");
+        let mut out = vec!["Read as: two cases, one for each sign of ±.".to_string()];
+        for (label, sign) in [("+", '+'), ("−", '-')] {
+            let s = if flip { if sign == '+' { '-' } else { '+' } } else { sign };
+            let one = sign_cmd.as_ref().map(|r| r.replace_all(&text, |m: &regex::Captures| format!("{s}{}", &m[2])).to_string()).unwrap_or_else(|| text.clone()).replace(['±', '∓'], &s.to_string());
+            let mut input = input.clone();
+            input["expression"] = json!(one);
+            match run_shown(&input) {
+                Ok((t, _)) => out.push(format!("With {label}: {}", t.lines().filter(|l| !l.starts_with("Read as:")).collect::<Vec<_>>().join(" "))),
+                Err(e) => out.push(format!("With {label}: {e}")),
+            }
+        }
+        return Ok((out.join("\n"), None));
+    }
+    if let Some(r) = congruence(&text) {
+        return r;
+    }
     // An equation for an unknown function (G(x) and G(t) under an integral, y'' + y = 0):
     // solved as one, never with G(x) read as G times x (functional.rs).
     if let Some(u) = functional::unknown(&text) {
@@ -109,7 +131,18 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
     }
     let digits = input.get("digits").and_then(Value::as_u64).unwrap_or(15).clamp(1, 1000) as usize;
     let plain = if latex::looks_like(&text) { latex::to_plain(&text)? } else { text.clone() };
-    let pieces = split_top(&plain, &[';', '\n']);
+    // "F = ma, m = 2, a = 3": equations side by side are a system.
+    let pieces: Vec<String> = split_top(&plain, &[';', '\n'])
+        .into_iter()
+        .flat_map(|p| {
+            let parts = split_top(&p, &[',']);
+            if parts.len() > 1 && parts.iter().all(|q| q.contains('=')) {
+                parts
+            } else {
+                vec![p]
+            }
+        })
+        .collect();
     let mut exprs = vec![];
     let mut equations = false;
     for p in &pieces {
@@ -237,7 +270,26 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         "convert" => return convert(&first, s("from"), s("to"), out).map(|t| (t, None)),
         _ => unreachable!(),
     };
+    // A decimal matched to a constant (π⁴/15) is said as such, and as not proved.
+    let (result, guessed) = unwrap_recognised(&result);
+    let result = if guessed { simplify(&result) } else { result };
     out.extend(describe(&result, digits));
+    if guessed {
+        out.push("(Found numerically and matched to this exact form to 10 digits; not proved.)".into());
+    }
+    // A power series in a letter holds only inside its radius: ln(1 ± X) and arctan X for |X| ≤ 1.
+    if first.to_string().contains("sum(") && first.to_string().contains("oo") {
+        let shown = result.to_string();
+        for (start, end) in [("ln(1 + ", ")"), ("ln(1 - ", ")"), ("ln(-", " + 1)"), ("atan(", ")")] {
+            if let Some(at) = shown.find(start) {
+                let inner: String = shown[at + start.len()..].split(end).next().unwrap_or("").to_string();
+                if inner.chars().any(char::is_alphabetic) {
+                    out.push(format!("This holds where the series converges: |{inner}| < 1."));
+                    break;
+                }
+            }
+        }
+    }
     // Σ 1/n^s is ζ(s) only where it adds up.
     if first.to_string().contains("sum(") {
         for s in zeta_letters(&result) {
@@ -268,6 +320,7 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
     let kept = result == simplify(&first) && !matches!(result, E::Num(_)) && !first.to_string().contains("sum(");
     let shown = match &result {
         _ if result.has_undef() => None,
+        _ if guessed => Some(format!(r"{as_written} \approx {}", tex::tex(&result))),
         _ if kept && decimal().is_some() => decimal().map(|d| format!(r"{as_written} \approx {d}")),
         _ if zeta_in(&result) && decimal().is_some() => decimal().map(|d| format!(r"{as_written} = {} \approx {d}", tex::tex(&result))),
         E::Fun(f, _) if f == "approx" => Some(format!("{as_written} {}", tex::tex(&result))),
@@ -276,6 +329,66 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         _ => Some(format!("{as_written} = {}", tex::tex(&result))),
     };
     Ok((out.join("\n"), shown))
+}
+
+/// `e` without the marks of a recognised constant, and whether there were any.
+fn unwrap_recognised(e: &E) -> (E, bool) {
+    match e {
+        E::Fun(f, a) if f == "recognised" && a.len() == 1 => (unwrap_recognised(&a[0]).0, true),
+        E::Fun(f, a) => {
+            let parts: Vec<(E, bool)> = a.iter().map(unwrap_recognised).collect();
+            (E::Fun(f.clone(), parts.iter().map(|p| p.0.clone()).collect()), parts.iter().any(|p| p.1))
+        }
+        E::Add(a) | E::Mul(a) => {
+            let parts: Vec<(E, bool)> = a.iter().map(unwrap_recognised).collect();
+            let v = parts.iter().map(|p| p.0.clone()).collect();
+            (if matches!(e, E::Add(_)) { E::Add(v) } else { E::Mul(v) }, parts.iter().any(|p| p.1))
+        }
+        E::Pow(b, p) => {
+            let (b, x) = unwrap_recognised(b);
+            let (p, y) = unwrap_recognised(p);
+            (E::Pow(Box::new(b), Box::new(p)), x || y)
+        }
+        other => (other.clone(), false),
+    }
+}
+
+/// x ≡ a (mod n): every solution from 0 to n - 1, tried one by one.
+fn congruence(text: &str) -> Option<Result<(String, Option<String>), String>> {
+    let re = regex::Regex::new(r"^(?s)(.*?)(?:\\equiv|≡)(.*?)\\?\(?\s*(?:\\pmod|\\bmod|\\mod|mod)\s*\{?\s*(\d+)\s*\}?\s*\)?\s*\.?$").ok()?;
+    let c = re.captures(text.trim().trim_matches('$'))?;
+    let m: i64 = c[3].parse().ok()?;
+    let parsed = parse::parse(c[1].trim()).and_then(|l| Ok((l, parse::parse(c[2].trim().trim_end_matches(['(', '\\']).trim())?)));
+    let (l, r) = match parsed {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+    };
+    if !(1..=1_000_000).contains(&m) {
+        return Some(Err("The modulus has to be a whole number from 1 to 1,000,000.".into()));
+    }
+    let d = simplify(&sub(l, r));
+    let vars: Vec<String> = d.vars().into_iter().collect();
+    let [x] = vars.as_slice() else {
+        return Some(Err("A congruence needs exactly one unknown.".into()));
+    };
+    let mut sols = vec![];
+    for i in 0..m {
+        let v = simplify(&d.subst(x, &n(i)));
+        let Some(v) = v.num().filter(|v| v.is_integer()).map(|v| v.to_integer()) else {
+            return Some(Err("A congruence needs whole-number values.".into()));
+        };
+        if (v % m).is_zero() {
+            sols.push(i);
+        }
+    }
+    let read = format!("Read as: {} ≡ 0 (mod {m})", d);
+    if sols.is_empty() {
+        return Some(Ok((format!("{read}\nResult: no solution (mod {m})."), None)));
+    }
+    let list = sols.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    let forms = sols.iter().map(|s| format!("{x} = {m}k + {s}")).collect::<Vec<_>>().join(", ");
+    let shown = format!(r"{} \;\Rightarrow\; {x} \equiv {} \pmod{{{m}}}", text.trim().trim_matches('$'), list);
+    Some(Ok((format!("{read}\nSolutions: {x} ≡ {list} (mod {m}); that is {forms}, for any whole number k."), Some(shown))))
 }
 
 /// Whether ζ appears in `e`.

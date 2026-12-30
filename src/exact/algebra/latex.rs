@@ -92,7 +92,7 @@ fn is_space(t: &T) -> bool {
 
 const SPACES: &[&str] = &[",", ";", ":", "!", " ", "quad", "qquad", "displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "middle", "thinspace", "enspace"];
 
-const FUNCS: &[&str] = &["sin", "cos", "tan", "sec", "csc", "cot", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "exp", "ln", "log", "det", "max", "min", "gcd", "lim"];
+const FUNCS: &[&str] = &["sin", "cos", "tan", "sec", "csc", "cot", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "exp", "ln", "log", "det", "max", "min", "gcd", "lim", "arg"];
 
 const GREEK: &[&str] = &["alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta", "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "upsilon", "phi", "varphi", "chi", "psi", "omega"];
 
@@ -182,10 +182,26 @@ fn emit(items: &[T]) -> Result<String, String> {
             }
             T::Ch('^') => {
                 let a = arg(items, &mut i).ok_or("A power has nothing after \"^\".")?;
+                // 30^\circ is 30 degrees.
+                if matches!(&a, T::Cmd(c) if c == "circ") || matches!(&a, T::Group(g) if matches!(g.as_slice(), [T::Cmd(c)] if c == "circ")) {
+                    out.push('°');
+                    continue;
+                }
                 out.push_str(&format!("^({})", group_text(&a)?));
             }
             T::Ch('\'') => return Err("A derivative written with a prime (f') needs the function itself; give it as an expression.".into()),
             T::Ch(c) => out.push(*c),
+            // {}^{n}P_{k} and {}^{n}C_{k}: permutations and combinations.
+            T::Group(v) if v.is_empty() && items.get(i) == Some(&T::Ch('^')) && matches!(items.get(i + 2), Some(T::Ch('P' | 'C'))) && items.get(i + 3) == Some(&T::Ch('_')) => {
+                let mut j = i + 1;
+                let top = arg(items, &mut j).ok_or("A permutation is missing its top.")?;
+                let kind = items[j].clone();
+                j += 2;
+                let bottom = arg(items, &mut j).ok_or("A permutation is missing its bottom.")?;
+                i = j;
+                let f = if kind == T::Ch('P') { "permutations" } else { "binomial" };
+                out.push_str(&format!("{f}(({}),({}))", group_text(&top)?, group_text(&bottom)?));
+            }
             T::Group(v) if derivative_op(v).is_some() => {
                 let (k, var) = derivative_op(v).unwrap_or((1, "x".into()));
                 let end = term_end(items, i, false);
@@ -202,16 +218,75 @@ fn emit(items: &[T]) -> Result<String, String> {
                 let name = name.as_str();
                 match name {
                     n if SPACES.contains(&n) => out.push(' '),
-                    "{" | "lbrace" | "langle" => out.push('('),
-                    "}" | "rbrace" | "rangle" => out.push(')'),
+                    // \{1, 2, 3\} is a set.
+                    "{" | "lbrace" => out.push_str(" set("),
+                    "}" | "rbrace" => out.push(')'),
+                    "langle" => out.push('('),
+                    "rangle" => out.push(')'),
+                    "cup" => out.push('∪'),
+                    "cap" => out.push('∩'),
+                    "setminus" => out.push('∖'),
+                    "lfloor" => out.push_str(" floor("),
+                    "lceil" => out.push_str(" ceil("),
+                    "rfloor" | "rceil" => out.push(')'),
+                    // a mod b; x ≡ a (mod n) is read by the tool before this.
+                    "bmod" | "mod" => out.push_str(" mod "),
+                    "pmod" => {
+                        let a = arg(items, &mut i).ok_or("\\pmod has nothing after it.")?;
+                        out.push_str(&format!(" mod ({})", group_text(&a)?));
+                    }
+                    "binom" | "dbinom" | "tbinom" => {
+                        let a = arg(items, &mut i).ok_or("A binomial is missing its top.")?;
+                        let b = arg(items, &mut i).ok_or("A binomial is missing its bottom.")?;
+                        out.push_str(&format!("binomial(({}),({}))", group_text(&a)?, group_text(&b)?));
+                    }
+                    "overline" => {
+                        let a = arg(items, &mut i).ok_or("A bar has nothing under it.")?;
+                        out.push_str(&format!("conj({})", group_text(&a)?));
+                    }
+                    // \vec{v}, \hat{x}: the letter itself.
+                    "vec" | "hat" | "tilde" | "bar" | "dot" | "ddot" => {
+                        let a = arg(items, &mut i).ok_or("An accent has nothing under it.")?;
+                        out.push_str(&format!(" {} ", group_text(&a)?));
+                    }
+                    // ∇f, ∇·F, ∇×F and ∇²f.
+                    "nabla" => {
+                        let mut j = i;
+                        while j < items.len() && is_space(&items[j]) {
+                            j += 1;
+                        }
+                        let op = match items.get(j) {
+                            Some(T::Cmd(c)) if c == "cdot" => {
+                                i = j + 1;
+                                "divergence"
+                            }
+                            Some(T::Cmd(c)) if c == "times" => {
+                                i = j + 1;
+                                "curl"
+                            }
+                            Some(T::Ch('^')) if items.get(j + 1).map(word).as_deref() == Some("2") => {
+                                i = j + 2;
+                                "laplacian"
+                            }
+                            _ => "gradient",
+                        };
+                        let end = term_end(items, i, false);
+                        let body = emit(&items[i..end])?;
+                        i = end;
+                        out.push_str(&format!(" {op}({body})"));
+                    }
+                    "circ" | "degree" => out.push('°'),
                     "|" | "vert" | "lvert" | "rvert" | "Vert" => out.push('|'),
                     "\\" => out.push(';'),
-                    "cdot" | "times" | "ast" | "bullet" => out.push('*'),
+                    "cdot" | "ast" | "bullet" => out.push('*'),
+                    // × between vectors is the cross product; elsewhere it multiplies.
+                    "times" => out.push('×'),
                     "div" => out.push('/'),
                     "infty" => out.push_str(" oo "),
                     "pm" | "mp" => out.push('±'),
                     "le" | "leq" | "ge" | "geq" | "neq" | "ne" | "lt" | "gt" | "leqslant" | "geqslant" => out.push('<'),
-                    "approx" | "simeq" | "equiv" => return Err("The text states an approximation (≈), not something to work out; give only the part to calculate.".into()),
+                    "equiv" => out.push('='),
+                    "approx" | "simeq" => return Err("The text states an approximation (≈), not something to work out; give only the part to calculate.".into()),
                     "cdots" | "ldots" | "dots" | "vdots" | "ddots" => return Err("The text has \"…\" in it: give the sum or sequence as a sum (\\sum) or in full.".into()),
                     "to" | "rightarrow" | "longrightarrow" | "mapsto" => out.push_str(" -> "),
                     "text" | "mbox" | "textrm" => {
@@ -224,6 +299,14 @@ fn emit(items: &[T]) -> Result<String, String> {
                         let a = arg(items, &mut i).ok_or("A name command has nothing after it.")?;
                         let w = word(&a);
                         let w = w.trim_matches('~').trim();
+                        let w = match w {
+                            "Re" => "re",
+                            "Im" => "im",
+                            "tr" | "Tr" => "trace",
+                            "sgn" => "sign",
+                            "Var" | "var" => "variance",
+                            w => w,
+                        };
                         match w {
                             "lim" => out.push_str(&limit(items, &mut i)?),
                             "d" => out.push('d'),
@@ -237,6 +320,7 @@ fn emit(items: &[T]) -> Result<String, String> {
                         let b = arg(items, &mut i).ok_or("A fraction is missing its bottom.")?;
                         let (top, bottom) = (word(&a), word(&b));
                         // d/dx, d^2/dx^2: a derivative of what follows.
+                        let (top, bottom) = (top.replace("partial", "d"), bottom.replace("partial", "d"));
                         let order = if top == "d" { Some(1) } else { top.strip_prefix("d^").and_then(|k| k.parse::<u32>().ok()) };
                         if let (Some(k), Some(var)) = (order, bottom.strip_prefix('d')) {
                             let var = var.split('^').next().unwrap_or("x").to_string();
@@ -272,7 +356,12 @@ fn emit(items: &[T]) -> Result<String, String> {
                         // The integrand runs to "dx" (d and a letter) at this level.
                         let mut j = i;
                         let mut found = None;
+                        // An integral inside this one takes the first d·x after it.
+                        let mut inner = 0;
                         while j < items.len() {
+                            if matches!(&items[j], T::Cmd(c) if c == "int") {
+                                inner += 1;
+                            }
                             let is_d = matches!(&items[j], T::Ch('d')) || matches!(&items[j], T::Cmd(n) if n == "mathrm" || n == "operatorname") && items.get(j + 1).is_some_and(|g| word(g) == "d");
                             if is_d {
                                 let skip = if matches!(&items[j], T::Ch('d')) { 1 } else { 2 };
@@ -282,6 +371,11 @@ fn emit(items: &[T]) -> Result<String, String> {
                                 }
                                 if let Some(T::Ch(v)) = items.get(k) {
                                     if v.is_alphabetic() && (k + 1 >= items.len() || !matches!(items[k + 1], T::Ch(c) if c.is_alphabetic())) {
+                                        if inner > 0 {
+                                            inner -= 1;
+                                            j = k + 1;
+                                            continue;
+                                        }
                                         found = Some((j, k + 1, *v));
                                         break;
                                     }
@@ -329,7 +423,21 @@ fn emit(items: &[T]) -> Result<String, String> {
                         };
                         match lo {
                             Some(base) => {
-                                let a = arg(items, &mut i).ok_or("A logarithm has nothing after it.")?;
+                                while i < items.len() && is_space(&items[i]) {
+                                    i += 1;
+                                }
+                                // \log_{10} 1000: the whole number, not its first digit.
+                                let mut j = i;
+                                while matches!(items.get(j), Some(T::Ch(c)) if c.is_ascii_digit() || *c == '.') {
+                                    j += 1;
+                                }
+                                let a = if j > i + 1 {
+                                    let s = T::Group(items[i..j].to_vec());
+                                    i = j;
+                                    s
+                                } else {
+                                    arg(items, &mut i).ok_or("A logarithm has nothing after it.")?
+                                };
                                 out.push_str(&format!("log(({}),({}))", group_text(&a)?, group_text(&base)?));
                             }
                             None => out.push_str(" log "),
@@ -371,8 +479,34 @@ fn emit(items: &[T]) -> Result<String, String> {
                     "end" => {
                         arg(items, &mut i);
                     }
+                    // sin^{-1} x is arcsin x.
+                    n if matches!(n, "sin" | "cos" | "tan") && {
+                        let mut j = i;
+                        while j < items.len() && is_space(&items[j]) {
+                            j += 1;
+                        }
+                        items.get(j) == Some(&T::Ch('^')) && items.get(j + 1).map(word).as_deref() == Some("-1")
+                    } =>
+                    {
+                        while is_space(&items[i]) {
+                            i += 1;
+                        }
+                        i += 2;
+                        out.push_str(&format!(" a{n} "));
+                    }
                     n if FUNCS.contains(&n) => out.push_str(&format!(" {n} ")),
                     n if GREEK.contains(&n) => out.push_str(&format!(" {n} ")),
+                    // Γ(x) is the gamma function.
+                    "Gamma" if {
+                        let mut j = i;
+                        while j < items.len() && (is_space(&items[j]) && !matches!(&items[j], T::Cmd(c) if c == "left") || matches!(&items[j], T::Cmd(c) if c == "left")) {
+                            j += 1;
+                        }
+                        matches!(items.get(j), Some(T::Ch('(')))
+                    } =>
+                    {
+                        out.push_str(" Gamma ")
+                    }
                     "Delta" | "Sigma" | "Omega" | "Gamma" | "Lambda" | "Phi" | "Theta" | "Pi" | "Psi" | "Xi" => out.push_str(&format!(" {} ", name.to_lowercase() + "_upper")),
                     "%" => out.push_str("/100"),
                     "," | "." => {}
@@ -391,7 +525,7 @@ fn derivative_op(v: &[T]) -> Option<(u32, String)> {
     if !matches!(f.as_str(), "frac" | "dfrac" | "tfrac") {
         return None;
     }
-    let (top, bottom) = (word(a), word(b));
+    let (top, bottom) = (word(a).replace("partial", "d"), word(b).replace("partial", "d"));
     let k = if top == "d" { 1 } else { top.strip_prefix("d^")?.parse().ok()? };
     let var = bottom.strip_prefix('d')?.split('^').next()?.to_string();
     (!var.is_empty() && var.chars().all(char::is_alphabetic)).then_some((k, var))

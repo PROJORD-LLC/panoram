@@ -92,6 +92,10 @@ fn d(e: &E, x: &str) -> E {
                 "tanh" => sub(n(1), pow(fun("tanh", vec![u]), n(2))),
                 "ln" => pow(u, n(-1)),
                 "abs" => mul(vec![u.clone(), pow(fun("abs", vec![u]), n(-1))]),
+                "erf" => mul(vec![n(2), pow(sym("pi"), frac(-1, 2)), pow(sym("e"), neg(pow(u, n(2))))]),
+                "erfc" => mul(vec![n(-2), pow(sym("pi"), frac(-1, 2)), pow(sym("e"), neg(pow(u, n(2))))]),
+                "Si" => div(fun("sin", vec![u.clone()]), u),
+                "Ci" => div(fun("cos", vec![u.clone()]), u),
                 _ => return fun("diff", vec![e.clone(), sym(x)]),
             };
             mul(vec![outer, du])
@@ -106,7 +110,8 @@ pub fn integrate(e: &E, x: &str) -> Option<E> {
     let f = integ(&e, x, 0)?;
     let f = simplify(&f);
     let back = simplify(&sub(diff(&f, x), e.clone()));
-    if is_zero(&back) {
+    // Equal forms simplifying can't match (1/cos² and sec²) agree at every point tried.
+    if is_zero(&back) || zero_at_points(&back) {
         Some(f)
     } else {
         None
@@ -138,6 +143,9 @@ fn integ(e: &E, x: &str, depth: usize) -> Option<E> {
             let r = s_mul(rest);
             return Some(mul(vec![s_mul(consts), integ(&r, x, depth + 1)?]));
         }
+    }
+    if let Some(r) = special(e, x) {
+        return Some(r);
     }
     if let Some(r) = basic(e, x) {
         return Some(r);
@@ -174,11 +182,64 @@ fn integ(e: &E, x: &str, depth: usize) -> Option<E> {
     None
 }
 
+/// Integrals whose answer is an inverse function or a special function: 1/√(A + Bx²) (arcsin,
+/// or a logarithm), e^(cx²) (erf), sin(ax)/x and cos(ax)/x (Si, Ci).
+fn special(e: &E, x: &str) -> Option<E> {
+    let quadratic = |b: &E| -> Option<(Q, Q)> {
+        let p = to_poly(b, x)?;
+        (p.len() == 3 && p[1].is_zero()).then(|| (p[0].clone(), p[2].clone()))
+    };
+    match e {
+        E::Pow(b, p) if p.num().is_some_and(|k| *k == Q::new(BigInt::from(-1), BigInt::from(2))) => {
+            let (a, c) = quadratic(b)?;
+            let (a, c) = (E::Num(a.clone()), E::Num(c.clone()));
+            if a.value()?.re > 0.0 && c.value()?.re < 0.0 {
+                let k = s_pow(div(neg(c.clone()), a), frac(1, 2));
+                return Some(div(fun("asin", vec![mul(vec![k, sym(x)])]), s_pow(neg(c), frac(1, 2))));
+            }
+            if a.value()?.re > 0.0 && c.value()?.re > 0.0 {
+                let r = s_pow(c.clone(), frac(1, 2));
+                return Some(div(fun("ln", vec![add(vec![mul(vec![r.clone(), sym(x)]), pow((**b).clone(), frac(1, 2))])]), r));
+            }
+            None
+        }
+        E::Pow(b, p) if b.is_sym("e") => {
+            let (zero, c) = quadratic(p)?;
+            if !zero.is_zero() || c.to_f64()? >= 0.0 {
+                return None;
+            }
+            let k = s_pow(E::Num(-c), frac(1, 2));
+            Some(mul(vec![div(s_pow(sym("pi"), frac(1, 2)), mul(vec![n(2), k.clone()])), fun("erf", vec![mul(vec![k, sym(x)])])]))
+        }
+        E::Mul(v) if v.len() == 2 => {
+            let over_x = v.iter().any(|t| matches!(t, E::Pow(b, p) if b.is_sym(x) && p.int() == Some(-1)));
+            let trig = v.iter().find_map(|t| match t {
+                E::Fun(f, a) if (f == "sin" || f == "cos") && a.len() == 1 => {
+                    let (k, b) = linear(&a[0], x)?;
+                    (is_zero(&b) && !k.has(x)).then(|| (f.clone(), a[0].clone()))
+                }
+                _ => None,
+            })?;
+            if !over_x {
+                return None;
+            }
+            Some(fun(if trig.0 == "sin" { "Si" } else { "Ci" }, vec![trig.1]))
+        }
+        _ => None,
+    }
+}
+
 /// Powers of x and functions of a linear a·x + b.
 fn basic(e: &E, x: &str) -> Option<E> {
     let lin = |u: &E| linear(u, x);
     match e {
         E::Sym(_) => Some(mul(vec![frac(1, 2), pow(sym(x), n(2))])),
+        // sec² and csc² written as such.
+        E::Pow(b, p) if p.int() == Some(2) && matches!(&**b, E::Fun(f, _) if f == "sec" || f == "csc") => {
+            let E::Fun(f, args) = &**b else { return None };
+            let (a, _) = lin(&args[0])?;
+            Some(if f == "sec" { div(fun("tan", vec![args[0].clone()]), a) } else { neg(div(fun("cot", vec![args[0].clone()]), a)) })
+        }
         E::Pow(b, p) if !p.has(x) => {
             let (a, _) = lin(b)?;
             if p.num().is_some_and(|k| *k == q(-1)) {
@@ -402,6 +463,12 @@ fn definite(e: &E, x: &str, a: &E, b: &E) -> E {
     if let Some(big) = integrate(e, x) {
         let at = |v: &E| -> Option<E> {
             if v.is_sym("oo") || matches!(v, E::Mul(f) if f.iter().any(|t| t.is_sym("oo"))) {
+                // Functions with a value at infinity (erf, arctan, Si) first; checked against the
+                // number below.
+                let direct = simplify(&big.subst(x, v));
+                if !direct.has_undef() && !direct.has("oo") && direct.value().is_some() {
+                    return Some(direct);
+                }
                 let sign = if v.is_sym("oo") { 1 } else { -1 };
                 let r = limit(&big, x, &mul(vec![n(sign), sym("oo")]), 0);
                 return (!r.has_undef() && !matches!(&r, E::Fun(f, _) if f == "approx" || f == "limit") && !r.has("oo")).then_some(r);
@@ -412,7 +479,10 @@ fn definite(e: &E, x: &str, a: &E, b: &E) -> E {
         if let (Some(fb), Some(fa)) = (at(b), at(a)) {
             let exact = simplify(&expand(&sub(fb, fa)));
             // Trust it only where the numbers agree (an antiderivative can jump at a pole).
+            // Out to infinity, a wave (sin, cos) defeats the numbers, not the antiderivative.
+            let wave = (a.has("oo") || b.has("oo")) && (e.to_string().contains("sin(") || e.to_string().contains("cos("));
             match (exact.value(), num) {
+                (Some(_), _) if wave => return exact,
                 (Some(ev), Some(nv)) if (ev - nv).norm() <= 1e-6 * (1.0 + nv.norm()) => return exact,
                 (Some(_), None) => return exact,
                 (None, _) if !exact.vars().is_empty() => return exact,
@@ -424,9 +494,38 @@ fn definite(e: &E, x: &str, a: &E, b: &E) -> E {
         return E::Fun("integrate".into(), vec![e.clone(), sym(x), a.clone(), b.clone()]);
     }
     match num {
-        Some(v) => approx(v),
+        Some(v) => recognise_constant(v).unwrap_or_else(|| approx(v)),
         None => E::Undef,
     }
+}
+
+/// A decimal that matches a simple multiple of π, π², π⁴, √π, √2, e or ln 2 to 10 digits, given
+/// as that and marked as recognised, not proved.
+fn recognise_constant(v: C) -> Option<E> {
+    if v.im.abs() > 1e-10 * v.norm().max(1.0) || v.re == 0.0 {
+        return None;
+    }
+    let pi = std::f64::consts::PI;
+    let bases: [(f64, E); 9] = [
+        (pi, sym("pi")),
+        (pi * pi, pow(sym("pi"), n(2))),
+        (pi.powi(3), pow(sym("pi"), n(3))),
+        (pi.powi(4), pow(sym("pi"), n(4))),
+        (pi.sqrt(), pow(sym("pi"), frac(1, 2))),
+        (2f64.sqrt(), pow(n(2), frac(1, 2))),
+        (std::f64::consts::E, sym("e")),
+        (std::f64::consts::LN_2, fun("ln", vec![n(2)])),
+        (3f64.sqrt(), pow(n(3), frac(1, 2))),
+    ];
+    for (b, e) in bases {
+        let r = v.re / b;
+        if let Some(f) = digits::simple_fraction(r, 1000) {
+            if (super::to_f64(&f) - r).abs() < 1e-10 * r.abs().max(1.0) {
+                return Some(E::Fun("recognised".into(), vec![simplify(&mul(vec![E::Num(f), e]))]));
+            }
+        }
+    }
+    None
 }
 
 /// Numerical integral: adaptive Gauss-Kronrod, with infinite ends mapped to finite ones.
@@ -525,6 +624,10 @@ fn exact_limit(e: &E, x: &str, a: &E, depth: usize) -> Option<E> {
         return None;
     }
     let direct = simplify(&e.subst(x, a));
+    // With other letters in it, a value with no undefined part is the limit too.
+    if e.vars().len() > 1 && !direct.has_undef() && !direct.has("oo") && !direct.to_string().contains("ln(0)") && a.vars().is_empty() {
+        return Some(direct);
+    }
     if finite(&direct) && e.vars().len() <= 1 {
         // Only trusted when the function is defined around a (a removable hole would show Undef).
         return Some(direct);
@@ -597,6 +700,16 @@ fn numeric_limit(e: &E, x: &str, a: &E, side: i64) -> E {
         }
         Some(last)
     };
+    // At 0, slow ones (x ln x) settle by 1e-150: the value there, when it's a simple fraction.
+    let tiny = |dir: f64| -> Option<C> {
+        if av.norm() != 0.0 {
+            return None;
+        }
+        let (a, b) = (f(dir * 1e-150)?, f(dir * 1e-300)?);
+        let r = recognise(b);
+        ((a - b).norm() < 1e-12 && matches!(r, E::Num(_))).then_some(b)
+    };
+    let from = |dir: f64| tiny(dir).or_else(|| from(dir));
     let (up, down) = (if side >= 0 { from(1.0) } else { None }, if side <= 0 { from(-1.0) } else { None });
     let pick = match (side, up, down) {
         (1, Some(u), _) => Some(u),
@@ -668,6 +781,18 @@ pub fn sum(e: &E, k: &str, a: &E, b: &E) -> E {
         }
     }
     let infinite = b.is_sym("oo");
+    // The binomial theorem: Σ C(n,k) X^k from 0 to n is (1 + X)^n.
+    if a.int() == Some(0) {
+        let c = fun("binomial", vec![b.clone(), sym(k)]);
+        let rest = simplify(&div(e.clone(), simplify(&c)));
+        if !rest.has_undef() {
+            let x = if rest.has(k) { simplify(&pow(rest.clone(), div(n(1), sym(k)))) } else { rest.clone() };
+            if !rest.has(k) && rest.is_one() || rest.has(k) && !x.has(k) && is_zero(&simplify(&sub(pow(x.clone(), sym(k)), rest.clone()))) {
+                let x = if rest.has(k) { x } else { n(1) };
+                return simplify(&pow(add(vec![n(1), x]), b.clone()));
+            }
+        }
+    }
     // A polynomial in k from a whole-number start: fit the closed form exactly.
     if let (Some(c), Some(lo)) = (to_poly_e(&e, k), a.int()) {
         if !infinite {
@@ -718,7 +843,10 @@ pub fn sum(e: &E, k: &str, a: &E, b: &E) -> E {
         }
     }
     if infinite {
-        // c/k^2 and c/k^4 from 1: π²/6 and π⁴/90.
+        if let Some(r) = a.int().and_then(|lo| taylor(&e, k, lo)) {
+            return r;
+        }
+        // c/k^s from 1: ζ(s).
         if let Some(r) = zeta(&e, k, a) {
             return r;
         }
@@ -749,6 +877,85 @@ fn zeta(e: &E, k: &str, a: &E) -> Option<E> {
     Some(simplify(&mul(vec![E::Num(c), sub(simplify::s_fun("zeta", vec![s]), add(below))])))
 }
 
+/// A Taylor series written out: Σ X^k/k! is e^X, Σ (-1)^k X^(2k+1)/(2k+1)! is sin X, and so on,
+/// for X a number or a letter, times anything without k, from where the series starts or just
+/// after.
+fn taylor(e: &E, k: &str, lo: i64) -> Option<E> {
+    let r = taylor_once(e, k, lo).or_else(|| shifted(e, k, lo))?;
+    // At the edge of where it converges (Σ 1/n), the closed form has no value: it diverges.
+    Some(if r.has_undef() { E::Fun("diverges".into(), vec![]) } else { r })
+}
+
+/// k·g(k)/k! from lo is g(j+1)/j! from lo - 1 (the k = 0 term being 0): Σ k λ^k/k! is λ e^λ.
+fn shifted(e: &E, k: &str, lo: i64) -> Option<E> {
+    let f = fun("factorial", vec![sym(k)]);
+    let t = simplify(&expand(&div(mul(vec![e.clone(), f.clone()]), sym(k))));
+    if t.to_string().contains("factorial(") || t.has_undef() {
+        return None;
+    }
+    let j = "__j";
+    let next = simplify(&div(t.subst(k, &add(vec![sym(j), n(1)])), fun("factorial", vec![sym(j)])));
+    let r = taylor_once(&next, j, lo.max(1) - 1)?;
+    Some(r)
+}
+
+fn taylor_once(e: &E, k: &str, lo: i64) -> Option<E> {
+    let kk = || sym(k);
+    let sign = |shift: i64| pow(n(-1), add(vec![kk(), n(shift)]));
+    let odd = || add(vec![mul(vec![n(2), kk()]), n(1)]);
+    let even = || mul(vec![n(2), kk()]);
+    let fact = |m: E| fun("factorial", vec![m]);
+    // (start, term in X, sum in X)
+    let series: Vec<(i64, Box<dyn Fn(&E) -> E>, Box<dyn Fn(&E) -> E>)> = vec![
+        (0, Box::new(|x: &E| div(pow(x.clone(), kk()), fact(kk()))), Box::new(|x: &E| pow(sym("e"), x.clone()))),
+        (0, Box::new(|x: &E| mul(vec![sign(0), div(pow(x.clone(), odd()), fact(odd()))])), Box::new(|x: &E| fun("sin", vec![x.clone()]))),
+        (0, Box::new(|x: &E| mul(vec![sign(0), div(pow(x.clone(), even()), fact(even()))])), Box::new(|x: &E| fun("cos", vec![x.clone()]))),
+        (0, Box::new(|x: &E| div(pow(x.clone(), odd()), fact(odd()))), Box::new(|x: &E| fun("sinh", vec![x.clone()]))),
+        (0, Box::new(|x: &E| div(pow(x.clone(), even()), fact(even()))), Box::new(|x: &E| fun("cosh", vec![x.clone()]))),
+        (1, Box::new(|x: &E| mul(vec![sign(1), div(pow(x.clone(), kk()), kk())])), Box::new(|x: &E| fun("ln", vec![add(vec![n(1), x.clone()])]))),
+        (1, Box::new(|x: &E| div(pow(x.clone(), kk()), kk())), Box::new(|x: &E| neg(fun("ln", vec![sub(n(1), x.clone())])))),
+        (0, Box::new(|x: &E| mul(vec![sign(0), div(pow(x.clone(), odd()), odd())])), Box::new(|x: &E| fun("atan", vec![x.clone()]))),
+    ];
+    // What X might be: 1, -1, each letter, and each base raised to a power with k in it.
+    let mut xs = vec![n(1), n(-1)];
+    for v in e.vars() {
+        if v != k {
+            xs.push(sym(&v));
+            xs.push(neg(sym(&v)));
+        }
+    }
+    fn bases(e: &E, k: &str, out: &mut Vec<E>) {
+        match e {
+            E::Pow(b, p) if p.has(k) && !b.has(k) => {
+                out.push((**b).clone());
+                out.push(pow((**b).clone(), n(-1)));
+            }
+            E::Add(v) | E::Mul(v) | E::Fun(_, v) => v.iter().for_each(|t| bases(t, k, out)),
+            _ => {}
+        }
+    }
+    bases(e, k, &mut xs);
+    for (start, term, total) in &series {
+        if lo < *start || lo > start + 2 {
+            continue;
+        }
+        for x in &xs {
+            let ratio = simplify(&expand(&div(e.clone(), term(x))));
+            if ratio.has(k) || ratio.has_undef() || is_zero(&ratio) {
+                continue;
+            }
+            // Check at two values of k, in case simplifying missed something.
+            let check = |i: i64| simplify(&sub(e.subst(k, &n(i)), mul(vec![ratio.clone(), term(x).subst(k, &n(i))])));
+            if !is_zero(&check(lo + 1)) || !is_zero(&check(lo + 3)) {
+                continue;
+            }
+            let before: Vec<E> = (*start..lo).map(|i| term(x).subst(k, &n(i))).collect();
+            return Some(simplify(&mul(vec![ratio, sub(total(x), add(before))])));
+        }
+    }
+    None
+}
+
 fn numeric_series(e: &E, k: &str, a: &E) -> Option<E> {
     let lo = a.int()?;
     let term = |i: i64| e.eval(&|s| (s == k).then_some(C::new(i as f64, 0.0)));
@@ -760,18 +967,22 @@ fn numeric_series(e: &E, k: &str, a: &E) -> Option<E> {
         s += term(i)?;
     }
     let last = term(lo + n_terms - 1)?;
-    if last.norm() > 1e-6 * s.norm().max(1e-300) && last.norm() > 1e-9 {
+    // Alternating with shrinking terms converges (Leibniz), however slowly.
+    let alternating = term(lo + n_terms)?.re.signum() != last.re.signum();
+    let shrinking = term(lo + n_terms)?.norm() < last.norm() && last.norm() < 1e-3;
+    if !(alternating && shrinking) && last.norm() > 1e-6 * s.norm().max(1e-300) && last.norm() > 1e-9 {
         return Some(E::Fun("diverges".into(), vec![]));
     }
-    // Alternating: the average of the last two partial sums; otherwise add the tail's integral.
-    let alternating = term(lo + n_terms)?.re.signum() != last.re.signum();
     let v = if alternating {
         (s + prev) * 0.5
     } else {
         let tail = quad(e, k, &E::Num(Q::new(BigInt::from(2 * (lo + n_terms) - 1), BigInt::from(2))), &sym("oo")).unwrap_or_default();
         s + tail
     };
-    Some(recognise(v))
+    Some(match recognise(v) {
+        E::Num(r) => E::Num(r),
+        other => recognise_constant(v).unwrap_or(other),
+    })
 }
 
 pub fn product(e: &E, k: &str, a: &E, b: &E) -> E {
@@ -829,8 +1040,14 @@ pub fn numeric_fun(f: &str, a: &[E], env: &dyn Fn(&str) -> Option<C>) -> Option<
     let x = *args.first()?;
     let real = |v: f64| Some(C::new(v, 0.0));
     Some(match (f, args.len()) {
-        ("approx", 1) => Some(x),
+        ("approx" | "recognised", 1) => Some(x),
         ("zeta", 1) => super::special::zeta(x),
+        ("erf", 1) if x.im == 0.0 => real(super::special::erf(x.re)),
+        ("erfc", 1) if x.im == 0.0 => real(1.0 - super::special::erf(x.re)),
+        ("Si", 1) if x.im == 0.0 => real(gk_adaptive(&|t| Some(C::new(if t == 0.0 { 1.0 } else { t.sin() / t }, 0.0)), 0.0, x.re, 0)?.re),
+        ("Ci", 1) if x.im == 0.0 && x.re > 0.0 => {
+            real(0.577_215_664_901_532_9 + x.re.ln() + gk_adaptive(&|t| Some(C::new(if t == 0.0 { 0.0 } else { (t.cos() - 1.0) / t }, 0.0)), 0.0, x.re, 0)?.re)
+        }
         ("gamma", 1) => super::special::gamma(x),
         ("sin", 1) => Some(x.sin()),
         ("cos", 1) => Some(x.cos()),

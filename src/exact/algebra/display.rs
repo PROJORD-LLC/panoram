@@ -99,6 +99,7 @@ fn show(e: &E, _min: u8) -> String {
             format!("{base}^{exp}")
         }
         E::Fun(name, _) if name == "approx" => super::digits::decimal(e, 15).unwrap_or_else(|| "approx".into()),
+        E::Fun(name, a) if name == "set" => format!("{{{}}}", a.iter().map(|x| show(x, 0)).collect::<Vec<_>>().join(", ")),
         E::Fun(name, a) => format!("{name}({})", a.iter().map(|x| show(x, 0)).collect::<Vec<_>>().join(", ")),
         E::Mat(rows) => format!("[{}]", rows.iter().map(|r| format!("[{}]", r.iter().map(|x| show(x, 0)).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join(", ")),
     }

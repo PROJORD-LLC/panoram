@@ -11,7 +11,8 @@ pub const FUNCTIONS: &[&str] = &[
     "sin", "cos", "tan", "sec", "csc", "cot", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "exp", "ln",
     "log", "log10", "log2", "lg", "sqrt", "cbrt", "root", "abs", "floor", "ceil", "round", "sign", "factorial", "binomial", "choose",
     "nCr", "gcd", "lcm", "mod", "re", "im", "conj", "arg", "det", "inv", "inverse", "transpose", "trace", "rank", "eigenvalues",
-    "eigenvals", "diff", "derivative", "integrate", "integral", "limit", "lim", "sum", "product", "prod", "identity",
+    "eigenvals", "diff", "derivative", "integrate", "integral", "limit", "lim", "sum", "product", "prod", "identity", "erf", "erfc",
+    "Si", "Ci", "Gamma", "gradient", "divergence", "curl", "laplacian", "set", "totient", "divisor_sigma", "permutations", "max", "min",
 ];
 
 /// Names that stay one symbol.
@@ -118,7 +119,11 @@ fn tokens(s: &str) -> Result<Vec<Tok>, String> {
         let op = match c {
             '+' | '-' | '*' | '/' | '^' | '(' | ')' | '[' | ']' | ',' | ';' | '!' | '|' | '=' => c,
             '−' | '–' => '-',
-            '×' | '·' | '⋅' | '∙' => '*',
+            '·' | '⋅' | '∙' => '*',
+            // × is the cross product between two vectors, else a product.
+            '×' => '×',
+            '°' | '∛' | '∜' | '∪' | '∩' | '∖' => c,
+            '≡' => '=',
             '÷' | '∕' => '/',
             '√' => '√',
             '{' => '(',
@@ -242,6 +247,15 @@ fn canon(w: &str) -> String {
     }
 }
 
+/// The entries of a one-row or one-column matrix.
+pub fn vector(m: &[Vec<E>]) -> Option<Vec<E>> {
+    match m {
+        [row] => Some(row.clone()),
+        rows if rows.iter().all(|r| r.len() == 1) => Some(rows.iter().map(|r| r[0].clone()).collect()),
+        _ => None,
+    }
+}
+
 struct Parser {
     toks: Vec<Tok>,
     at: usize,
@@ -286,6 +300,15 @@ impl Parser {
     fn sum(&mut self) -> Result<E, String> {
         let mut terms = vec![self.product()?];
         loop {
+            // Sets: A ∪ B, A ∩ B, A ∖ B.
+            let set_op = [('∪', "union"), ('∩', "intersection"), ('∖', "difference")].into_iter().find(|(c, _)| self.peek() == Some(&Tok::Op(*c)));
+            if let Some((_, f)) = set_op {
+                self.at += 1;
+                let left = if terms.len() == 1 { terms.pop().unwrap_or_else(|| n(0)) } else { add(std::mem::take(&mut terms)) };
+                let right = self.product()?;
+                terms = vec![fun(f, vec![left, right])];
+                continue;
+            }
             if self.eat('+') {
                 terms.push(self.product()?);
             } else if self.eat('-') {
@@ -310,8 +333,38 @@ impl Parser {
     fn product(&mut self) -> Result<E, String> {
         let mut factors = vec![self.unary()?];
         loop {
+            // a mod b: the product so far, modulo what follows.
+            if matches!(self.peek(), Some(Tok::Name(s)) if s == "mod") && self.toks.get(self.at + 1) != Some(&Tok::Op('(')) {
+                self.at += 1;
+                let left = if factors.len() == 1 { factors.pop().unwrap_or_else(|| n(1)) } else { mul(std::mem::take(&mut factors)) };
+                let right = self.unary()?;
+                factors = vec![fun("mod", vec![left, right])];
+                continue;
+            }
+            if self.eat('×') {
+                let right = self.unary()?;
+                match (factors.last(), &right) {
+                    (Some(E::Mat(a)), E::Mat(b)) if vector(a).is_some_and(|v| v.len() == 3) && vector(b).is_some_and(|v| v.len() == 3) => {
+                        let (a, b) = (vector(a).unwrap_or_default(), vector(b).unwrap_or_default());
+                        factors.pop();
+                        let c = |i: usize, j: usize| sub(mul(vec![a[i].clone(), b[j].clone()]), mul(vec![a[j].clone(), b[i].clone()]));
+                        factors.push(E::Mat(vec![vec![c(1, 2), c(2, 0), c(0, 1)]]));
+                    }
+                    _ => factors.push(right),
+                }
+                continue;
+            }
             if self.eat('*') {
-                factors.push(self.unary()?);
+                let right = self.unary()?;
+                // A vector times a vector of the same length is their dot product.
+                match (factors.last(), &right) {
+                    (Some(E::Mat(a)), E::Mat(b)) if vector(a).zip(vector(b)).is_some_and(|(a, b)| a.len() == b.len() && a.len() > 1) => {
+                        let (a, b) = (vector(a).unwrap_or_default(), vector(b).unwrap_or_default());
+                        factors.pop();
+                        factors.push(add(a.into_iter().zip(b).map(|(x, y)| mul(vec![x, y])).collect()));
+                    }
+                    _ => factors.push(right),
+                }
             } else if self.eat('/') {
                 factors.push(pow(self.unary()?, n(-1)));
             } else if self.starts_factor() {
@@ -338,6 +391,14 @@ impl Parser {
             let inner = self.power()?;
             return Ok(pow(inner, frac(1, 2)));
         }
+        if self.eat('∛') {
+            let inner = self.power()?;
+            return Ok(fun("root", vec![inner, n(3)]));
+        }
+        if self.eat('∜') {
+            let inner = self.power()?;
+            return Ok(fun("root", vec![inner, n(4)]));
+        }
         let base = self.postfix()?;
         if self.eat('^') {
             let e = self.unary()?;
@@ -348,8 +409,15 @@ impl Parser {
 
     fn postfix(&mut self) -> Result<E, String> {
         let mut e = self.primary()?;
-        while self.eat('!') {
-            e = fun("factorial", vec![e]);
+        loop {
+            if self.eat('!') {
+                e = fun("factorial", vec![e]);
+            } else if self.eat('°') {
+                // Degrees, in radians.
+                e = mul(vec![e, div(sym("pi"), n(180))]);
+            } else {
+                break;
+            }
         }
         Ok(e)
     }
@@ -365,6 +433,19 @@ impl Parser {
                 let saved = self.abs;
                 self.abs = 0;
                 let e = self.sum()?;
+                // (1, 2, 3) is a vector.
+                if self.eat(',') {
+                    let mut items = vec![e];
+                    loop {
+                        items.push(self.sum()?);
+                        if !self.eat(',') {
+                            break;
+                        }
+                    }
+                    self.abs = saved;
+                    self.expect(')')?;
+                    return Ok(E::Mat(vec![items]));
+                }
                 self.abs = saved;
                 self.expect(')')?;
                 Ok(e)
@@ -383,6 +464,15 @@ impl Parser {
             }
             Some(Tok::Name(name)) => {
                 self.at += 1;
+                // φ(12) and σ(6), at a whole number: Euler's totient and the sum of divisors.
+                if matches!(name.as_str(), "phi" | "sigma") && self.peek() == Some(&Tok::Op('(')) {
+                    if let (Some(Tok::Num(v)), Some(Tok::Op(')'))) = (self.toks.get(self.at + 1).cloned(), self.toks.get(self.at + 2)) {
+                        if v.is_integer() {
+                            self.at += 3;
+                            return Ok(fun(if name == "phi" { "totient" } else { "divisor_sigma" }, vec![E::Num(v)]));
+                        }
+                    }
+                }
                 // ζ( is the Riemann zeta function, as maths writes it; ζ alone stays a letter.
                 if FUNCTIONS.contains(&name.as_str()) || (name == "zeta" && self.peek() == Some(&Tok::Op('('))) {
                     return self.call(&name);
@@ -412,6 +502,7 @@ impl Parser {
             }
             self.abs = saved;
             // "sin(x)^2" is the square of sin(x).
+            let name = if name == "Gamma" { "gamma" } else { name };
             let f = fun(name, args);
             if self.eat('^') {
                 let e = self.unary()?;

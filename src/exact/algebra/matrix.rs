@@ -1,7 +1,7 @@
 //! Matrices with exact entries (numbers or expressions): sums, products, whole powers, the
 //! inverse, determinant, transpose, trace, rank and eigenvalues.
 
-use super::simplify::{expand, is_zero, s_add, s_mul, simplify};
+use super::simplify::{expand, is_zero, s_add, s_fun, s_mul, s_pow, simplify};
 use super::*;
 
 type M = Vec<Vec<E>>;
@@ -181,6 +181,8 @@ pub fn fun(f: &str, a: &[E]) -> Option<E> {
     let Some(E::Mat(m)) = a.first() else { return None };
     let (r, c) = dims(m);
     Some(match f {
+        // The length of a vector; the determinant of a square matrix.
+        "abs" if (r == 1 || c == 1) && r * c > 1 => s_pow(s_add(m.iter().flatten().map(|x| if x.has("i") { s_pow(s_fun("abs", vec![x.clone()]), n(2)) } else { s_pow(x.clone(), n(2)) }).collect()), frac(1, 2)),
         "det" | "abs" => det(m).unwrap_or(E::Undef),
         "inv" => inverse(m).map_or(E::Undef, E::Mat),
         "transpose" => E::Mat((0..c).map(|j| (0..r).map(|i| m[i][j].clone()).collect()).collect()),
