@@ -80,6 +80,12 @@ pub fn simplest(e: &E) -> E {
 
 /// Carries out a call. Ok is the result for the model; Err an error to send back as one.
 pub fn run(input: &Value) -> Result<String, String> {
+    run_shown(input).map(|(text, _)| text)
+}
+
+/// [`run`], and the formula with its result as LaTeX for the maths widget ("left = result"),
+/// when the call worked out one value.
+pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
     let text = input.get("expression").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if text.is_empty() {
         return Err("Give the expression to work out.".into());
@@ -139,13 +145,13 @@ pub fn run(input: &Value) -> Result<String, String> {
     let result: E = match action.as_str() {
         "evaluate" | "simplify" => {
             if exprs.len() > 1 || equations {
-                return solve_out(&exprs, &named, digits, out);
+                return solve_out(&exprs, &named, digits, out).map(|t| (t, None));
             }
             simplest(&first)
         }
         "expand" => simplify(&expand(&first)),
         "factor" => factor(&first),
-        "solve" => return solve_out(&exprs, &named, digits, out),
+        "solve" => return solve_out(&exprs, &named, digits, out).map(|t| (t, None)),
         "derivative" => {
             let v = var().ok_or("There's no variable to differentiate by.")?;
             let k = input.get("order").and_then(Value::as_i64).unwrap_or(1).clamp(1, 20);
@@ -158,7 +164,7 @@ pub fn run(input: &Value) -> Result<String, String> {
                 (None, None) => match calculus::integrate(&first, &v) {
                     Some(f) => {
                         out.push(format!("Result: {} + C", simplest(&f)));
-                        return Ok(out.join("\n"));
+                        return Ok((out.join("\n"), None));
                     }
                     None => return Err("No closed form was found for this integral; give lower and upper limits for its value as a decimal.".into()),
                 },
@@ -182,11 +188,30 @@ pub fn run(input: &Value) -> Result<String, String> {
             let f = if action == "sum" { "sum" } else { "product" };
             calculus::call(f, &[first.clone(), sym(&v), simplify(&a), simplify(&b)])
         }
-        "convert" => return convert(&first, s("from"), s("to"), out),
+        "convert" => return convert(&first, s("from"), s("to"), out).map(|t| (t, None)),
         _ => unreachable!(),
     };
     out.extend(describe(&result, digits));
-    Ok(out.join("\n"))
+    // What the widget shows: the formula as it was written (else as read), and its result.
+    let as_written = if latex::looks_like(&text) && matches!(action.as_str(), "evaluate" | "simplify" | "expand" | "factor") {
+        text.trim().trim_matches('$').trim().to_string()
+    } else {
+        let v = || var().map(|x| sym(&x)).unwrap_or_else(|| sym("x"));
+        match action.as_str() {
+            "derivative" => format!(r"\frac{{d}}{{d{}}}\left({}\right)", tex::tex(&v()), tex::tex(&first)),
+            "limit" => format!(r"\lim_{{{} \to {}}} {}", tex::tex(&v()), bound("at").ok().flatten().map(|a| tex::tex(&a)).unwrap_or_default(), tex::tex(&first)),
+            "integral" => format!(r"\int_{{{}}}^{{{}}} {} \, d{}", bound("lower").ok().flatten().map(|a| tex::tex(&a)).unwrap_or_default(), bound("upper").ok().flatten().map(|a| tex::tex(&a)).unwrap_or_default(), tex::tex(&first), tex::tex(&v())),
+            _ => tex::tex(&first),
+        }
+    };
+    let shown = match &result {
+        _ if result.has_undef() => None,
+        E::Fun(f, _) if f == "approx" => Some(format!("{as_written} {}", tex::tex(&result))),
+        E::Fun(f, a) if f == "diverges" && a.is_empty() => Some(format!(r"{as_written} \text{{ diverges}}")),
+        E::Fun(f, _) if matches!(f.as_str(), "one_sided" | "values") => None,
+        _ => Some(format!("{as_written} = {}", tex::tex(&result))),
+    };
+    Ok((out.join("\n"), shown))
 }
 
 /// "Result:" and "Decimal:" lines, with a note for what was found numerically.

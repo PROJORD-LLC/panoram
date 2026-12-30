@@ -20,6 +20,7 @@ use crate::widgets::flight::FlightCard;
 use crate::widgets::weather::WeatherCard;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
+use crate::widgets::maths::Maths;
 use crate::widgets::progress::Progress;
 use crate::widgets::timer::Timer;
 use crate::widgets::wallet_card::Shown as WalletCard;
@@ -88,6 +89,8 @@ pub(crate) struct Media {
     flight: Option<FlightCard>,
     /// A forecast found, with its message.
     weather: Option<WeatherCard>,
+    /// A formula worked out, with its message.
+    maths: Option<Maths>,
     player: Option<Player>,
     player_version: u64,
     /// The next timer to end (exact/timer.rs).
@@ -118,6 +121,7 @@ impl Media {
         let now = chrono::Utc::now().fixed_offset();
         self.flight = crate::widgets::flight::take().and_then(|f| FlightCard::new(&f, dpi, max_w, now));
         self.weather = crate::widgets::weather::take().map(|w| WeatherCard::new(&w, dpi, max_w, crate::weather::fahrenheit()));
+        self.maths = crate::widgets::maths::take().and_then(|m| Maths::new(&m, dpi, max_w));
         // The list gets the room the other widgets leave (it shrinks its rows to fit).
         self.list = None;
         let others = self.size().1;
@@ -209,11 +213,12 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 9] = [
+        let all: [Option<&dyn Widget>; 10] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.flight.as_ref().map(|w| w as &dyn Widget),
             self.weather.as_ref().map(|w| w as &dyn Widget),
+            self.maths.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
             self.timer.as_ref().map(|w| w as &dyn Widget),
             self.progress.as_ref().map(|w| w as &dyn Widget),
@@ -433,6 +438,7 @@ mod tests {
         let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
         let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
         let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
+        let maths = Maths::new(r"\left(\prod_{k=1}^{\infty} e^{4/k}\frac{k}{k+4}\right) e^{-4\gamma} - 2 = 22", dpi, room).unwrap();
         let progress = Progress::lay_out(crate::widgets::progress::tests::key(&long), dpi, room);
         let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
         let weather = WeatherCard::new(&crate::weather::tests::sample(), dpi, room, false);
@@ -442,6 +448,7 @@ mod tests {
             list: Some(list),
             flight: Some(flight),
             weather: Some(weather),
+            maths: Some(maths),
             player: Some(player),
             timer: Some(timer),
             progress: Some(progress),
@@ -470,18 +477,21 @@ mod tests {
             swap(&mut a.weather, &mut b.weather);
         }
         if on(4) {
-            swap(&mut a.player, &mut b.player);
+            swap(&mut a.maths, &mut b.maths);
         }
         if on(5) {
-            swap(&mut a.timer, &mut b.timer);
+            swap(&mut a.player, &mut b.player);
         }
         if on(6) {
-            swap(&mut a.progress, &mut b.progress);
+            swap(&mut a.timer, &mut b.timer);
         }
         if on(7) {
-            swap(&mut a.addon, &mut b.addon);
+            swap(&mut a.progress, &mut b.progress);
         }
         if on(8) {
+            swap(&mut a.addon, &mut b.addon);
+        }
+        if on(9) {
             swap(&mut a.checkout, &mut b.checkout);
         }
     }

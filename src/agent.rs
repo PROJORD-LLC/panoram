@@ -347,6 +347,8 @@ fn start_session(ctx: &AgentCtx, settings: &RunSettings, system: String, text: &
 static FLIGHT: crate::lanes::Scoped<Option<crate::flights::Found>> = crate::lanes::Scoped::new();
 /// A forecast found during the task, shown with its reply (widgets/weather.rs), as the flight is.
 static WEATHER: crate::lanes::Scoped<Option<crate::weather::Forecast>> = crate::lanes::Scoped::new();
+/// The formula a task worked out last, shown set as maths with its reply (widgets/maths).
+static FORMULA: crate::lanes::Scoped<Option<String>> = crate::lanes::Scoped::new();
 
 /// Run one task to completion (or until cancelled).
 pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
@@ -762,6 +764,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             if let Some(w) = WEATHER.take() {
                 crate::widgets::weather::offer(&w);
             }
+            if let Some(f) = FORMULA.take() {
+                crate::widgets::maths::offer(&f);
+            }
             // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
             // connected service starts with its icon (part P's source icons).
             let used = crate::connectors::take_used();
@@ -1152,9 +1157,13 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
             },
-            crate::exact::algebra::tool::TOOL => match crate::exact::algebra::tool::run(&call.input) {
-                Ok(out) => {
+            crate::exact::algebra::tool::TOOL => match crate::exact::algebra::tool::run_shown(&call.input) {
+                Ok((out, shown)) => {
                     stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                    // The latest formula worked out comes up with the reply (widgets/maths).
+                    if let Some(latex) = shown {
+                        FORMULA.with(|f| *f = Some(latex));
+                    }
                     Ok(note(&out))
                 }
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),

@@ -17,6 +17,7 @@ pub mod poly;
 pub mod products;
 pub mod simplify;
 pub mod solve;
+pub mod tex;
 pub mod tool;
 #[cfg(test)]
 mod tests;

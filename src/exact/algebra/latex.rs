@@ -3,8 +3,9 @@
 //! `\sum_{n=1}^{10} n` is `sum((n),n,1,10)`, `\lim_{x\to 0}` a limit, matrices become
 //! `[[a,b],[c,d]]` (a vmatrix its determinant), and spacing and sizing commands go.
 
+/// A piece of LaTeX: a command, a {group} or one character (the maths widget reads these too).
 #[derive(Clone, Debug, PartialEq)]
-enum T {
+pub(crate) enum T {
     Cmd(String),
     Group(Vec<T>),
     Ch(char),
@@ -15,13 +16,18 @@ pub fn looks_like(s: &str) -> bool {
     s.contains('\\') || s.contains("^{") || s.contains("_{") || s.trim_start().starts_with('$')
 }
 
-pub fn to_plain(s: &str) -> Result<String, String> {
+/// The pieces of LaTeX, without the $ or \[ \] around it.
+pub(crate) fn tokens(s: &str) -> Vec<T> {
     let s = s.trim().trim_matches('$').trim();
     let s = s.strip_prefix("\\[").and_then(|r| r.strip_suffix("\\]")).unwrap_or(s);
     let s = s.strip_prefix("\\(").and_then(|r| r.strip_suffix("\\)")).unwrap_or(s);
     let chars: Vec<char> = s.chars().collect();
     let mut at = 0;
-    let items = seq(&chars, &mut at);
+    seq(&chars, &mut at)
+}
+
+pub fn to_plain(s: &str) -> Result<String, String> {
+    let items = tokens(s);
     let out = emit(&items)?;
     // A trailing full stop or comma ends a sentence, not the maths.
     Ok(out.trim().trim_end_matches(['.', ',']).trim().to_string())

@@ -459,6 +459,16 @@ fn every_element_in_the_bar() {
             save("36-timer-message", &mut shows("Your timer for 10 minutes is set.", None, &[]));
             crate::clock::timer::cancel_all();
         }
+        // Formulas: the owner's product, an integral, roots and a matrix.
+        for (name, latex, line) in [
+            ("45-maths-product", r"\left(\prod_{k=1}^{\infty} e^{4/k}\frac{k}{k+4}\right) e^{-4\gamma} - 2 = 22", "It comes to exactly 22."),
+            ("46-maths-integral", r"\int_0^{\infty} e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}", "That's the square root of pi over 2."),
+            ("47-maths-roots", r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", "The quadratic formula."),
+            ("48-maths-matrix", r"\det \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} = -2, \quad \sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}", "Minus 2, and pi squared over 6."),
+        ] {
+            crate::widgets::maths::offer(latex);
+            save(name, &mut shows(line, None, &[]));
+        }
         // A download two fifths done, one with no size known, one done and one failed.
         {
             crate::transfers::IN_THIS_BAR.set(true);

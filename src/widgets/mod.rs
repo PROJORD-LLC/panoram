@@ -27,6 +27,7 @@ pub mod addon;
 pub mod checkout;
 pub mod flight;
 pub mod list;
+pub mod maths;
 pub mod parts;
 pub mod picture;
 pub mod player;
@@ -49,6 +50,8 @@ pub enum Kind {
     Flight,
     /// A forecast from the weather tool (weather.rs): the sky and temperature now, the coming days.
     Weather,
+    /// A formula the calculate tool worked out (exact/algebra), set as maths, with its result.
+    Maths,
     Player,
     /// The next timer to end (exact/timer.rs): its clock, label and track.
     Timer,
@@ -60,7 +63,7 @@ pub enum Kind {
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Weather, Kind::Player, Kind::Timer, Kind::Progress, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Weather, Kind::Maths, Kind::Player, Kind::Timer, Kind::Progress, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +113,7 @@ impl Kind {
             Kind::List => "ListWidget",
             Kind::Flight => "FlightWidget",
             Kind::Weather => "WeatherWidget",
+            Kind::Maths => "MathsWidget",
             Kind::Player => "PlayerWidget",
             Kind::Timer => "TimerWidget",
             Kind::Progress => "ProgressWidget",
@@ -125,6 +129,7 @@ impl Kind {
             Kind::List => "list",
             Kind::Flight => "flight",
             Kind::Weather => "weather",
+            Kind::Maths => "maths",
             Kind::Player => "player",
             Kind::Timer => "timer",
             Kind::Progress => "progress",
@@ -135,7 +140,7 @@ impl Kind {
 
     pub const fn leaves(self) -> Leaves {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather => Leaves::WithMessage,
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Maths => Leaves::WithMessage,
             Kind::Player | Kind::Timer | Kind::Progress | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
@@ -144,7 +149,7 @@ impl Kind {
     #[cfg_attr(not(test), allow(dead_code))]
     pub const fn says(self) -> Says {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather => Says::ItsMessage,
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Maths => Says::ItsMessage,
             Kind::Player => Says::WhenAsked,
             // Pano says the timer is set, and says its label when it rings.
             Kind::Timer => Says::ItsMessageAndTheEnd,
@@ -164,7 +169,7 @@ impl Kind {
 
     /// Whether it's drawn in a panel stretched across the bubble (else at its own width).
     pub const fn panel(self) -> bool {
-        matches!(self, Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer | Kind::Progress)
+        matches!(self, Kind::List | Kind::Flight | Kind::Weather | Kind::Maths | Kind::Player | Kind::Timer | Kind::Progress)
     }
 
     /// The heavy parts (textures, pictures, sounds, large data) a built-in widget downloads the
@@ -173,7 +178,7 @@ impl Kind {
     /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Player | Kind::Timer | Kind::Progress | Kind::AddOn | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Weather | Kind::Maths | Kind::Player | Kind::Timer | Kind::Progress | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 

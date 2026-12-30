@@ -32,7 +32,7 @@ fn wrap(e: &E, min: u8) -> String {
 }
 
 /// Degree used to order a sum's terms: the total power of its variables.
-fn degree(e: &E) -> f64 {
+pub(super) fn degree(e: &E) -> f64 {
     match e {
         E::Num(_) => -1.0,
         // An imaginary part goes after the real part: 5 + 5*i.
