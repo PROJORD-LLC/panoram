@@ -225,6 +225,34 @@ fn change_name(ui: &UiHandle, speak: &voice::Speak, name: String, part: crate::p
     });
 }
 
+/// Whether a Training Program member has new Training Terms to be asked about: asked once, by
+/// itself, when they change.
+fn renewal_due() -> bool {
+    crate::tester::unsupported().is_none()
+        && crate::tester::joined()
+        && !crate::tester::terms_current()
+        && !crate::profile::training_renew_asked()
+}
+
+/// Pano's hello when Panoram opens, new each time, once the intro has settled. The line is asked
+/// for while the intro plays, and the bubble stays up until it's said: before, the bubble shrank
+/// away after the intro and came back a second later with the hello (owner, Dec 25, 2026).
+fn hello(ui: &UiHandle, speak: &voice::Speak, settings: &RunSettings) {
+    let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
+    let _ = std::thread::Builder::new().name("greet".into()).spawn(move || {
+        let asked = std::thread::Builder::new().name("greet-line".into()).spawn(move || crate::greet::line(&settings));
+        crate::overlay::wait_for_intro();
+        let _up = ui.busy();
+        match asked.ok().and_then(|a| a.join().ok()).flatten() {
+            Some(g) => {
+                ui.message(g.clone());
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+            }
+            None => ui.log("No hello this time: the AI didn't give a usable line."),
+        }
+    });
+}
+
 fn controller(
     settings: RunSettings,
     ui: UiHandle,
@@ -233,7 +261,7 @@ fn controller(
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
     greeting: Option<String>,
-    first: Option<ears::Heard>,
+    mut first: Option<ears::Heard>,
     asleep: Arc<AtomicBool>,
 ) {
     // The setup-only rule (setup_ai.rs `may_act`): this is the part that acts on the computer, so
@@ -344,23 +372,22 @@ fn controller(
         ui.message(g.clone());
         let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
     } else if crate::greet::take_on_open() {
-        // Panoram just opened: a hello, new each time, once the intro has settled. The line is
-        // asked for while the intro plays, and the bubble stays up until it's said: before, the
-        // bubble shrank away after the intro and came back a second later with the hello
-        // (owner, Dec 25, 2026).
-        let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
-        let _ = std::thread::Builder::new().name("greet".into()).spawn(move || {
-            let asked = std::thread::Builder::new().name("greet-line".into()).spawn(move || crate::greet::line(&settings));
+        if renewal_due() && first.is_none() {
+            // Panoram just opened with new Training Terms to agree to: the question comes first,
+            // and the hello only once it's answered, so nothing is said over the time to answer
+            // (owner, Dec 30, 2026: legal questions come before anything else Pano says).
+            // Something else said instead of an answer is handled as usual, with no hello.
             crate::overlay::wait_for_intro();
-            let _up = ui.busy();
-            match asked.ok().and_then(|a| a.join().ok()).flatten() {
-                Some(g) => {
-                    ui.message(g.clone());
-                    let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
-                }
-                None => ui.log("No hello this time: the AI didn't give a usable line."),
+            let say = |text: &str| {
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            };
+            first = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, false);
+            if first.is_none() {
+                hello(&ui, &speak, &settings);
             }
-        });
+        } else {
+            hello(&ui, &speak, &settings);
+        }
     }
     // A name taken from the Projord account follows a change made there: checked now and every
     // few minutes while Pano is on.
@@ -534,7 +561,7 @@ fn controller(
                     let member = crate::tester::joined();
                     // A member is asked again, once, when the Training Terms change.
                     let ask_now = if member {
-                        !crate::tester::terms_current() && !crate::profile::training_renew_asked()
+                        renewal_due()
                     } else {
                         !crate::profile::training_asked() && training_moment() && crate::training_voice::open_here()
                     };
