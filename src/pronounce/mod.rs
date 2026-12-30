@@ -13,6 +13,7 @@ pub mod guess;
 pub mod language;
 pub mod languages;
 pub mod lexicon;
+pub mod maths;
 pub mod normalize;
 pub mod other;
 pub mod norms;

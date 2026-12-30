@@ -545,6 +545,8 @@ impl Model {
     /// own_words.rs) are said with the sounds learned from them, before the guide.
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {
         let v = info(self.voice_now(voice));
+        // Maths signs as words in the voice's language ("12 × 4" is "12 times 4"; pronounce/maths.rs).
+        let text = &crate::pronounce::maths::say(text, v.lang);
         if v.lang == "en" {
             let p = self.pronouncer(v.british)?;
             return Ok(match crate::own_words::marked(text) {
