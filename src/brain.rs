@@ -39,13 +39,15 @@ pub struct ToolOut {
 pub trait Session: Send {
     fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn>;
     fn reply(&mut self, calls: &[Call], outs: &[ToolOut]) -> Result<Turn>;
+    /// Where the next turn's words go as they're written (None: the turn comes back whole only).
+    fn stream_to(&mut self, _words: Option<crossbeam_channel::Sender<String>>) {}
 }
 
 pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
     // Only the task check's own server (`projord` false) takes PANORAM_TASK_GRID.
     let grid_asked = !s.projord && std::env::var_os("PANORAM_TASK_GRID").is_some();
     let scale = scale_for(&s.model, grid_asked);
-    Box::new(Chat { s: s.clone(), messages: vec![json!({ "role": "system", "content": system })], scale, size: None })
+    Box::new(Chat { s: s.clone(), messages: vec![json!({ "role": "system", "content": system })], scale, size: None, words: None })
 }
 
 const WAIT_DESC: &str = "Sleep until the screen visibly changes (a page finishes loading, a download completes, a reply arrives, a dialog pops up), then return a fresh screenshot. Use this instead of repeatedly taking screenshots whenever you are waiting for something. Returns after timeout_seconds if nothing changes.";
@@ -353,6 +355,8 @@ struct Chat {
     scale: Scale,
     /// The first screenshot's size, to turn grid numbers into pixels and to read the evidence.
     size: Option<(f64, f64)>,
+    /// Where the turn's words go as they're written (agent.rs speaks them as they come).
+    words: Option<crossbeam_channel::Sender<String>>,
 }
 
 /// How a model points. Some answer on a 0-1000 grid whatever they're told; their numbers are
@@ -728,7 +732,12 @@ impl Chat {
             }
         }
         save_request(&body);
-        let v = llm::post_ai(&self.s, &body)?;
+        let asked = std::time::Instant::now();
+        let (v, first) = match self.words.take() {
+            Some(words) => streamed(&self.s, &body, &words)?,
+            None => (llm::post_ai(&self.s, &body)?, None),
+        };
+        crate::logs::append("trace", &timing_line(&v, first, asked.elapsed()));
         let choice = &v["choices"][0];
         let msg = &choice["message"];
         if msg.is_null() {
@@ -793,7 +802,68 @@ impl Chat {
     }
 }
 
+/// One request streamed: each piece of its words goes to `words` as it's written, and the whole
+/// reply comes back in its usual shape, with when its first words came. Only through Projord's
+/// relay (the person's own AI and the task check's server answer whole); a stream that fails
+/// before any words is asked again whole, so streaming never costs an answer.
+fn streamed(s: &RunSettings, body: &Value, words: &crossbeam_channel::Sender<String>) -> Result<(Value, Option<std::time::Duration>)> {
+    use crate::stream::Piece;
+    if !s.projord || s.own.is_some() {
+        return Ok((llm::post_ai(s, body)?, None));
+    }
+    let asked = std::time::Instant::now();
+    let (url, headers) = llm::endpoint(s)?;
+    let mut body = body.clone();
+    // The token counts come in the stream's last chunk (the log's "reused" line).
+    body["stream_options"] = json!({ "include_usage": true });
+    let attempt = crate::stream::start(url, headers, body.clone());
+    let mut first = None;
+    let failed = loop {
+        match attempt.rx.recv_timeout(crate::stream::STALL + crate::projord::cold_extra()) {
+            Ok(Piece::Alive) => {}
+            Ok(Piece::Text(t)) => {
+                first.get_or_insert_with(|| asked.elapsed());
+                let _ = words.send(t);
+            }
+            Ok(Piece::Done(v)) => return Ok((v, first)),
+            Ok(Piece::Failed(e)) => break e,
+            Err(_) => {
+                attempt.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                break anyhow::anyhow!("the AI service stopped answering");
+            }
+        }
+    };
+    if first.is_some() || crate::projord::is_out(&failed) {
+        return Err(failed);
+    }
+    crate::logs::append("projord", &format!("the streamed reply failed before any words ({failed:#}); asked again whole"));
+    if let Some(b) = body.as_object_mut() {
+        b.remove("stream");
+        b.remove("stream_options");
+    }
+    Ok((llm::post_ai(s, &body)?, None))
+}
+
+/// How long a reply took and how much of its input the server had already read (prefix cache):
+/// "AI reply: first words 0.62 s, whole 1.40 s; read 5210 tokens, 4800 reused, wrote 31".
+fn timing_line(v: &Value, first: Option<std::time::Duration>, whole: std::time::Duration) -> String {
+    let u = &v["usage"];
+    let tokens = match (u["prompt_tokens"].as_u64(), u["completion_tokens"].as_u64()) {
+        (Some(read), Some(wrote)) => {
+            let reused = u["prompt_tokens_details"]["cached_tokens"].as_u64().map(|c| format!(", {c} reused")).unwrap_or_default();
+            format!("; read {read} tokens{reused}, wrote {wrote}")
+        }
+        _ => String::new(),
+    };
+    let first = first.map(|f| format!("first words {:.2} s, ", f.as_secs_f32())).unwrap_or_default();
+    format!("AI reply: {first}whole {:.2} s{tokens}", whole.as_secs_f32())
+}
+
 impl Session for Chat {
+    fn stream_to(&mut self, words: Option<crossbeam_channel::Sender<String>>) {
+        self.words = words;
+    }
+
     fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
         if self.size.is_none() {
             self.size = image_size(png_b64);
@@ -930,6 +1000,7 @@ mod tests {
             messages: vec![],
             scale: scale_for(model, false),
             size: Some((1366.0, 768.0)),
+            words: None,
         }
     }
 

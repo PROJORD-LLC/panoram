@@ -110,6 +110,7 @@ mod tests {
     const LOOPS: &[(&str, &str, &str)] = &[
         ("account_settings.rs", "start", "waits for account::SYNC (someone signs in or out, a change made here); the timeout is the 5-minute sync, since the account sends no notice when a setting changes on another device"),
         ("agent.rs", "cancellable", "a recv_timeout wakes every 50 ms to check the task's stop flag; the AI's answer arrives on the channel"),
+        ("brain.rs", "streamed", "waits on the stream's channel; the time limit is only how long a stream may stay silent before it counts as dead (stream.rs STALL)"),
         ("agent.rs", "sleep_cancellable", "a wait the AI asked for, in 100 ms steps so a stopped task ends it at once"),
         ("agreement.rs", "send_in_background", "backs off resending the kept agreement while Projord can't be reached (retry_delay)"),
         ("audio_devices.rs", "keep", "waits for DEVICES (the device notice, a lost stream, letting go); pauses 100 ms after a lost stream for the system to settle, and retries a device that won't open every 2 s"),

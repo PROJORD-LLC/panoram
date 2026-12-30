@@ -253,13 +253,15 @@ pub struct Reader {
     started: bool,
     /// The text so far, and what the last chunks said (usage, finish reason).
     text: String,
+    /// The tool calls so far, by index: each one's id, name and arguments as they're written.
+    calls: Vec<Value>,
     last: Value,
     finished: Option<Value>,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        Reader { started: false, text: String::new(), last: Value::Null, finished: None }
+        Reader { started: false, text: String::new(), calls: Vec::new(), last: Value::Null, finished: None }
     }
 
     /// The finished reply, once the stream said it's done.
@@ -288,6 +290,25 @@ impl Reader {
             self.text.push_str(t);
             out.push(Piece::Text(t.to_string()));
         }
+        // A tool call comes in pieces by index: its id and name first, its arguments a bit at a time.
+        for d in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
+            let i = d["index"].as_u64().unwrap_or(self.calls.len() as u64) as usize;
+            while self.calls.len() <= i {
+                self.calls.push(json!({ "id": "", "type": "function", "function": { "name": "", "arguments": "" } }));
+            }
+            let c = &mut self.calls[i];
+            if let Some(id) = d["id"].as_str().filter(|s| !s.is_empty()) {
+                c["id"] = id.into();
+            }
+            if let Some(n) = d["function"]["name"].as_str() {
+                let name = format!("{}{n}", c["function"]["name"].as_str().unwrap_or(""));
+                c["function"]["name"] = name.into();
+            }
+            if let Some(a) = d["function"]["arguments"].as_str() {
+                let args = format!("{}{a}", c["function"]["arguments"].as_str().unwrap_or(""));
+                c["function"]["arguments"] = args.into();
+            }
+        }
         if v.get("usage").is_some_and(|u| !u.is_null()) {
             self.last["usage"] = v["usage"].clone();
         }
@@ -297,9 +318,13 @@ impl Reader {
         if choice["finish_reason"].is_string() || self.finished.is_some() {
             let reason = if choice["finish_reason"].is_string() { choice["finish_reason"].clone() } else { self.last["finish_reason"].clone() };
             self.last["finish_reason"] = reason.clone();
+            let mut message = json!({ "role": "assistant", "content": self.text });
+            if !self.calls.is_empty() {
+                message["tool_calls"] = json!(self.calls);
+            }
             self.finished = Some(json!({
                 "model": self.last["model"],
-                "choices": [{ "message": { "role": "assistant", "content": self.text }, "finish_reason": reason }],
+                "choices": [{ "message": message, "finish_reason": reason }],
                 "usage": self.last["usage"],
             }));
         }
@@ -518,5 +543,22 @@ data: [DONE]\n\n";
         assert!(done.is_none(), "cut off before the finish");
         let (_, _, failed) = feed_all("data: {\"error\":{\"message\":\"down\"}}\n\n");
         assert!(failed);
+    }
+
+    /// A reply with words and then a tool call, its id and name first and its arguments in pieces,
+    /// comes out whole in the usual (not streamed) shape.
+    #[test]
+    fn builds_tool_calls_from_their_pieces() {
+        let chat = "data: {\"choices\":[{\"delta\":{\"content\":\"On it.\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"computer\",\"arguments\":\"\"}}]}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"action\\\":\"}}]}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"screenshot\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n\
+data: [DONE]\n\n";
+        let (text, done, failed) = feed_all(chat);
+        assert_eq!((text.as_str(), failed), ("On it.", false));
+        let msg = &done.unwrap()["choices"][0]["message"];
+        assert_eq!(msg["tool_calls"][0]["id"], "c1");
+        assert_eq!(msg["tool_calls"][0]["function"]["name"], "computer");
+        assert_eq!(msg["tool_calls"][0]["function"]["arguments"], "{\"action\":\"screenshot\"}");
     }
 }

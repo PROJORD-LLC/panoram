@@ -499,6 +499,18 @@ impl Speak {
         let text = if self.lane { format!("{LANE}{}", text.strip_prefix(REPLY).unwrap_or(&text)) } else { text };
         self.tx.send(text)
     }
+
+    /// A piece of a reply still being written ([`PART`]), spoken a sentence at a time as each is
+    /// whole. The first piece goes like any line (its task's lane and turn, so a reply talked
+    /// over is dropped); the rest follow it as they are, and [`Speak::end_parts`] ends it.
+    pub fn part(&self, text: &str, first: bool) {
+        let _ = if first { self.send(format!("{PART}{text}")) } else { self.tx.send(format!("{PART}{text}")) };
+    }
+
+    /// The end of a reply sent in [`Speak::part`]s: whatever's left of it is spoken.
+    pub fn end_parts(&self) {
+        let _ = self.tx.send(END.to_string());
+    }
 }
 
 /// The caption a message to the voice is linked to: the one just shown, if it has the same words

@@ -128,6 +128,9 @@ pub struct Gate {
     /// A reply in words may still go when the router finds it wasn't for Pano: this computer's
     /// router finds it likely enough to be (plan Z's light step, local_router.rs `after_ignore`).
     words_ok: bool,
+    /// The router's answer once read: asked again (a streamed reply checks before its first
+    /// words, the task again once its first answer is whole), the same answer.
+    got: std::sync::Mutex<Option<Option<Intent>>>,
 }
 
 impl Gate {
@@ -138,7 +141,7 @@ impl Gate {
         let _ = std::thread::Builder::new().name("router".into()).spawn(move || {
             let _ = tx.send(ask());
         });
-        Gate { rx, asked, words_ok }
+        Gate { rx, asked, words_ok, got: std::sync::Mutex::new(None) }
     }
 
     /// Whether what the main model first answered (`acts`: with an action) is dropped: Projord's
@@ -148,7 +151,18 @@ impl Gate {
     pub fn not_for_pano(&self, acts: bool, log: impl Fn(String)) -> bool {
         let left = DEADLINE.saturating_sub(self.asked.elapsed());
         let took = || self.asked.elapsed().as_secs_f32();
-        match self.rx.recv_timeout(left) {
+        let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
+        let answer = match got.clone() {
+            Some(a) => Ok(a),
+            None => {
+                let a = self.rx.recv_timeout(left);
+                if let Ok(a) = &a {
+                    *got = Some(a.clone());
+                }
+                a.map_err(|_| ())
+            }
+        };
+        match answer {
             Ok(Some(Intent::Ignore)) if acts || !self.words_ok => {
                 log(format!("Projord's router answered in {:.2}s: not for Pano, so what was started is dropped", took()));
                 true

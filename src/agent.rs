@@ -338,9 +338,167 @@ const STEP_UP_STEPS: usize = 8;
 
 /// Starts a session and its first turn.
 fn start_session(ctx: &AgentCtx, settings: &RunSettings, system: String, text: &str, png_b64: &str) -> Result<(Box<dyn brain::Session>, brain::Turn)> {
+    start_session_voiced(ctx, settings, system, text, png_b64, None)
+}
+
+/// [`start_session`], its first turn's words spoken as they're written when `voiced` is given.
+fn start_session_voiced(
+    ctx: &AgentCtx,
+    settings: &RunSettings,
+    system: String,
+    text: &str,
+    png_b64: &str,
+    voiced: Option<&mut Voiced>,
+) -> Result<(Box<dyn brain::Session>, brain::Turn)> {
     let mut session = brain::new_session(settings, system);
-    let turn = start_turn(ctx, &mut session, text, png_b64)?;
+    let (text, png) = (text.to_string(), png_b64.to_string());
+    let turn = voiced_turn(ctx, &mut session, voiced, move |s| s.start(&text, &png))?;
     Ok((session, turn))
+}
+
+/// Speaks a turn's words while the model is still writing them, so Pano starts talking with its
+/// first sentence instead of after the whole reply (owner, Dec 30, 2026: "responses feel near
+/// instant"; words beside an action are said too, the owner's choice). Nothing is said before
+/// Projord's router, asked beside the task, has had its say ([`router::Gate`]), nor once a tool
+/// call starts in the text, nor after the task was stopped. The bubble shows the words as they're
+/// said, and the whole reply once it's done.
+pub(crate) struct Voiced<'a> {
+    speak: crate::voice::Speak,
+    ui: UiHandle,
+    cancel: Arc<AtomicBool>,
+    gate: Option<&'a crate::router::Gate>,
+    /// Everything written so far, and how much of it went to the voice.
+    raw: String,
+    sent: usize,
+    /// Nothing more is said: a tool call began, the router said it wasn't for Pano, or it stopped.
+    held: bool,
+    /// Some of it was said, so the whole reply isn't said again at the end.
+    pub spoke: bool,
+}
+
+/// Where a tool call written as text starts (brain.rs `text_calls`): nothing from there is said.
+const CALL_MARK: &str = "<tool_call>";
+
+impl<'a> Voiced<'a> {
+    fn new(ctx: &AgentCtx, gate: Option<&'a crate::router::Gate>) -> Self {
+        Voiced { speak: ctx.speak.clone(), ui: ctx.ui.clone(), cancel: ctx.cancel.clone(), gate, raw: String::new(), sent: 0, held: false, spoke: false }
+    }
+
+    /// More of the reply.
+    fn words(&mut self, piece: &str) {
+        self.raw.push_str(piece);
+        if self.held {
+            return;
+        }
+        if self.cancel.load(Ordering::Relaxed) {
+            self.held = true;
+            return;
+        }
+        let rest = &self.raw[self.sent..];
+        // Up to a tool call, or up to a "<" that may still become one.
+        let (upto, call) = match rest.find(CALL_MARK) {
+            Some(i) => (i, true),
+            None => match rest.rfind('<') {
+                Some(i) if CALL_MARK.starts_with(&rest[i..]) => (i, false),
+                _ => (rest.len(), false),
+            },
+        };
+        let say = rest[..upto].to_string();
+        if !say.trim().is_empty() || call {
+            if !self.spoke {
+                if let Some(g) = self.gate {
+                    let ui = self.ui.clone();
+                    if g.not_for_pano(false, |line| ui.trace(line)) {
+                        self.held = true;
+                        return;
+                    }
+                }
+            }
+            if !say.is_empty() {
+                let clean: String = say.chars().filter(|c| !matches!(c, '*' | '#' | '`' | '_')).collect();
+                self.speak.part(&clean, !self.spoke);
+                self.spoke = true;
+                self.sent += upto;
+                self.ui.caption(spoken(&self.raw[..self.sent]));
+            }
+        }
+        if call {
+            self.held = true;
+        }
+    }
+
+    /// The turn is back: what's left of the words is said.
+    fn end(&mut self) {
+        if self.spoke {
+            self.speak.end_parts();
+        }
+        self.held = true;
+    }
+}
+
+/// One turn, its words spoken as they're written when `voiced` is given ([`Voiced`]); stopped at
+/// once by Stop either way.
+fn voiced_turn(
+    ctx: &AgentCtx,
+    session: &mut Box<dyn brain::Session>,
+    voiced: Option<&mut Voiced>,
+    ask: impl FnOnce(&mut Box<dyn brain::Session>) -> Result<brain::Turn> + Send + 'static,
+) -> Result<brain::Turn> {
+    let Some(v) = voiced else {
+        let mut s = std::mem::replace(session, Box::new(Lent));
+        return match cancellable(&ctx.cancel, move || {
+            let r = ask(&mut s);
+            (s, r)
+        }) {
+            Some((s, r)) => {
+                *session = s;
+                r
+            }
+            None => anyhow::bail!("stopped"),
+        };
+    };
+    let (tx, words) = crossbeam_channel::unbounded();
+    session.stream_to(Some(tx));
+    let mut s = std::mem::replace(session, Box::new(Lent));
+    let (done_tx, done) = crossbeam_channel::bounded(1);
+    let relay = crate::projord::thread_context();
+    std::thread::Builder::new().name("ai request".into()).spawn(move || {
+        crate::projord::adopt(relay);
+        let r = ask(&mut s);
+        let _ = done_tx.send((s, r));
+    })?;
+    let out = loop {
+        crossbeam_channel::select! {
+            recv(words) -> w => match w {
+                Ok(w) => v.words(&w),
+                // The request's end drops the sender: the answer follows on `done`.
+                Err(_) => match done.recv() {
+                    Ok(r) => break Some(r),
+                    Err(_) => break None,
+                },
+            },
+            recv(done) -> r => {
+                // Words already written but not yet read come first.
+                while let Ok(w) = words.try_recv() {
+                    v.words(&w);
+                }
+                break r.ok();
+            }
+            default(Duration::from_millis(50)) => {
+                if cancelled(ctx) {
+                    break None;
+                }
+            }
+        }
+    };
+    v.end();
+    match out {
+        Some((s, r)) => {
+            *session = s;
+            r
+        }
+        None => anyhow::bail!("stopped"),
+    }
 }
 
 /// A flight a task looked up, kept with that task (lanes.rs) until its reply goes up.
@@ -521,20 +679,10 @@ fn start_turn(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, text: &str,
     }
 }
 
-/// `session.reply`, stopped at once by Stop.
-fn reply_turn(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, calls: &[Call], outs: &[ToolOut]) -> Result<brain::Turn> {
-    let mut s = std::mem::replace(session, Box::new(Lent));
+/// [`reply_turn`], its words spoken as they're written when `voiced` is given.
+fn reply_turn_voiced(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, calls: &[Call], outs: &[ToolOut], voiced: Option<&mut Voiced>) -> Result<brain::Turn> {
     let (calls, outs) = (calls.to_vec(), outs.to_vec());
-    match cancellable(&ctx.cancel, move || {
-        let r = s.reply(&calls, &outs);
-        (s, r)
-    }) {
-        Some((s, r)) => {
-            *session = s;
-            r
-        }
-        None => anyhow::bail!("stopped"),
-    }
+    voiced_turn(ctx, session, voiced, move |s| s.reply(&calls, &outs))
 }
 
 /// A ring, for the main model's request. A timer or alarm rings to get the person's attention, so
@@ -658,7 +806,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let mut stuck_steps = 0u32;
     crate::projord::set_task_progress(1, 0);
     crate::projord::set_task(Some(complex));
-    let (mut session, mut turn) = start_session(ctx, &settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+    // Whether this turn's words were already said as they were written (Voiced).
+    let mut voiced = Voiced::new(ctx, h.gate.as_ref());
+    let (mut session, mut turn) = start_session_voiced(ctx, &settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64, Some(&mut voiced))?;
+    let mut spoke = voiced.spoke;
     // Nothing has been done or said yet: Projord's router, asked beside the task, may still find
     // it wasn't for Pano (router.rs `Gate`).
     if h.gate.as_ref().is_some_and(|g| g.not_for_pano(!turn.calls.is_empty(), |line| ui.trace(line))) {
@@ -711,12 +862,14 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             ui.trace("the AI tried to finish an ongoing task: asked to keep going");
             asked = std::time::Instant::now();
             turn = start_turn(ctx, &mut session, &ongoing_nudge(), &shot.png_b64)?;
+            spoke = false;
             continue;
         }
         if !turn.calls.is_empty() {
             idle_replies = 0;
         }
         if turn.calls.is_empty() {
+            let say_written = say.clone();
             let summary = match (&turn.stop_note, say.is_empty()) {
                 (Some(note), true) => note.clone(),
                 (Some(note), false) => format!("{say} ({note})"),
@@ -778,7 +931,11 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             } else {
                 ui.message_from(spoken(&summary), used);
             }
-            let _ = ctx.speak.send(spoken(&summary));
+            // Said already as it was written, unless what's shown changed since (a claim put right,
+            // a stop noted): then the whole reply is said.
+            if !spoke || summary.trim() != say_written.trim() {
+                let _ = ctx.speak.send(spoken(&summary));
+            }
             if let Some((actions, every)) = plan.repeat.take() {
                 acting.set(actor_of(&settings, &turn));
                 run_repeat(ctx, &mut hands, shot.scale, &actions, every, stats);
@@ -859,10 +1016,18 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             }
             asked = std::time::Instant::now();
             turn = start_turn(ctx, &mut session, &resume, &shot.png_b64)?;
+            spoke = false;
             view.saw_full(&shot);
         } else {
-            turn = match reply_turn(ctx, &mut session, &turn.calls, &outs) {
-                Ok(t) => t,
+            // A reply with nothing done yet (a look-up, a sum) is said as it's written; once
+            // something was done, the reply waits to be checked against it (truth.rs).
+            let mut voiced = Voiced::new(ctx, None);
+            let speak_now = stats.done.is_empty() && !plan.ongoing;
+            turn = match reply_turn_voiced(ctx, &mut session, &turn.calls, &outs, speak_now.then_some(&mut voiced)) {
+                Ok(t) => {
+                    spoke = voiced.spoke;
+                    t
+                }
                 // Projord's server stopped answering partway: asked again, once, from the screen as
                 // it is now, without a word to the user.
                 Err(e) if !cancelled(ctx) && !asked_again && crate::projord::fails_over(&e) => {
@@ -881,6 +1046,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                     let (new_session, new_turn) = start_session(ctx, &settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
                     view.saw_full(&shot);
                     session = new_session;
+                    spoke = false;
                     new_turn
                 }
                 Err(e) => return Err(e),
