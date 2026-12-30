@@ -240,6 +240,16 @@
       "source": "https://github.com/rsms/inter",
       "licence": "OFL-1.1",
       "texts": ["assets/fonts/Inter-LICENSE.txt"]
+    },
+    {
+      "name": "Noto Sans Math",
+      "what": "The maths signs Inter doesn't have (∈, ∀, ℝ and the like), in the bubble and the maths widget.",
+      "ships": ["assets/fonts/NotoSansMath-maths.ttf"],
+      "by": "The Noto Project Authors",
+      "source": "https://github.com/notofonts/math",
+      "licence": "OFL-1.1",
+      "changes": "PROJORD LLC kept only the letterlike symbols, arrows, maths operators and brackets Panoram draws, with fontTools' subsetter.",
+      "texts": ["assets/fonts/NotoSansMath-LICENSE.txt"]
     }
   ],
   "projord": [

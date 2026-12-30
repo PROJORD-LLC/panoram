@@ -325,7 +325,7 @@ fn compress_notices() {
 fn compress_fonts() {
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    for name in ["Inter-SemiBold.ttf"] {
+    for name in ["Inter-SemiBold.ttf", "NotoSansMath-maths.ttf"] {
         let src = format!("assets/fonts/{name}");
         println!("cargo:rerun-if-changed={src}");
         let data = std::fs::read(&src).expect("reading a font");

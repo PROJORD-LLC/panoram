@@ -107,23 +107,40 @@ impl Level {
     }
 }
 
-struct Set<'f> {
-    font: &'f FontRef<'static>,
+struct Set {
+    font: &'static FontRef<'static>,
+    /// The maths signs Inter lacks (fonts.rs), when unpacked.
+    maths: Option<&'static FontRef<'static>>,
     /// The text size in pixels.
     px: f32,
 }
 
-impl Set<'_> {
+/// Noto Sans Math's signs are lighter and sit smaller than Inter SemiBold's: they're drawn this much
+/// larger, and thickened across by this share of their size, to match the letters beside them.
+const MATHS_SIZE: f32 = 1.15;
+const MATHS_BOLD: f32 = 0.035;
+
+/// The font that draws `c`: Inter, else the maths signs Panoram carries.
+fn face(font: &'static FontRef<'static>, maths: Option<&'static FontRef<'static>>, c: char) -> &'static FontRef<'static> {
+    match maths {
+        Some(m) if font.glyph_id(c).0 == 0 && m.glyph_id(c).0 != 0 => m,
+        _ => font,
+    }
+}
+
+impl Set {
     fn size(&self, l: Level) -> f32 {
         self.px * l.share()
     }
 
     /// A glyph's advance and ink above and below the baseline, at a scale.
     fn measure(&self, c: char, sx: f32, sy: f32) -> (f32, f32, f32) {
-        let id = self.font.glyph_id(c);
-        let adv = self.font.as_scaled(PxScale { x: sx, y: sy }).h_advance(id);
+        let f = face(self.font, self.maths, c);
+        let (sx, sy, bold) = if std::ptr::eq(f, self.font) { (sx, sy, 0.0) } else { (sx * MATHS_SIZE, sy * MATHS_SIZE, sx * MATHS_BOLD) };
+        let id = f.glyph_id(c);
+        let adv = f.as_scaled(PxScale { x: sx, y: sy }).h_advance(id) + bold;
         let g = id.with_scale_and_position(PxScale { x: sx, y: sy }, point(0.0, 0.0));
-        match self.font.outline_glyph(g) {
+        match f.outline_glyph(g) {
             Some(o) => {
                 let b = o.px_bounds();
                 (adv, -b.min.y, b.max.y)
@@ -148,7 +165,7 @@ impl Set<'_> {
         let mut prev = None;
         for c in s.chars() {
             let id = self.font.glyph_id(c);
-            if let Some(p) = prev {
+            if let (Some(p), true) = (prev, id.0 != 0) {
                 x += sf.kern(p, id);
             }
             let (adv, up, down) = self.measure(c, size, size);
@@ -407,7 +424,7 @@ impl Set<'_> {
     fn delimiter(&self, c: char, height: f32, size: f32, axis: f32) -> Bx {
         let (_, up, down) = self.measure(c, size, size);
         let natural = up + down;
-        if self.font.glyph_id(c).0 != 0 && natural > 0.0 {
+        if face(self.font, self.maths, c).glyph_id(c).0 != 0 && natural > 0.0 {
             let k = (height / natural).max(1.0);
             return self.centred(c, size * k.powf(0.25), size * k, axis);
         }
@@ -457,23 +474,24 @@ impl Set<'_> {
     }
 }
 
-/// The formula laid out at a text size of `px` pixels: its box (width, height).
-fn measure(n: &N, font: &FontRef<'static>, px: f32) -> Bx {
-    Set { font, px }.lay(n, Level::Display)
+/// The formula laid out at a text size of `px` pixels.
+fn measure(n: &N, font: &'static FontRef<'static>, maths: Option<&'static FontRef<'static>>, px: f32) -> Bx {
+    Set { font, maths, px }.lay(n, Level::Display)
 }
 
 /// The formula drawn at the text size `px`, shrunk to fit `max_w` when it's wider (scaled, never
 /// cut). None without the font.
 pub fn draw(n: &N, px: f32, max_w: f32) -> Option<Ink> {
     let font = crate::overlay::font()?;
-    let mut b = measure(n, font, px);
+    let maths = crate::fonts::fallback(crate::fonts::Script::Maths).map(|f| &f.glyphs);
+    let mut b = measure(n, font, maths, px);
     if b.w > max_w && b.w > 0.0 {
-        b = measure(n, font, px * max_w / b.w);
+        b = measure(n, font, maths, px * max_w / b.w);
     }
-    Some(render(&b, font))
+    Some(render(&b, font, maths))
 }
 
-fn render(b: &Bx, font: &FontRef<'static>) -> Ink {
+fn render(b: &Bx, font: &'static FontRef<'static>, maths: Option<&'static FontRef<'static>>) -> Ink {
     let m = 2.0;
     let w = (b.w + 2.0 * m).ceil().max(1.0) as usize;
     let h = (b.up + b.down + 2.0 * m).ceil().max(1.0) as usize;
@@ -488,10 +506,17 @@ fn render(b: &Bx, font: &FontRef<'static>) -> Ink {
     for it in &b.items {
         match *it {
             Item::Glyph { x, y, c, sx, sy } => {
-                let g = font.glyph_id(c).with_scale_and_position(PxScale { x: sx, y: sy }, point(ox + x, oy + y));
-                if let Some(o) = font.outline_glyph(g) {
-                    let bb = o.px_bounds();
-                    o.draw(|gx, gy, cov| put(bb.min.x as i32 + gx as i32, bb.min.y as i32 + gy as i32, cov));
+                let f = face(font, maths, c);
+                let (sx, sy, bold) = if std::ptr::eq(f, font) { (sx, sy, 0.0) } else { (sx * MATHS_SIZE, sy * MATHS_SIZE, sx * MATHS_BOLD) };
+                // A thickened sign is drawn a few times, stepping across by under a pixel.
+                let steps = (bold * 2.0).ceil() as i32;
+                for s in 0..=steps {
+                    let dx = if steps == 0 { 0.0 } else { bold * s as f32 / steps as f32 };
+                    let g = f.glyph_id(c).with_scale_and_position(PxScale { x: sx, y: sy }, point(ox + x + dx, oy + y));
+                    if let Some(o) = f.outline_glyph(g) {
+                        let bb = o.px_bounds();
+                        o.draw(|gx, gy, cov| put(bb.min.x as i32 + gx as i32, bb.min.y as i32 + gy as i32, cov));
+                    }
                 }
             }
             Item::Rect { x, y, w: rw, h: rh } => {
@@ -532,6 +557,16 @@ mod tests {
         let ink = draw(&read(latex), 20.0, 10_000.0).unwrap();
         assert!(ink.alpha.iter().any(|&a| a > 200), "{latex} draws something");
         (ink.w, ink.h)
+    }
+
+    #[test]
+    fn signs_inter_lacks_are_drawn_from_the_maths_font() {
+        let inter = crate::overlay::font().unwrap();
+        for (latex, c) in [(r"\in", '∈'), (r"\forall", '∀'), (r"\exists", '∃'), (r"\subseteq", '⊆'), (r"\cup", '∪'), (r"\mathbb{R}", 'ℝ'), (r"\nabla", '∇')] {
+            assert_eq!(inter.glyph_id(c).0, 0, "Inter has {c}: this case no longer tests the maths font");
+            let (w, _) = size(latex);
+            assert!(w > 6, "{latex} is drawn as a sign, not a sliver ({w} px)");
+        }
     }
 
     #[test]

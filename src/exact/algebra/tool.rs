@@ -15,7 +15,7 @@ pub const TOOL: &str = "calculate";
 /// aren't written here.
 pub const UNWRITTEN: &str = "(description not written yet)";
 
-pub const ACTIONS: [&str; 11] = ["evaluate", "simplify", "expand", "factor", "solve", "derivative", "integral", "limit", "sum", "product", "convert"];
+pub const ACTIONS: [&str; 12] = ["evaluate", "simplify", "expand", "factor", "solve", "derivative", "integral", "limit", "sum", "product", "convert", "read_aloud"];
 
 /// The tool's inputs, kept to names, types and limits: words describing them steer the model.
 pub fn schema() -> Value {
@@ -36,6 +36,28 @@ pub fn schema() -> Value {
         },
         "required": ["expression"]
     })
+}
+
+/// The name of a function an equation is for: one letter used as a function, F(x), at least twice
+/// with different arguments (G(x) and G(t)), in a text with an "=".
+fn unknown_function(plain: &str) -> Option<char> {
+    if !plain.contains('=') {
+        return None;
+    }
+    let c: Vec<char> = plain.chars().collect();
+    let mut seen: Vec<(char, String)> = vec![];
+    for i in 0..c.len() {
+        let alone = i == 0 || !c[i - 1].is_alphanumeric() && c[i - 1] != '_';
+        if !(alone && c[i].is_ascii_alphabetic() && c.get(i + 1) == Some(&'(')) || matches!(c[i], 'e' | 'i') {
+            continue;
+        }
+        let close = c[i + 2..].iter().position(|&x| x == ')').map(|k| i + 2 + k)?;
+        let arg: String = c[i + 2..close].iter().collect::<String>().replace(' ', "");
+        if arg.chars().count() == 1 && arg.chars().all(|x| x.is_ascii_alphabetic()) {
+            seen.push((c[i], arg));
+        }
+    }
+    seen.iter().find(|(f, a)| seen.iter().any(|(g, b)| g == f && b != a)).map(|(f, _)| *f)
 }
 
 /// Splits at `sep` outside brackets.
@@ -91,8 +113,26 @@ pub fn run_shown(input: &Value) -> Result<(String, Option<String>), String> {
         return Err("Give the expression to work out.".into());
     }
     let s = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    // The formula said in words, in Pano's language, for someone who asked to hear it. Nothing
+    // is worked out, so a formula the engine can't read is still said.
+    if s("action").as_deref() == Some("read_aloud") {
+        let latex = if latex::looks_like(&text) || text.contains('=') {
+            text.trim_matches('$').trim().to_string()
+        } else {
+            parse::parse(&text).map(|e| tex::tex(&e)).unwrap_or_else(|_| text.clone())
+        };
+        let words = crate::widgets::maths::speech::say(&latex, crate::lang::current().code);
+        return Ok((format!("Read aloud: {words}"), Some(latex)));
+    }
     let digits = input.get("digits").and_then(Value::as_u64).unwrap_or(15).clamp(1, 1000) as usize;
     let plain = if latex::looks_like(&text) { latex::to_plain(&text)? } else { text.clone() };
+    // An equation whose unknown is a function, G(x) on one side and G(t) under an integral:
+    // the engine works out numbers and expressions, so it says it found no exact solution
+    // rather than read G(x) as G times x.
+    if let Some(f) = unknown_function(&plain) {
+        let shown = latex::looks_like(&text).then(|| text.trim_matches('$').trim().to_string());
+        return Ok((format!("Read as: an equation for an unknown function {f}.\nResult: no exact solution was found; this works out numbers and expressions, not unknown functions."), shown));
+    }
     let pieces = split_top(&plain, &[';', '\n']);
     let mut exprs = vec![];
     let mut equations = false;

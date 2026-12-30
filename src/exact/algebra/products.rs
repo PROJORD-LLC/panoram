@@ -173,6 +173,32 @@ mod tests {
         assert!(out.contains("Euler's constant") && out.contains("Result: 22"), "{out}");
     }
 
+    /// An equation for an unknown function isn't solved as if G(x) were G times x.
+    #[test]
+    fn an_equation_for_a_function_is_shown_unsolved() {
+        for e in [r"G(x) = 1 + \int_0^x t \, G(t) \, dt", r"G(x) = x + \lambda \int_0^1 x t \, G(t) \, dt"] {
+            let (out, shown) = tool::run_shown(&serde_json::json!({ "expression": e })).unwrap();
+            assert!(out.contains("unknown function G") && out.contains("no exact solution") && !out.contains("Solutions"), "{out}");
+            assert_eq!(shown.as_deref(), Some(e));
+        }
+        // A function used once, or a product of letters, is worked out as before.
+        let out = tool::run(&serde_json::json!({ "expression": "2(x) = 4" })).unwrap();
+        assert!(out.contains("x = 2"), "{out}");
+        let out = tool::run(&serde_json::json!({ "expression": "a(b+1) = a", "variables": ["b"] })).unwrap();
+        assert!(!out.contains("unknown function"), "{out}");
+    }
+
+    /// Read aloud on request: the formula in words, in Pano's language, and shown.
+    #[test]
+    fn a_formula_is_read_aloud_when_asked() {
+        let (out, shown) = tool::run_shown(&serde_json::json!({ "expression": r"\frac{1}{2}", "action": "read_aloud" })).unwrap();
+        assert!(out.starts_with("Read aloud: ") && out.contains("over"), "{out}");
+        assert_eq!(shown.as_deref(), Some(r"\frac{1}{2}"));
+        // Other actions give results, never the words.
+        let out = tool::run(&serde_json::json!({ "expression": r"\frac{1}{2} + \frac{1}{2}" })).unwrap();
+        assert!(!out.contains("Read aloud"), "{out}");
+    }
+
     #[test]
     fn eulers_constant_to_many_digits() {
         // γ's first 60 digits, as published (OEIS A001620).

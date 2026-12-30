@@ -608,7 +608,7 @@ mod tests {
             ("src/widgets/progress.rs", &[], &["EASE_S", "ARC", "TURNS_PER_S"]),
             // A formula's own proportions, in ems, after TeX's.
             ("src/widgets/maths/mod.rs", &[], &[]),
-            ("src/widgets/maths/layout.rs", &[], &["SCRIPT", "SCRIPT2", "BIG_OP", "INTEGRAL", "RULE", "SIGN_ROOM", "FRAC_GAP", "FRAC_SIDE", "LIMIT_GAP", "SCRIPT_GAP", "COLUMN_GAP", "ROW_GAP", "ROOT_GAP"]),
+            ("src/widgets/maths/layout.rs", &[], &["SCRIPT", "SCRIPT2", "BIG_OP", "INTEGRAL", "RULE", "SIGN_ROOM", "FRAC_GAP", "FRAC_SIDE", "LIMIT_GAP", "SCRIPT_GAP", "COLUMN_GAP", "ROW_GAP", "ROOT_GAP", "MATHS_SIZE", "MATHS_BOLD"]),
             ("src/widgets/game.rs", &[], &[]),
             ("src/widgets/flight.rs", &[], &[]),
             ("src/widgets/weather.rs", &["sky_px"], &[]),

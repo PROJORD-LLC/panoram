@@ -24,6 +24,32 @@ struct Words {
     cubed: Option<&'static str>,
 }
 
+/// The word for sign `c` in `lang`, from the same table sentences use; None where the language
+/// says it in another order or the sign isn't in the table.
+pub(crate) fn sign_word(lang: &str, c: char) -> Option<&'static str> {
+    let w = words(lang)?;
+    match c {
+        '×' | '·' => Some(w.times),
+        '÷' => Some(w.divided),
+        '+' => Some(w.plus),
+        '−' | '-' => Some(w.minus),
+        '=' => Some(w.equals),
+        '≠' => w.not_equal,
+        '<' => w.less,
+        '>' => w.more,
+        '≤' => w.at_most,
+        '≥' => w.at_least,
+        '±' => w.plus_minus,
+        _ => None,
+    }
+}
+
+/// "to the power of", "the square root of", "squared" and "cubed" in `lang`, where the language
+/// puts them where the sign is.
+pub(crate) fn power_words(lang: &str) -> [Option<&'static str>; 4] {
+    words(lang).map(|w| [w.power, w.root, w.squared, w.cubed]).unwrap_or([None; 4])
+}
+
 fn words(lang: &str) -> Option<Words> {
     Some(match lang {
         "en" => Words {

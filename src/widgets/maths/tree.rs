@@ -199,7 +199,7 @@ fn row(items: &[T], i: &mut usize, stop: Option<&str>) -> Vec<N> {
             }
             T::Ch('\'') => out.push(N::Text("′".into())),
             T::Ch('-') => out.push(N::Sign('−')),
-            T::Ch(c @ ('+' | '=' | '<' | '>' | '*')) => out.push(N::Sign(if c == '*' { '·' } else { c })),
+            T::Ch(c @ ('+' | '=' | '<' | '>' | '*' | ':')) => out.push(N::Sign(if c == '*' { '·' } else { c })),
             T::Ch(',') => {
                 out.push(N::Text(",".into()));
                 out.push(N::Space(0.17));

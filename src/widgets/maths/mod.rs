@@ -3,6 +3,7 @@
 //! and leaves with that reply. A formula wider than the bubble is shrunk to fit.
 
 pub mod layout;
+pub mod speech;
 pub mod tree;
 
 use super::{panel, At, Kind, Widget};

@@ -69,7 +69,7 @@ type Face = Option<&'static crate::fonts::Fallback>;
 /// The font that draws `c`: Inter when it has it, else the backup font for its script. A joiner
 /// stays in the font of the letters around it (Hindi uses them inside words).
 fn face_for(c: char, japanese: bool, current: Option<Face>) -> Face {
-    use crate::fonts::{fallback, script_of, Script::*};
+    use crate::fonts::{fallback, script_of, Script, Script::*};
     use ab_glyph::Font;
     if matches!(c, '\u{200C}' | '\u{200D}') {
         if let Some(Some(f)) = current {
@@ -79,12 +79,13 @@ fn face_for(c: char, japanese: bool, current: Option<Face>) -> Face {
     if font().is_none_or(|f| f.glyph_id(c).0 != 0) {
         return None;
     }
-    let order = match script_of(c, japanese)? {
-        Devanagari => [Devanagari, Chinese, Japanese],
-        Japanese => [Japanese, Chinese, Devanagari],
-        Chinese => [Chinese, Japanese, Devanagari],
+    let order: &[Script] = match script_of(c, japanese)? {
+        Devanagari => &[Devanagari, Chinese, Japanese],
+        Japanese => &[Japanese, Chinese, Devanagari],
+        Chinese => &[Chinese, Japanese, Devanagari],
+        Maths => &[Maths],
     };
-    order.into_iter().filter_map(fallback).find(|f| f.has(c))
+    order.iter().copied().filter_map(fallback).find(|f| f.has(c))
 }
 
 /// `word` cut into pieces each drawn in one font.

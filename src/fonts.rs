@@ -24,6 +24,24 @@ pub enum Script {
     Devanagari,
     Japanese,
     Chinese,
+    /// Maths signs Inter lacks (∈ ∀ ℝ ⊂ ⟨ ⌊): drawn from a small part of Noto Sans Math that
+    /// Panoram carries, so they look the same everywhere.
+    Maths,
+}
+
+/// Noto Sans Math's maths signs (SIL Open Font License, see assets/fonts/NotoSansMath-LICENSE.txt),
+/// unpacked the first time one is drawn.
+fn noto_maths() -> &'static [u8] {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        use std::io::Read;
+        let mut out = vec![];
+        // The bytes were compressed by build.rs from the same file, so this can't fail.
+        flate2::read::ZlibDecoder::new(&include_bytes!(concat!(env!("OUT_DIR"), "/NotoSansMath-maths.ttf.z"))[..])
+            .read_to_end(&mut out)
+            .expect("unpacking the embedded maths font");
+        out
+    })
 }
 
 /// One backup font: its outlines for drawing and its tables for shaping (Hindi's letters join
@@ -46,10 +64,19 @@ pub fn fallback(script: Script) -> Option<&'static Fallback> {
     static DEVA: OnceLock<Option<Fallback>> = OnceLock::new();
     static JA: OnceLock<Option<Fallback>> = OnceLock::new();
     static ZH: OnceLock<Option<Fallback>> = OnceLock::new();
+    static MATHS: OnceLock<Option<Fallback>> = OnceLock::new();
     let cell = match script {
         Script::Devanagari => &DEVA,
         Script::Japanese => &JA,
         Script::Chinese => &ZH,
+        Script::Maths => {
+            return MATHS
+                .get_or_init(|| {
+                    let bytes = noto_maths();
+                    Some(Fallback { glyphs: ab_glyph::FontRef::try_from_slice(bytes).ok()?, shaper: harfrust::Font::new(bytes, 0)? })
+                })
+                .as_ref()
+        }
     };
     cell.get_or_init(|| {
         let found = candidates(script).into_iter().find_map(|path| {
@@ -81,6 +108,8 @@ fn candidates(script: Script) -> Vec<std::path::PathBuf> {
             Script::Devanagari => &["Nirmala.ttc", "Nirmala.ttf", "mangal.ttf"],
             Script::Japanese => &["YuGothM.ttc", "YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"],
             Script::Chinese => &["msyh.ttc", "msyh.ttf", "simsun.ttc"],
+            // Carried in Panoram (noto_maths).
+            Script::Maths => &[],
         };
         names.iter().map(|n| dir.join(n)).filter(|p| p.is_file()).collect()
     }
@@ -104,6 +133,7 @@ fn candidates(script: Script) -> Vec<std::path::PathBuf> {
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
                 "/System/Library/Fonts/STHeiti Light.ttc",
             ],
+            Script::Maths => &[],
         };
         names.iter().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect()
     }
@@ -114,6 +144,7 @@ fn candidates(script: Script) -> Vec<std::path::PathBuf> {
             Script::Devanagari => &["notosansdevanagari-medium", "notosansdevanagari-regular", "notosansdevanagari", "lohit-devanagari", "gargi"],
             Script::Japanese => &["notosanscjk-medium", "notosanscjkjp-medium", "notosanscjk-regular", "notosanscjkjp", "notosanscjk", "ipagp", "vl-gothic", "droidsansfallback"],
             Script::Chinese => &["notosanscjk-medium", "notosanscjksc-medium", "notosanscjk-regular", "notosanscjksc", "notosanscjk", "wqy-microhei", "wqy-zenhei", "droidsansfallback"],
+            Script::Maths => &[],
         };
         let files = linux_font_files();
         names
@@ -156,6 +187,7 @@ fn linux_font_files() -> &'static [std::path::PathBuf] {
 /// and Chinese characters (drawn by the Japanese font when the text has kana in it).
 pub fn script_of(c: char, japanese: bool) -> Option<Script> {
     match c as u32 {
+        0x2100..=0x214F | 0x2190..=0x22FF | 0x2308..=0x230B | 0x27E8..=0x27EB | 0x2A00..=0x2A0C | 0x25B3 => Some(Script::Maths),
         0x0900..=0x097F | 0xA8E0..=0xA8FF | 0x1CD0..=0x1CFF => Some(Script::Devanagari),
         0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF65..=0xFF9F => Some(Script::Japanese),
         0x2E80..=0x2FFF | 0x3000..=0x303F | 0x3100..=0x312F | 0x3190..=0x31EF | 0x3200..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F
