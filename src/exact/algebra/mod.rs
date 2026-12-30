@@ -10,6 +10,7 @@
 pub mod calculus;
 pub mod digits;
 pub mod display;
+pub mod functional;
 pub mod latex;
 pub mod matrix;
 pub mod parse;

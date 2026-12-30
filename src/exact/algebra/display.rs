@@ -87,7 +87,8 @@ fn show(e: &E, _min: u8) -> String {
         E::Pow(b, x) => {
             if let Some(k) = x.num() {
                 if k.is_negative() {
-                    return format!("1/{}", wrap(&pow((**b).clone(), E::Num(-k.clone())), 3));
+                    let flipped = if k == &-Q::from_integer(1.into()) { (**b).clone() } else { pow((**b).clone(), E::Num(-k.clone())) };
+                    return format!("1/{}", wrap(&flipped, 3));
                 }
                 if *k == Q::new(1.into(), 2.into()) {
                     return format!("sqrt({})", show(b, 0));

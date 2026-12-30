@@ -173,15 +173,17 @@ mod tests {
         assert!(out.contains("Euler's constant") && out.contains("Result: 22"), "{out}");
     }
 
-    /// An equation for an unknown function isn't solved as if G(x) were G times x.
+    /// An equation for an unknown function is solved as one, never as if G(x) were G times x,
+    /// and the widget shows it with its answer.
     #[test]
-    fn an_equation_for_a_function_is_shown_unsolved() {
-        for e in [r"G(x) = 1 + \int_0^x t \, G(t) \, dt", r"G(x) = x + \lambda \int_0^1 x t \, G(t) \, dt"] {
-            let (out, shown) = tool::run_shown(&serde_json::json!({ "expression": e })).unwrap();
-            assert!(out.contains("unknown function G") && out.contains("no exact solution") && !out.contains("Solutions"), "{out}");
-            assert_eq!(shown.as_deref(), Some(e));
-        }
-        // A function used once, or a product of letters, is worked out as before.
+    fn an_equation_for_a_function_is_solved_as_one() {
+        let e = r"G(x) = 1 + \int_0^x t \, G(t) \, dt";
+        let (out, shown) = tool::run_shown(&serde_json::json!({ "expression": e })).unwrap();
+        assert!(out.contains("Result: G(x) = e^(x^2/2)") && out.contains("Checked") && !out.contains("Solutions"), "{out}");
+        assert!(shown.as_deref().is_some_and(|s| s.starts_with(e) && s.contains(r"\Rightarrow")), "{shown:?}");
+        let out = tool::run(&serde_json::json!({ "expression": r"G(x) = x + \lambda \int_0^1 x t \, G(t) \, dt" })).unwrap();
+        assert!(out.contains("Result: G(x) =") && out.contains("lambda") && out.contains("Checked"), "{out}");
+        // A product of letters, or a number in brackets, is worked out as before.
         let out = tool::run(&serde_json::json!({ "expression": "2(x) = 4" })).unwrap();
         assert!(out.contains("x = 2"), "{out}");
         let out = tool::run(&serde_json::json!({ "expression": "a(b+1) = a", "variables": ["b"] })).unwrap();
