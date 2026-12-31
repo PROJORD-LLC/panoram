@@ -8,7 +8,9 @@
 //! - `pano:projord:<model>`: Panoram acting for one of Projord's models (the one that answered);
 //! - `pano:own:<service>:<model>`: Panoram acting for the person's own AI (own_ai.rs), never used
 //!   to train Projord's models;
-//! - `pano:skill:<program>`: one of Panoram's own learned models playing a program;
+//! - `pano:skill:<program>`: one of Panoram's own learned models playing a program, with
+//!   `@<version>` after it when the model has versions (`pano:skill:projord-game@20261229114551`);
+//!   recordings made before that name the program alone, and readers take both;
 //! - `pano:rule`: Panoram on its own, with no model (direct commands, its own checks).
 //!
 //! Every step is recorded with who did it: with how each request ended, Pano's steps are what
@@ -181,6 +183,12 @@ pub fn for_settings(s: &crate::config::RunSettings) -> String {
 /// The actor for one of Panoram's learned models.
 pub fn for_skill(program: &str) -> String {
     format!("pano:skill:{}", crate::skill::slug(program))
+}
+
+/// The actor for one version of one of Panoram's learned models: which version played is kept
+/// with each step, so the trainer can tell its own steps apart from an older version's.
+pub fn for_skill_version(program: &str, version: u64) -> String {
+    format!("{}@{version}", for_skill(program))
 }
 
 /// One request: what was asked, who acted on it, and how it ended.
@@ -429,6 +437,7 @@ mod tests {
         assert_eq!(for_model(crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
         assert_eq!(for_settings(&crate::projord::settings()), for_model(crate::projord::OWN_MODEL));
         assert_eq!(for_skill("Minecraft"), "pano:skill:minecraft");
+        assert_eq!(for_skill_version("projord-game", 20261229114551), "pano:skill:projord-game@20261229114551");
         let own = crate::own_ai::Own { kind: crate::own_ai::Kind::Local, base: "http://127.0.0.1:11434/v1".into(), model: "mistral:7b".into(), fast: None };
         let s = crate::config::RunSettings { model: own.model.clone(), projord: false, own: Some(own) };
         assert_eq!(for_settings(&s), "pano:own:local:mistral:7b");

@@ -272,6 +272,7 @@ impl Remote {
     /// The next frame starts afresh (after a pause, as the model here forgets its frames).
     pub fn reset(&mut self) {
         self.reset = true;
+        self.picker.reset();
     }
 
     /// Sends the newest frame (the model's width x height x 3 bytes).

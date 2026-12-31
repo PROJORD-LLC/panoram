@@ -86,6 +86,35 @@ pub struct Manifest {
     /// How freely the mouse bins are sampled (1 when not given, 0 = always the likeliest).
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// How each look's answer becomes input with what played before it, as the trainer measured it
+    /// (projord-ai student.choose_decoding). A model without one plays with [`Decoding::default`]:
+    /// a fresh mouse draw and a fresh "over 50%" for every key each step.
+    #[serde(default)]
+    pub decoding: Option<Decoding>,
+}
+
+/// Decoding settings, in the trainer's terms (projord-ai student.py "Decoding").
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Decoding {
+    /// The mouse bin playing stays unless the newly drawn bin's chance beats it by more than this
+    /// (natural log of their ratio); none: every step's draw plays.
+    #[serde(default)]
+    pub mouse_hold: Option<f32>,
+    /// A key or button not held goes down when its logit is above this.
+    #[serde(default)]
+    pub press: f32,
+    /// One held stays down until its logit is at or below this.
+    #[serde(default)]
+    pub release: f32,
+}
+
+/// What played before the next look, which the decoding carries on from: the mouse bins and the
+/// keys and buttons held in the last sub-step. Empty at the start of play and after a pause.
+#[derive(Clone, Debug, Default)]
+pub struct Playing {
+    bins: Option<(usize, usize)>,
+    keys: Vec<bool>,
+    buttons: Vec<bool>,
 }
 
 impl Manifest {
@@ -174,15 +203,20 @@ impl Rng {
 }
 
 /// Turns outputs from Projord's servers into decisions, as [`Net`] does for the model run here.
-pub struct Picker(Rng);
+pub struct Picker(Rng, Playing);
 
 impl Picker {
     pub fn new() -> Picker {
-        Picker(Rng::seeded())
+        Picker(Rng::seeded(), Playing::default())
     }
 
     pub fn decide(&mut self, m: &Manifest, out: &HashMap<String, Vec<f32>>) -> Result<Decision> {
-        decide(m, out, &mut self.0).map(|(d, _)| d)
+        decide(m, out, &mut self.0, &mut self.1).map(|(d, _)| d)
+    }
+
+    /// Play starts afresh (after a pause): nothing played before to carry on from.
+    pub fn reset(&mut self) {
+        self.1 = Playing::default();
     }
 }
 
@@ -216,8 +250,18 @@ fn pick(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize {
 /// chances at `temperature`, averaged, then one draw (the likeliest at 0), held for every sub-step.
 /// Drawing each 10 ms sub-step on its own shook the view up to 100 times a second; one draw a step
 /// turns about as often as a player does (measured Dec 29, 2026). The trainer scores and trains
-/// with the same choice (projord-ai student.chosen_bins).
-fn pick_step(logits: &[f32], per: usize, temperature: f32, rng: &mut Rng) -> usize {
+/// with the same choice (projord-ai student.chosen_bins). With `hold`, the bin playing (`cur`)
+/// stays unless the drawn one is clearly likelier ([`hold_bin`]).
+fn pick_step(logits: &[f32], per: usize, temperature: f32, rng: &mut Rng, cur: Option<usize>, hold: Option<f32>) -> usize {
+    let mean = step_chances(logits, per, temperature);
+    // pick() on log chances is a draw in proportion to the chances themselves at temperature 1.
+    let logs: Vec<f32> = mean.iter().map(|x| x.max(1e-12).ln()).collect();
+    let cand = pick(&logs, if temperature <= 0.0 { 0.0 } else { 1.0 }, rng);
+    hold_bin(&mean, cand, cur, hold)
+}
+
+/// The step's chances per bin: each sub-step's at `temperature` (1 at 0), averaged.
+fn step_chances(logits: &[f32], per: usize, temperature: f32) -> Vec<f32> {
     let n = logits.len() / per.max(1);
     let mut mean = vec![0f32; per];
     for s in logits.chunks(per).take(n) {
@@ -229,22 +273,38 @@ fn pick_step(logits: &[f32], per: usize, temperature: f32, rng: &mut Rng) -> usi
             *m += x / sum / n as f32;
         }
     }
-    // pick() on log chances is a draw in proportion to the chances themselves at temperature 1.
-    let logs: Vec<f32> = mean.iter().map(|x| x.max(1e-12).ln()).collect();
-    pick(&logs, if temperature <= 0.0 { 0.0 } else { 1.0 }, rng)
+    mean
+}
+
+/// "Hold unless clearly different" (projord-ai student.hold_bin): the drawn bin `cand` plays
+/// unless a bin is playing and the log of cand's chance over its chance is at most `hold`.
+fn hold_bin(chances: &[f32], cand: usize, cur: Option<usize>, hold: Option<f32>) -> usize {
+    match (cur, hold) {
+        (Some(c), Some(h)) if c != cand && c < chances.len() => {
+            if chances[cand].max(1e-12).ln() - chances[c].max(1e-12).ln() <= h { c } else { cand }
+        }
+        _ => cand,
+    }
+}
+
+/// Whether a key is down after a sub-step (projord-ai student.hold_keys): one held stays down while
+/// its logit is above `release`, one not held goes down when it's above `press`.
+fn pressed(logit: f32, was: bool, d: &Decoding) -> bool {
+    if was { logit > d.release } else { logit > d.press }
 }
 
 /// Names held in one sub-step (index 0 is "nothing"; a name listed twice, like shift, once).
-fn held(v: &[f32], names: &[String]) -> Vec<String> {
-    let mut on: Vec<String> = v.iter().zip(names).skip(1).filter(|(x, n)| **x > 0.0 && !n.is_empty()).map(|(_, n)| n.clone()).collect();
+fn held(v: &[bool], names: &[String]) -> Vec<String> {
+    let mut on: Vec<String> = v.iter().zip(names).skip(1).filter(|(x, n)| **x && !n.is_empty()).map(|(_, n)| n.clone()).collect();
     on.sort();
     on.dedup();
     on
 }
 
 /// Turns the network's outputs into a decision, and each sub-step as a "last" input (what a look
-/// 50 ms later is fed when that sub-step was playing then, as the trainer builds it).
-fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Result<(Decision, Vec<Vec<f32>>)> {
+/// 50 ms later is fed when that sub-step was playing then, as the trainer builds it). `was` is what
+/// played before, which the manifest's decoding carries on from; it's left as this decision ends.
+fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng, was: &mut Playing) -> Result<(Decision, Vec<Vec<f32>>)> {
     let get = |name: &str, per: usize| -> Result<&Vec<f32>> {
         let v = out.get(name).ok_or_else(|| anyhow!("the game model has no {name} output"))?;
         if v.len() != m.chunk * per {
@@ -260,21 +320,32 @@ fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Resul
     let k = m.chunk_ms as f32 / m.move_per_ms.max(1.0) / m.scale();
     let mut steps = Vec::with_capacity(m.chunk);
     let mut lasts = Vec::with_capacity(m.chunk);
-    let (xb, yb) = (pick_step(&dx, nx, t, rng), pick_step(&dy, ny, t, rng));
+    let dec = m.decoding.clone().unwrap_or_default();
+    let (cx, cy) = (was.bins.map(|b| b.0), was.bins.map(|b| b.1));
+    let (xb, yb) = (pick_step(&dx, nx, t, rng, cx, dec.mouse_hold), pick_step(&dy, ny, t, rng, cy, dec.mouse_hold));
+    was.bins = Some((xb, yb));
+    was.keys.resize(nk, false);
+    was.buttons.resize(nb, false);
     for j in 0..m.chunk {
         let kv = &keys[j * nk..(j + 1) * nk];
         let bv = &buttons[j * nb..(j + 1) * nb];
-        let mut last = vec![0f32; LAST_DIM];
-        for (i, x) in kv.iter().enumerate().skip(1) {
-            last[i] = (*x > 0.0) as u8 as f32;
+        for (i, x) in kv.iter().enumerate() {
+            was.keys[i] = i > 0 && pressed(*x, was.keys[i], &dec);
         }
-        for (i, x) in bv.iter().enumerate().skip(1) {
-            last[nk + i] = (*x > 0.0) as u8 as f32;
+        for (i, x) in bv.iter().enumerate() {
+            was.buttons[i] = i > 0 && pressed(*x, was.buttons[i], &dec);
+        }
+        let mut last = vec![0f32; LAST_DIM];
+        for (i, on) in was.keys.iter().enumerate() {
+            last[i] = *on as u8 as f32;
+        }
+        for (i, on) in was.buttons.iter().enumerate() {
+            last[nk + i] = *on as u8 as f32;
         }
         last[nk + nb + xb] = 1.0;
         last[nk + nb + nx + yb] = 1.0;
         lasts.push(last);
-        steps.push(SubStep { keys: held(kv, &m.keys), buttons: held(bv, &m.buttons), dx: m.x_values[xb] * k, dy: m.y_values[yb] * k });
+        steps.push(SubStep { keys: held(&was.keys, &m.keys), buttons: held(&was.buttons, &m.buttons), dx: m.x_values[xb] * k, dy: m.y_values[yb] * k });
     }
     let state = match out.get("state") {
         Some(v) if !m.states.is_empty() && v.len() == m.states.len() => Some(pick(v, 0.0, rng)),
@@ -300,6 +371,8 @@ pub struct Net {
     said: Option<String>,
     text: Vec<f32>,
     rng: Rng,
+    /// What played before the next look (the decoding carries on from it).
+    playing: Playing,
 }
 
 impl Net {
@@ -307,7 +380,7 @@ impl Net {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (manifest, graph) = split(&bytes)?;
         let engine = crate::neural::Engine::load(graph)?;
-        Ok(Net { manifest, engine, history: Default::default(), plans: Default::default(), clock: 0.0, said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded() })
+        Ok(Net { manifest, engine, history: Default::default(), plans: Default::default(), clock: 0.0, said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded(), playing: Playing::default() })
     }
 
     pub fn describe(&self) -> String {
@@ -327,6 +400,7 @@ impl Net {
         self.history.clear();
         self.plans.clear();
         self.clock = 0.0;
+        self.playing = Playing::default();
     }
 
     fn run(&mut self, rgb: &[u8], past: &[f32], last: &[f32]) -> Result<HashMap<String, Vec<f32>>> {
@@ -373,7 +447,7 @@ impl Net {
                 self.history.pop_front();
             }
         }
-        let (d, lasts) = decide(&self.manifest, &out, &mut self.rng)?;
+        let (d, lasts) = decide(&self.manifest, &out, &mut self.rng, &mut self.playing)?;
         self.plans.push_back((at, lasts));
         while self.plans.len() > 1 && self.plans[1].0 <= at - step {
             self.plans.pop_front();
@@ -680,7 +754,9 @@ pub fn play(path: &Path, instruction: &str, secs: Option<f64>, t: &Target, cance
     let _playing = crate::neural::awake::Playing::start();
     let _marked = crate::skill::Marked::new(instruction);
     let _now = Now::start(&t.name, instruction);
-    let actor = crate::actor::for_skill("projord-game");
+    // Each step names the version that played it (the trainer learns from a take-over only when
+    // it's the version being improved).
+    let actor = crate::actor::for_skill_version("projord-game", net.manifest.version);
     let acting = crate::actor::acting(actor.clone());
     if let Some(task) = crate::actor::running_task() {
         crate::actor::note_task_actor(task, &actor);
@@ -692,6 +768,7 @@ pub fn play(path: &Path, instruction: &str, secs: Option<f64>, t: &Target, cance
         Some(took) if !fast_enough(took, net.manifest.step_ms) => match crate::game_remote::Remote::open(instruction) {
             Ok(r) => {
                 ui.log(format!("projord-game plays from Projord's servers ({}), v{}", r.cloud(), r.manifest.version));
+                acting.set(crate::actor::for_skill_version("projord-game", r.manifest.version));
                 Some(r)
             }
             Err(e) => {
@@ -1395,6 +1472,7 @@ mod tests {
             states: names(&["play", "menu"]),
             move_scale: serde_json::json!({ "default": 2.0 }),
             temperature: Some(0.0),
+            decoding: None,
         }
     }
 
@@ -1432,7 +1510,7 @@ mod tests {
         let mut dy = vec![0f32; c * 17];
         dy[8] = 9.0; // no up/down
         let out: HashMap<String, Vec<f32>> = [("keys", keys), ("buttons", buttons), ("dx", dx), ("dy", dy), ("state", vec![0.1, 2.0])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        let (d, lasts) = decide(&m, &out, &mut Rng(7)).unwrap();
+        let (d, lasts) = decide(&m, &out, &mut Rng(7), &mut Playing::default()).unwrap();
         let last = &lasts[0];
         assert_eq!(d.steps.len(), 5);
         assert_eq!(d.steps[0].keys, vec!["shift".to_string(), "w".to_string()]);
@@ -1474,18 +1552,109 @@ mod tests {
         let mut rng = Rng(11);
         let mut differ = 0;
         for _ in 0..50 {
-            let (d, _) = decide(&m, &out, &mut rng).unwrap();
+            let (d, _) = decide(&m, &out, &mut rng, &mut Playing::default()).unwrap();
             assert!(d.steps.iter().all(|s| s.dx == d.steps[0].dx && s.dy == d.steps[0].dy), "every sub-step moves alike");
-            let (e, _) = decide(&m, &out, &mut rng).unwrap();
+            let (e, _) = decide(&m, &out, &mut rng, &mut Playing::default()).unwrap();
             differ += (e.steps[0].dx != d.steps[0].dx) as u32;
         }
         assert!(differ > 25, "still a draw: even chances give different steps ({differ} of 50)");
     }
 
+    /// The trainer decodes the same way: projord-ai test_round.py `test_decoding_matches_panorams_game_rs`
+    /// has these numbers.
+    #[test]
+    fn decoding_matches_the_trainer() {
+        let lg = [0.0f32, 1.0, 0.5, -1.0, 0.2, 0.8, 1.5, -0.5];
+        let p = step_chances(&lg, 4, 1.0);
+        let draw = |u: f32| {
+            let logs: Vec<f32> = p.iter().map(|x| x.max(1e-12).ln()).collect();
+            // pick()'s draw with a fixed u, as the trainer's `draw`.
+            let w: Vec<f32> = logs.iter().map(|x| (x - logs.iter().cloned().fold(f32::MIN, f32::max)).exp()).collect();
+            let mut left = u * w.iter().sum::<f32>();
+            w.iter().position(|x| { let hit = left < *x; left -= x; hit }).unwrap_or(0)
+        };
+        for (cur, hold, u, want) in [(Some(1), Some(0.5), 0.95, 1), (None, Some(0.5), 0.95, 3), (Some(1), None, 0.95, 3), (Some(3), Some(0.5), 0.3, 1),
+            (Some(2), Some(0.0), 0.3, 2), (Some(0), Some(0.5), 0.3, 1)] {
+            assert_eq!(hold_bin(&p, draw(u), cur, hold), want, "{cur:?} {hold:?} {u}");
+        }
+        assert_eq!(pick_step(&lg, 4, 0.0, &mut Rng(1), None, None), 2, "the likeliest at temperature 0");
+        let d = Decoding { mouse_hold: None, press: -0.6931, release: -2.3979 };
+        let mut was = false;
+        let got: Vec<bool> = [-1.2f32, 0.3, -0.4, -1.5, 0.8].iter().map(|x| { was = pressed(*x, was, &d); was }).collect();
+        assert_eq!(got, [false, true, true, true, true]);
+        let mut was = true;
+        let today: Vec<bool> = [-1.2f32, 0.3, -0.4, -1.5, 0.8].iter().map(|x| { was = pressed(*x, was, &Decoding::default()); was }).collect();
+        assert_eq!(today, [false, true, false, false, true], "no decoding: a fresh over-50% each sub-step");
+    }
+
+    /// A model whose manifest has no decoding plays exactly as before it existed: the same draws
+    /// from the same random numbers, keys down only over 50%, whatever played before.
+    #[test]
+    fn a_manifest_without_decoding_plays_as_before() {
+        let mut m = manifest();
+        m.temperature = Some(1.0);
+        let parsed: Decoding = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, Decoding::default());
+        let c = m.chunk;
+        let mut keys = vec![-1f32; c * 20];
+        keys[11] = 0.5; // w over 50% in sub-step 0 only
+        keys[20 + 11] = -0.2;
+        let out: HashMap<String, Vec<f32>> = [("keys", keys), ("buttons", vec![-1f32; c * 4]), ("dx", (0..c * 23).map(|i| (i % 7) as f32 * 0.3).collect()),
+            ("dy", vec![0f32; c * 17])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let (mut a, mut b) = (Rng(5), Rng(5));
+        let mut playing = Playing::default();
+        for _ in 0..20 {
+            let (d, _) = decide(&m, &out, &mut a, &mut playing).unwrap();
+            // Today's choice, worked out the old way.
+            let xb = pick_step(&out["dx"], 23, 1.0, &mut b, None, None);
+            let _ = pick_step(&out["dy"], 17, 1.0, &mut b, None, None);
+            assert_eq!(d.steps[0].dx, m.x_values[xb] * (m.chunk_ms as f32 / m.move_per_ms / 2.0));
+            assert_eq!(d.steps[0].keys, vec!["w".to_string()]);
+            assert!(d.steps[1].keys.is_empty());
+        }
+    }
+
+    /// With a measured decoding, a key goes down like a player's and stays down through a dip, and
+    /// the mouse keeps its direction while the new look is unsure.
+    #[test]
+    fn a_measured_decoding_holds_keys_and_the_mouse() {
+        let mut m = manifest();
+        m.temperature = Some(1.0);
+        m.decoding = Some(Decoding { mouse_hold: Some(0.6931), press: -0.6931, release: -1.3863 });
+        let c = m.chunk;
+        let look = |w: f32, right: f32| -> HashMap<String, Vec<f32>> {
+            let mut keys = vec![-5f32; c * 20];
+            let mut dx = vec![0f32; c * 23];
+            for j in 0..c {
+                keys[j * 20 + 11] = w;
+                dx[j * 23 + 14] = right; // +5
+            }
+            [("keys", keys), ("buttons", vec![-5f32; c * 4]), ("dx", dx), ("dy", vec![0f32; c * 17])].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+        };
+        let mut playing = Playing::default();
+        let mut rng = Rng(3);
+        for _ in 0..10 {
+            rng.unit(); // past the seed's first, nearly-zero numbers
+        }
+        // Sure: W down (a 1-in-3 chance is enough to press) and the mouse to the right.
+        let (d, _) = decide(&m, &look(-0.5, 30.0), &mut rng, &mut playing).unwrap();
+        assert!(d.steps.iter().all(|s| s.keys == ["w"]));
+        let right = d.steps[0].dx;
+        assert!(right > 0.0);
+        // Unsure: W dips under 1 in 3 but stays above 1 in 5, and the mouse's chances spread evenly.
+        for _ in 0..20 {
+            let (d, _) = decide(&m, &look(-1.0, 0.0), &mut rng, &mut playing).unwrap();
+            assert!(d.steps.iter().all(|s| s.keys == ["w"]), "a held key stays down through a dip");
+            assert_eq!(d.steps[0].dx, right, "no bin is twice as likely as the one playing: it stays");
+        }
+        let (d, _) = decide(&m, &look(-3.0, 0.0), &mut rng, &mut playing).unwrap();
+        assert!(d.steps.iter().all(|s| s.keys.is_empty()), "let go once it's unlikely");
+    }
+
     #[test]
     fn a_wrong_sized_output_is_an_error_not_a_guess() {
         let out: HashMap<String, Vec<f32>> = [("keys", vec![0f32; 3])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        assert!(decide(&manifest(), &out, &mut Rng(1)).is_err());
+        assert!(decide(&manifest(), &out, &mut Rng(1), &mut Playing::default()).is_err());
     }
 
     /// Times a real file in Panoram's engine: PANORAM_GAME_FILE=<model.bin> cargo test --profile
