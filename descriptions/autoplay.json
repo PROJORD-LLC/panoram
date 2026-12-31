@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool automatically plays a game in the foreground for a set time or until the user stops it, checks if the game is available and approved, and captures the final screen to report the result.",
+  "description": "This tool automatically starts a game if one is active, optionally limiting play time, or schedules a learned AI model to take over when the current user finishes their turn.",
   "use": false,
   "sources": [
     {
@@ -37,7 +37,33 @@
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "s-play-game"
+    ],
+    "runs": 3,
+    "out_of": 3,
+    "current": 3,
+    "versions": [
+      3
+    ],
+    "names_only": 2,
+    "chosen": 0,
+    "failed": {
+      "names only": {
+        "s-play-game": [
+          "finished early: The game is already running and focused. It's ready to play — just press any key or move around to start interacting."
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-31",
   "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
   "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
