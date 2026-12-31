@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool automatically starts a game by checking for the application, confirming user consent if needed, and then playing it for a set time or until the user stops it.",
+  "description": "This tool automatically plays a game in the foreground for a set time or until the user stops it, checks if the game is available and approved, and captures the final screen to report the result.",
   "use": false,
   "sources": [
     {
@@ -37,28 +37,8 @@
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
   "model": "open-model-28c38ce3",
-  "score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "s-play-game"
-    ],
-    "runs": 3,
-    "out_of": 3,
-    "current": 3,
-    "versions": [
-      3
-    ],
-    "names_only": 3,
-    "chosen": 0,
-    "failed": {},
-    "told_apart": true,
-    "checks": "Panoram's task set",
-    "placeholder": false
-  },
-  "made": "2026-12-30",
+  "score": null,
+  "made": "2026-12-31",
   "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
   "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
