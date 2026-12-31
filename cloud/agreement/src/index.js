@@ -44,10 +44,9 @@
 // Switzerland). Notice versions 1 and 2 asked for three answers in one clip: 18 or older, living
 // outside those places, and agreeing to the Training Program Terms; older copies still send those.
 // A third kind, "connector:<slug>", is agreeing to one of Projord's connectors' own terms
-// (projord.com/connectors/<slug>/terms/v<N>, Panoram's connectors/terms.rs). Its notice is Pano's
-// question, which names the connector's terms and quotes "I agree"; the version agreed to must have
-// its own page, and the plain address says which version is in force (none yet: only Projord's
-// early copies, TRAINING_EARLY_KEYS, may agree).
+// (projord.com/connectors/<slug>/terms). Its notice is Pano's question, which names the connector's
+// terms and quotes "I agree"; the page says which version is in force (none yet: only Projord's
+// early copies, TRAINING_EARLY_KEYS, may agree, and their records are kept without the page).
 // Each kind's receipt is signed under its own label (a connector's names the connector), so one
 // can't pass for another; the tester service checks the training receipt.
 //
@@ -417,24 +416,6 @@ export function pageVersion(html) {
   return m ? Number(m[1]) : null;
 }
 
-/** Each version of a connector's terms has its own page: the plain address plus this, with
- * {version} replaced (projord.com/connectors/ad-skipper/terms/v1). Panoram's own legal pages have
- * one address each, showing the version in force. */
-export const VERSIONED_PAGE = "/v{version}";
-export const versionedUrl = (url, version) => url + VERSIONED_PAGE.replace("{version}", String(version));
-
-/** A page's text if it can be read and shows `version` in its header, else null. */
-async function pageShowing(url, version) {
-  try {
-    const res = await fetch(url, { cf: { cacheTtl: 0 } });
-    if (!res.ok) return null;
-    const text = await res.text();
-    return pageVersion(text) === version ? text : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The pages agreed to, kept once per version. Returns their fingerprints.
  * The page's one address is read: a Training Program Terms page is kept under a version only if it
  * shows that version (the terms and privacy pages are kept as served). If an older version's page was never kept and the plain page has moved on, the record
@@ -480,27 +461,30 @@ export const earlyCopy = (rec, env) =>
 export const NOT_PUBLISHED = "These Training Terms aren't published yet; please use the released Panoram.";
 export const CONNECTOR_NOT_PUBLISHED = "These terms aren't in effect yet; please use the released Panoram.";
 
-/** A connector's terms page for `version`: kept once, if its own page shows that version.
- * { missing } when it doesn't (not published, or Projord's side is behind); otherwise its
- * fingerprint, and from the plain address which version is in force: `newer` when a later one is
+/** A connector's terms page for `version`, read at its one address and kept once if it shows that
+ * version; its fingerprint, or page_archived: false (with the version seen) when it was never kept
+ * and the page shows another. From the version the page shows: `newer` when a later one is in force
  * (the record is kept, without a receipt), `unpublished` when none or an older one is. */
 export async function connectorPages(env, slug, version) {
-  const key = `${VERSIONS}connector-${slug}-${version}.html`;
-  let stored = await read(env, key);
-  if (!stored) {
-    const text = await pageShowing(versionedUrl(`${CONNECTORS_URL}${slug}/terms`, version), version);
-    if (text == null) return { missing: true };
-    await putOnce(env, key, text, { customMetadata: { fetched: new Date().toISOString() } });
-    stored = { text: async () => text };
-  }
-  const out = { connector_terms_sha256: await sha256(enc.encode(await stored.text())) };
+  const url = `${CONNECTORS_URL}${slug}/terms`;
+  let text = null;
   let seen = null;
   try {
-    const res = await fetch(`${CONNECTORS_URL}${slug}/terms`, { cf: { cacheTtl: 0 } });
-    if (res.ok) seen = pageVersion(await res.text());
+    const res = await fetch(url, { cf: { cacheTtl: 0 } });
+    if (res.ok) {
+      text = await res.text();
+      seen = pageVersion(text);
+    }
   } catch {
     // Unreadable: treated as not in force yet.
   }
+  const key = `${VERSIONS}connector-${slug}-${version}.html`;
+  let stored = await read(env, key);
+  if (!stored && seen === version) {
+    await putOnce(env, key, text, { customMetadata: { fetched: new Date().toISOString() } });
+    stored = { text: async () => text };
+  }
+  const out = stored ? { connector_terms_sha256: await sha256(enc.encode(await stored.text())) } : { page_archived: false, page_version_seen: seen };
   if (seen != null && seen > version) out.newer = seen;
   else if (seen == null || seen < version) out.unpublished = true;
   return out;
@@ -632,7 +616,6 @@ async function agree(request, env) {
   let pages;
   if (connector) {
     pages = await connectorPages(env, connector, rec.terms_version);
-    if (pages.missing) return fail(422, "unknown terms version");
     if (pages.newer) accepted = false;
   } else {
     pages = accepted ? await keepPages(env, rec.terms_version, isTraining(rec)) : {};

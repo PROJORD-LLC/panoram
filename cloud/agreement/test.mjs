@@ -548,10 +548,6 @@ console.log("ok");
     assert.equal(clockProblem({ kind: "training", terms_version: 10, said_at_ms: before }, tenv, Date.now()), "said before these terms were published");
     assert.equal(clockProblem({ kind: "training", terms_version: 4, said_at_ms: before }, tenv, Date.now()), null);
 
-    // The Training Terms page has one address; a connector's versions have their own pages.
-    const { versionedUrl, VERSIONED_PAGE } = await import("./src/index.js");
-    assert.equal(VERSIONED_PAGE, "/v{version}");
-    assert.equal(versionedUrl("https://www.projord.com/connectors/ad-skipper/terms", 1), "https://www.projord.com/connectors/ad-skipper/terms/v1");
     const site = new Map();
     const asked = [];
     globalThis.fetch = async (url) => {
@@ -622,7 +618,7 @@ console.log("ok");
   }
 }
 
-// A connector's terms pages: its own version's page is needed; the plain address says which is in force.
+// A connector's terms page: read at its one address, which says which version is in force.
 {
   const store = new Map();
   const BUCKET = { async head(k) { return store.has(k) ? {} : null; }, async get(k) { return store.has(k) ? { text: async () => store.get(k) } : null; }, async put(k, v) { store.set(k, v); } };
@@ -630,18 +626,16 @@ console.log("ok");
   let plain = null;
   globalThis.fetch = async (url) => {
     const u = String(url);
-    if (u.endsWith("/connectors/ad-skipper/terms/v1")) return new Response(page(1));
     if (u.endsWith("/connectors/ad-skipper/terms")) return plain == null ? new Response("", { status: 404 }) : new Response(page(plain));
     return new Response("", { status: 404 });
   };
   const env = { BUCKET };
-  assert.deepEqual(await connectorPages(env, "ad-skipper", 2), { missing: true });
-  let p = await connectorPages(env, "ad-skipper", 1);
-  assert.ok(p.unpublished && !p.newer && /^[0-9a-f]{64}$/.test(p.connector_terms_sha256));
-  assert.ok(store.has("panoram/versions/connector-ad-skipper-1.html"));
+  // Not released: an early copy's record is kept without the page.
+  assert.deepEqual(await connectorPages(env, "ad-skipper", 1), { page_archived: false, page_version_seen: null, unpublished: true });
   plain = 1;
-  p = await connectorPages(env, "ad-skipper", 1);
-  assert.ok(!p.unpublished && !p.newer);
+  let p = await connectorPages(env, "ad-skipper", 1);
+  assert.ok(!p.unpublished && !p.newer && /^[0-9a-f]{64}$/.test(p.connector_terms_sha256));
+  assert.ok(store.has("panoram/versions/connector-ad-skipper-1.html"));
   plain = 2;
   assert.equal((await connectorPages(env, "ad-skipper", 1)).newer, 2);
   console.log("connector terms ok");
