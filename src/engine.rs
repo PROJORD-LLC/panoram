@@ -459,6 +459,8 @@ fn controller(
     // The last request that started an answer or a task, while the person may still carry it on
     // (plan AC, give_way.rs).
     let mut open: Option<crate::give_way::Open> = None;
+    // The last piece taken as not for Pano, which the next piece may carry on (give_way.rs).
+    let mut held: Option<crate::give_way::Open> = None;
     // When the last command was given, for short follow-ups like "a little more".
     let mut last_command_at: Option<Instant> = None;
     // When Pano last said the account isn't ready: said at most once a minute.
@@ -593,6 +595,8 @@ fn controller(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         last_heard = Instant::now();
+        // The piece before this one, if it was taken as not for Pano: only this one can carry it on.
+        let held_piece = if replayed.is_none() { held.take() } else { None };
         // Something new was said: answers still being worked out for earlier ones give way. The
         // router says below whether it's for Pano at all.
         let mut asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
@@ -652,13 +656,30 @@ fn controller(
         // out or said (plan AC, give_way.rs): the answer gives way at once, with nothing said about
         // it, and all the words go on as one request. A stop phrase never gets here: the stop gate
         // above took it, and it stops every lane.
-        let joins = match (&open, &replayed) {
-            (Some(o), None) => crate::give_way::next(o, &raw, heard_mine, was_speaking, &echo),
+        // The piece just before, taken as not for Pano, is carried on the same way: "Close." then
+        // "Yourself." is one utterance. It's newer than any open request, so it's asked first.
+        let with_held = match (&held_piece, &replayed) {
+            (Some(h), None) => crate::give_way::next_held(h, &raw, heard_mine, &echo),
             _ => crate::give_way::Next::Own,
         };
+        let (joins, from_held) = match (with_held, &open, &replayed) {
+            (j @ crate::give_way::Next::Join(_), _, _) => (j, true),
+            (_, Some(o), None) => (crate::give_way::next(o, &raw, heard_mine, was_speaking, &echo), false),
+            _ => (crate::give_way::Next::Own, false),
+        };
+        let joined = matches!(joins, crate::give_way::Next::Join(_));
         let raw = match joins {
             crate::give_way::Next::Join(all) => {
-                if let Some(o) = open.take() {
+                if from_held {
+                    if let Some(h) = &held_piece {
+                        // Learned as a mid-thought pause; no task or answer to stop.
+                        crate::turn_wait::continued(h.spoke_until);
+                        transcript.withdraw(&h.said);
+                        if let Some(i) = fragments.iter().rposition(|(_, s)| *s == h.said) {
+                            fragments.remove(i);
+                        }
+                    }
+                } else if let Some(o) = open.take() {
                     crate::give_way::give_way(&o, &echo);
                     transcript.withdraw(&o.said);
                 }
@@ -673,6 +694,31 @@ fn controller(
             }
             crate::give_way::Next::Own => raw,
         };
+        // The joined words may be one of Pano's own commands that neither piece was alone
+        // ("Close." + "Yourself."): checked on this computer again, as each piece was.
+        if joined {
+            let said = local::Said { raw: &raw, audio: &last_audio, sure, replayed: false, answers_delete: false, answers_forget: false, answers_leave: false };
+            let mut here = local::Local {
+                ui: &ui,
+                speak: &speak,
+                echo: &echo,
+                running: &running,
+                rx: &utt_rx,
+                asleep: &asleep,
+                off_reason: &off_reason,
+                busy: !tasks.is_empty(),
+                transcript: &transcript,
+                state: &mut state,
+            };
+            match local::handle(&mut here, &said) {
+                Some(local::Flow::Stop) => break,
+                Some(local::Flow::Next) => {
+                    attention(&ui);
+                    continue;
+                }
+                None => {}
+            }
+        }
 
         // "Open Chrome. Open Chrome. Open Chrome." is one request (said again because it seemed
         // unheard, or a speech-recognition loop). Usage data keeps the raw text to spot these.
@@ -1109,6 +1155,8 @@ fn controller(
                     ui.caption("Listening");
                 }
                 fragments.push_back((Instant::now(), text.clone()));
+                // The next piece may carry this one on (give_way.rs `next_held`).
+                held = Some(crate::give_way::Open::new(&text, spoke_until, heard_mine));
                 while fragments.len() > MAX_FRAGMENTS {
                     fragments.pop_front();
                 }

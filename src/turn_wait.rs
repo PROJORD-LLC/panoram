@@ -65,6 +65,13 @@ const HE_ENDS_IN_SILENCE: f32 = 8_915.0 + 115.0;
 const HE_PAUSE_MIN_MS: f64 = 180.0;
 const HE_PAUSE_OVER_500: f64 = 0.560;
 const HE_PAUSE_OVER_1000: f64 = 0.277;
+/// The shortest silence that can end a turn: the shortest the paper counts as a pause at all.
+/// Shorter silences are part of speech there (stop consonants, a breath between words), so the
+/// counts say nothing about them, and the sound's chance was learned from turns cut at a pause, not
+/// at one quiet frame. Before this, 86% of the owner's turns ended after a single 30 ms frame,
+/// and "Close. / Yourself." was cut in two (Dec 31, 2026).
+const SHORTEST_END_FRAMES: usize = (HE_PAUSE_MIN_MS as usize).div_ceil(FRAME_MS);
+
 /// The starting point weighs as much as one turn of the person's own, the least that still gives
 /// an answer on the first turn; their own turns take over from the second.
 const SEED_TURNS: f32 = 1.0;
@@ -290,6 +297,9 @@ impl Pauses {
     /// Whether a silence `frames` long in `cell` is the end of the turn, with these odds from
     /// the sound that they've finished (1 when unknown).
     pub fn ended(&self, cell: usize, frames: usize, finished_odds: f32) -> bool {
+        if frames < SHORTEST_END_FRAMES {
+            return false;
+        }
         let still = self.mid_at_least(cell, frames);
         still <= 0.0 || finished_odds * self.cells[cell].ends >= still
     }
@@ -858,7 +868,7 @@ mod tests {
         let open = wait(Kind::Talk, 1500, Some(0.2));
         let surely_open = wait(Kind::Talk, 1500, Some(0.02));
         assert!(done < none && none < open && open < surely_open, "{done} {none} {open} {surely_open}");
-        assert_eq!(done, 1, "sure they've finished: the first quiet frame");
+        assert_eq!(done, SHORTEST_END_FRAMES, "sure they've finished: at the shortest pause the paper counts");
         assert!(surely_open <= MAX_FRAMES, "a silent room doesn't wait for ever");
         assert!(surely_open * FRAME_MS < 8_000, "{surely_open}");
         assert!(wait(Kind::Talk, 1500, Some(0.0)) > MAX_FRAMES, "chance 0: only the longest utterance ends it");
@@ -888,7 +898,7 @@ mod tests {
             j.closed(8, &speech, Instant::now());
         }
         let quick = wait(Kind::Talk, 1500, None);
-        assert!(quick < before && quick <= 3, "{before} -> {quick}");
+        assert!(quick < before && quick == SHORTEST_END_FRAMES, "{before} -> {quick}");
     }
 
     /// A lone stop while a task runs ends fast: sure from the sound at once, and from this
@@ -897,7 +907,7 @@ mod tests {
     #[test]
     fn a_lone_stop_while_busy_ends_fast() {
         reset_for_test();
-        assert_eq!(wait(Kind::Busy, 400, Some(0.95)), 1);
+        assert_eq!(wait(Kind::Busy, 400, Some(0.95)), SHORTEST_END_FRAMES);
         let mut j = Judge::new(true, 16_000, |_| None, || Kind::Busy);
         let (short, long) = (vec![0.0f32; 16 * 400], vec![0.0f32; 16 * 4000]);
         for _ in 0..5 {
@@ -909,7 +919,7 @@ mod tests {
         }
         let stop = wait(Kind::Busy, 400, None);
         let talk = wait(Kind::Busy, 4000, None);
-        assert!(stop <= 2 && talk > stop * 4, "stop {stop}, at length {talk}");
+        assert!(stop == SHORTEST_END_FRAMES && talk > stop * 2, "stop {stop}, at length {talk}");
     }
 
     /// The chance is made true for this person: when Pano acted on a sure-sounding chance and

@@ -52,7 +52,22 @@ pub enum Next {
 
 /// Whether `said` (voice print `mine`) carries `open` on, while Pano is `speaking` or not.
 pub fn next(open: &Open, said: &str, mine: Option<bool>, speaking: bool, echo: &Echo) -> Next {
-    if !open.working(speaking) || said.trim().is_empty() {
+    if !open.working(speaking) {
+        return Next::Own;
+    }
+    joins(open, said, mine, echo)
+}
+
+/// Whether `said` carries on `held`: the last piece heard, which was taken as not for Pano. A
+/// short piece can sound finished and mean nothing alone ("Close." then "Yourself."), so the
+/// next piece joins it by the same signals as [`next`], and the two go on as one utterance.
+pub fn next_held(held: &Open, said: &str, mine: Option<bool>, echo: &Echo) -> Next {
+    joins(held, said, mine, echo)
+}
+
+/// The signals [`next`] and [`next_held`] share: the same voice, and how soon it came again.
+fn joins(open: &Open, said: &str, mine: Option<bool>, echo: &Echo) -> Next {
+    if said.trim().is_empty() {
         return Next::Own;
     }
     // Another person's voice never carries someone's request on.
@@ -189,6 +204,32 @@ mod tests {
         echo.record("You're asking the same question as before.");
         let answered = Open::new("I'm not asking how do I crash.", now, None);
         assert_eq!(next(&answered, "I'm asking.", None, true, &echo), Next::Own);
+    }
+
+    /// The owner's log, Dec 31, 2026: "Close." was taken as not for Pano, then "Yourself." became a
+    /// task of its own. A piece taken as not for Pano is carried on like an open request: the two
+    /// join, and together they're one of Pano's own commands. A piece long after stays its own.
+    #[test]
+    fn a_piece_not_for_pano_joins_the_next() {
+        turn_wait::reset_for_test();
+        let mut j = Judge::new(true, 16_000, |_| None, || Kind::Talk);
+        let at = Instant::now();
+        turn(&mut j, at, 3);
+        let held = Open::new("Close.", at, None);
+        // Taken as not for Pano, so nothing is being worked out for it: as an open request it
+        // would be done with, and only next_held joins it.
+        held.done.store(true, Ordering::Relaxed);
+        assert_eq!(next(&held, "Yourself.", None, false, &Echo::default()), Next::Own);
+        let joined = next_held(&held, "Yourself.", None, &Echo::default());
+        assert_eq!(joined, Next::Join("Close. Yourself.".into()));
+        let Next::Join(all) = joined else { unreachable!() };
+        assert!(crate::router::is_turn_off(&all), "{all}");
+
+        let later = at + Duration::from_secs(10);
+        turn(&mut j, later, 100);
+        let held = Open::new("Close.", later, None);
+        assert_eq!(next_held(&held, "Yourself.", None, &Echo::default()), Next::Own, "three seconds later");
+        assert_eq!(next_held(&Open::new("Close.", later, Some(true)), "Yourself.", Some(false), &Echo::default()), Next::Own, "another voice");
     }
 
     /// A clear stop never reaches this: the stop gate takes it first (engine/local.rs `stop`), so
