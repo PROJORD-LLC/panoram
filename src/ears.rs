@@ -16,6 +16,10 @@ use std::time::Duration;
 
 pub(crate) const FRAME_MS: usize = 30;
 const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
+/// How far over the room's noise a frame's loudness must be to open an utterance, and to keep
+/// one going. Copied in projord-ai training/wake/audio.py.
+const START_OVER_NOISE: f32 = 3.0;
+const KEEP_OVER_NOISE: f32 = 1.8;
 /// Frames with a voice's steady pitch (about 120 ms) before the bubble shows: a tap on the mic, a
 /// door or a cough is loud but has no pitch, so it doesn't raise the bubble.
 const TALKING_FRAMES: usize = 4;
@@ -882,12 +886,11 @@ pub(crate) fn vad_loop(
             let frame: Vec<f32> = pending.drain(..frame_len).collect();
             let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame_len as f32).sqrt();
             // Hysteresis: it takes clearly raised sound to start an utterance, but quieter sound
-            // (trailing consonants, soft word endings) is enough to keep one going.
-            let threshold = if in_speech {
-                (noise * 1.8).max(0.005)
-            } else {
-                (noise * 3.0).max(0.008)
-            };
+            // (trailing consonants, soft word endings) is enough to keep one going. Measured
+            // against the room's own noise alone, with no fixed minimum: in a quiet room a voice
+            // from across it is well over the noise yet quieter than any fixed bar near the
+            // microphone's level for speech close by.
+            let threshold = noise * if in_speech { KEEP_OVER_NOISE } else { START_OVER_NOISE };
             let loud = rms > threshold;
             // Speech to the detector: a higher bar to start than to keep going, as for loudness.
             let says = detector.as_mut().is_none_or(|d| {
