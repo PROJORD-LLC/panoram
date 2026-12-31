@@ -282,7 +282,9 @@ mod tests {
                 let lines: Vec<&str> = text.lines().collect();
                 for (i, line) in lines.iter().enumerate() {
                     let t = line.trim_start();
-                    if t.starts_with("//") || !(line.contains("Enigo::new(") || line.contains("SendInput(")) {
+                    // Built from parts, so this line isn't taken for one that sends (input_gate.rs).
+                    let (opens, sends) = (concat!("Enigo::new", "("), concat!("SendInput", "("));
+                    if t.starts_with("//") || !(line.contains(opens) || line.contains(sends)) {
                         continue;
                     }
                     // The stamp in the few lines that build what's sent.
