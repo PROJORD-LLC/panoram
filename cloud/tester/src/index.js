@@ -8,7 +8,7 @@ import { testerCheck } from "../../shared/health-checks.js";
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
 // trained skills for Panoram to download, and gives the trainer (training/) its work.
 //
-//   POST   /v1/join                      join with Projord's receipt -> { tester, token }
+//   POST   /v1/join                      join with Projord's receipt and a Projord access token -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
 //   PUT    /v1/upload/<session>/<file>   one file of one recording (video.ivf, detail.ivf and keyframes.bin if any, frames.jsonl, then meta.json; video.h264 and detail.h264 from Panoram before 0.5.3)
 //                                         or a conversation recording's meta.json alone
@@ -34,6 +34,21 @@ import { testerCheck } from "../../shared/health-checks.js";
 // Panoram (the receipt's install_id) is one member at a time (installs/<install_id>.json, deleted
 // when the member leaves). Joins are rate-limited per connecting IP (JOIN_LIMIT). Agreeing to new
 // Training Terms needs a receipt too, from the same copy.
+//
+// Nothing a copy says about itself is trusted: Panoram is open source, so any request may come from
+// a changed copy or a script. What ties a member to a person is their Projord account, checked with
+// Projord's accounts service (account_token, a Projord access token: verifiedAccount). Each account
+// is one member (accounts/<hash>.json, the SHA-256 of the account id; deleted when the member
+// leaves), so the daily upload limit (MAX_DAY) and the trainer's cap on one member's share of a
+// round are per account. Copies released before this send no account token (the "legacy" path):
+// they still join, at most LEGACY_JOINS_PER_DAY new members a day across all of them, and each
+// join logs which path it took. The legacy path goes once a release that sends the token is
+// confirmed working.
+//
+// Projord can ban a member (POST /v1/admin/ban, the trainer's write token; projord-ai's
+// `python -m pano_train.ban`): the member leaves as if they'd asked (every recording deleted, and
+// what earlier rounds kept of them, through the training loop's deletion call), and their account
+// and copy can't join again (banned/accounts/<hash>.json, banned/installs/<install_id>.json).
 //
 // Panoram seals each file to Projord's public key before it's sent (src/lock.rs): it's opened here as
 // it arrives (cloud/shared/lock.js, with the PROJORD_LOCK_KEY_<id> secret), checked, and sealed again
@@ -74,6 +89,7 @@ import { testerCheck } from "../../shared/health-checks.js";
 //   PROJORD_TRAINER_WRITE_SECRET:
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
+//   POST   /v1/admin/ban                 { member, reason }: bans a member (above)
 // Neither can make Panoram run a skill: Panoram runs only a model.bin whose skills/<program>/
 // model.sig carries a signature by Projord's offline skill key (projord-ai/training/sign_skill.mjs), which
 // never leaves the owner's computer.
@@ -153,6 +169,63 @@ export const RECEIPT_KEYS = {
 // A receipt joins (or renews) only this soon after Projord confirmed it.
 export const RECEIPT_FRESH_MS = 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// New members a day from copies that send no Projord account (released before accounts were
+// checked here), across all of them. A number, not a measurement: the account is what bounds a
+// person's share, and this path has none, so it only caps how fast a script could make members
+// until the path is removed. Real joins are far below it (Projord's own copies, a few a week).
+export const LEGACY_JOINS_PER_DAY = 10;
+const ACCOUNTS_URL = "https://accounts.projord.com";
+
+/** The Projord account a request's access token belongs to, as { id, key } (key: the SHA-256 of
+ * the id, the only form stored here), or null when the token isn't one Projord's accounts service
+ * accepts now (expired, signed out, the account deactivated). Asked of the accounts service
+ * itself (GET /api/me), never read from the token alone. */
+export async function verifiedAccount(env, token) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 4096 || /\s/.test(token)) return null;
+  try {
+    const req = new Request(`${env.ACCOUNTS_URL || ACCOUNTS_URL}/api/me`, { headers: { authorization: `Bearer ${token}` } });
+    const res = env.ACCOUNTS ? await env.ACCOUNTS.fetch(req) : await fetch(req);
+    if (res.status !== 200) return null;
+    const id = String((await res.json())?.id || "").toLowerCase();
+    if (!UUID.test(id)) return null;
+    return { id, key: await accountKey(id) };
+  } catch {
+    return null;
+  }
+}
+
+/** The stored form of an account id. */
+export async function accountKey(id) {
+  const d = await crypto.subtle.digest("SHA-256", enc.encode(`projord-account:${id}`));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The live member of an account (by its key), or null. */
+async function memberOfAccount(env, key) {
+  const o = await env.BUCKET.get(`accounts/${key}.json`);
+  const id = o ? (await o.json().catch(() => ({}))).member : null;
+  return id && UUID.test(String(id)) && (await env.BUCKET.head(`testers/${id}.json`)) ? id : null;
+}
+
+/** Whether this account (its key) or copy is banned. */
+async function banned(env, key, install) {
+  const [a, i] = await Promise.all([
+    key ? env.BUCKET.head(`banned/accounts/${key}.json`) : null,
+    UUID.test(String(install)) ? env.BUCKET.head(`banned/installs/${install}.json`) : null,
+  ]);
+  return !!(a || i);
+}
+
+/** Counts a new member from the legacy path today; false once today's LEGACY_JOINS_PER_DAY are
+ * used. (R2 has no compare-and-set: two joins in one instant may both count as one.) */
+async function legacyJoinAllowed(env) {
+  const k = `joins/legacy-${today()}.json`;
+  const o = await env.BUCKET.get(k);
+  const n = o ? Number((await o.json().catch(() => ({}))).joins) || 0 : 0;
+  if (n >= LEGACY_JOINS_PER_DAY) return false;
+  await env.BUCKET.put(k, JSON.stringify({ joins: n + 1 }));
+  return true;
+}
 
 /** The receipt keys to check against: Projord's, or, in Panoram's local test only
  * (scripts/local-test.ps1, which sets the RECEIPT_PUBLIC_KEY var), the local agreement service's
@@ -281,6 +354,34 @@ async function leave(env, id) {
   await env.BUCKET.delete(`testers/${id}.json`);
   // The copy can join again later, with a new agreement (a used receipt stays used).
   if (install && UUID.test(install)) await env.BUCKET.delete(`installs/${install}.json`);
+  // So can the account.
+  if (/^[0-9a-f]{64}$/.test(String(rec.account || ""))) await env.BUCKET.delete(`accounts/${rec.account}.json`);
+}
+
+/** Projord bans a member (POST /v1/admin/ban): their account and copy can't join again, then they
+ * leave, which deletes everything they sent and calls the training loop so what earlier rounds kept
+ * of it goes too. */
+export async function banRoute(request, env, later) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail(400, "bad request");
+  }
+  const id = String(body?.member || "").toLowerCase();
+  const reason = String(body?.reason || "").slice(0, 500);
+  if (!UUID.test(id) || !reason.trim()) return fail(400, "send { member, reason }");
+  const o = await env.BUCKET.get(`testers/${id}.json`);
+  if (!o) return fail(404, "no such member");
+  const rec = await o.json();
+  const mark = JSON.stringify({ at: new Date().toISOString(), reason });
+  const install = rec.agreement?.install_id;
+  if (/^[0-9a-f]{64}$/.test(String(rec.account || ""))) await env.BUCKET.put(`banned/accounts/${rec.account}.json`, mark);
+  if (UUID.test(String(install))) await env.BUCKET.put(`banned/installs/${install}.json`, mark);
+  await leave(env, id);
+  await later(deletedForTrainer(env));
+  console.log(JSON.stringify({ route: "ban", account: !!rec.account }));
+  return json({ banned: true, account: !!rec.account });
 }
 
 /** The member who joined or agreed with the Training Program agreement `recordId`, or null (it
@@ -647,6 +748,11 @@ export default {
       return accountRoute(request, env, later);
     }
 
+    if (parts[1] === "admin" && parts[2] === "ban" && parts.length === 3 && request.method === "POST") {
+      if (!(await bearerIs(request, envFirst(env, "PROJORD_TRAINER_WRITE_SECRET", "TRAINER_WRITE_SECRET")))) return fail(404, "not found");
+      return banRoute(request, env, later);
+    }
+
     if (parts[1] === "admin" && parts.length === 3) {
       if (!(await trainerAccess(request, env))) return fail(404, "not found");
       return adminRoute(request, env, url, parts[2]);
@@ -669,24 +775,44 @@ export default {
       const r = body.agreement;
       if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r))) || r.terms_version !== body.terms)
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
-      // One member per copy of Panoram at a time. A copy that's already a member and agreed
-      // again (its token was lost on the computer) gets the same member's token back: the receipt
-      // is bound to this copy's own key, as when it joined.
-      const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
-      if (bound) {
-        const was = (await bound.json()).member;
-        const o = await env.BUCKET.get(`testers/${was}.json`);
-        if (o) {
-          if (!(await useReceipt(env, r, was))) return fail(409, "That agreement was already used to join.");
-          const record = await o.json();
-          record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
-          record.agreed = [...(record.agreed || []), { terms: body.terms, at: new Date().toISOString(), country: where }];
-          record.terms = Math.max(Number(record.terms) || 0, body.terms);
-          record.agreement = { record_id: r.record_id, install_id: r.install_id };
-          await putMember(env, was, record);
-          return json({ tester: was, token: await sign(env, was), rejoined: true });
-        }
+      // The Projord account, checked with the accounts service; none from copies released before
+      // it was sent (the legacy path).
+      const sentAccount = body.account_token != null;
+      const account = sentAccount ? await verifiedAccount(env, body.account_token) : null;
+      console.log(JSON.stringify({ route: "join", path: sentAccount ? "account" : "legacy", account_ok: !!account }));
+      if (sentAccount && !account) return fail(403, "Projord couldn't confirm your Projord account. Sign in to Projord in Panoram and try again.");
+      if (await banned(env, account?.key, r.install_id)) return fail(403, "This Projord account can't join the Training Program.");
+      // One member per account, and per copy of Panoram at a time. The account's member, or the
+      // member this copy already is (its token was lost on the computer: the receipt is bound to
+      // this copy's own key, as when it joined) unless that member belongs to another account,
+      // gets its token back.
+      let was = account ? await memberOfAccount(env, account.key) : null;
+      if (!was) {
+        const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
+        const candidate = bound ? (await bound.json()).member : null;
+        const o = candidate ? await env.BUCKET.get(`testers/${candidate}.json`) : null;
+        const owner = o ? (await o.json()).account : null;
+        if (o && (!owner || owner === account?.key)) was = candidate;
       }
+      const o = was ? await env.BUCKET.get(`testers/${was}.json`) : null;
+      if (o) {
+        if (!(await useReceipt(env, r, was))) return fail(409, "That agreement was already used to join.");
+        const record = await o.json();
+        record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
+        record.agreed = [...(record.agreed || []), { terms: body.terms, at: new Date().toISOString(), country: where }];
+        record.terms = Math.max(Number(record.terms) || 0, body.terms);
+        const before = record.agreement?.install_id;
+        record.agreement = { record_id: r.record_id, install_id: r.install_id };
+        if (account && !record.account) record.account = account.key;
+        await putMember(env, was, record);
+        if (account) await env.BUCKET.put(`accounts/${account.key}.json`, JSON.stringify({ member: was }));
+        // The account moved to another copy: that copy is now its one.
+        if (before && before !== r.install_id && UUID.test(String(before))) await env.BUCKET.delete(`installs/${before}.json`);
+        await env.BUCKET.put(`installs/${r.install_id}.json`, JSON.stringify({ member: was }));
+        return json({ tester: was, token: await sign(env, was), rejoined: true });
+      }
+      if (!account && !(await legacyJoinAllowed(env)))
+        return fail(429, "Too many people are joining right now. Update Panoram, or try again tomorrow.");
       const id = crypto.randomUUID();
       if (!(await useReceipt(env, r, id))) return fail(409, "That agreement was already used to join.");
       const record = {
@@ -696,8 +822,10 @@ export default {
         app_version: String(body.app_version || "").slice(0, 32),
         agreement: { record_id: r.record_id, install_id: r.install_id },
         receipts: [r.record_id],
+        ...(account ? { account: account.key } : {}),
       };
       await putMember(env, id, record);
+      if (account) await env.BUCKET.put(`accounts/${account.key}.json`, JSON.stringify({ member: id }));
       await env.BUCKET.put(`installs/${r.install_id}.json`, JSON.stringify({ member: id }));
       return json({ tester: id, token: await sign(env, id) });
     }
@@ -737,7 +865,20 @@ export default {
       // The same copy that joined.
       if (record.agreement && record.agreement.install_id !== r.install_id)
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      // A member who joined without an account (the legacy path) is tied to it here, when the
+      // account has no member yet; one tied already must agree from that account.
+      const sentAccount = body.account_token != null;
+      const account = sentAccount ? await verifiedAccount(env, body.account_token) : null;
+      console.log(JSON.stringify({ route: "terms", path: sentAccount ? "account" : "legacy", account_ok: !!account }));
+      if (sentAccount && !account) return fail(403, "Projord couldn't confirm your Projord account. Sign in to Projord in Panoram and try again.");
+      if (account && record.account && record.account !== account.key)
+        return fail(403, "This membership belongs to another Projord account.");
+      const tie = account && !record.account && !(await memberOfAccount(env, account.key));
       if (!(await useReceipt(env, r, id))) return fail(409, "That agreement was already used.");
+      if (tie) {
+        record.account = account.key;
+        await env.BUCKET.put(`accounts/${account.key}.json`, JSON.stringify({ member: id }));
+      }
       record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
       const now = new Date().toISOString();
       record.agreed = [...(record.agreed || []), { terms: body.terms, at: now, country: where }];

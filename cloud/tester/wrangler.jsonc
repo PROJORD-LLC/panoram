@@ -19,6 +19,9 @@
   // Joins per connecting IP (a missing binding refuses every join). namespace_id must be unique
   // in Projord's account.
   "ratelimits": [{ "name": "JOIN_LIMIT", "namespace_id": "4111", "simple": { "limit": 3, "period": 60 } }],
+  // Projord's accounts service, asked whether a join's access token is a signed-in account
+  // (verifiedAccount: GET /api/me). Without the binding the service is called at its address.
+  "services": [{ "binding": "ACCOUNTS", "service": "projord-accounts" }],
   // The daily purge (src/purge.js).
   "triggers": { "crons": ["29 4 * * *"] },
   "vars": {

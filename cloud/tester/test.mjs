@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { purge, recordedAt, sealStored, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
 import { openBytes } from "../shared/lock.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, SIGNALS_FROM, PAUSES_FROM, replyKept, conversation, cleanSaid, pauses } from "./src/index.js";
+import worker, { LEGACY_JOINS_PER_DAY, accountKey, actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, SIGNALS_FROM, PAUSES_FROM, replyKept, conversation, cleanSaid, pauses } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
@@ -611,6 +611,95 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   p = JSON.parse(store.get("trainer/projord-ai-pending.json"));
   assert.equal(p.deleted, undefined);
   assert.equal(p.uploads, 1);
+}
+
+// --- Accounts: each Projord account is one member; banned members can't come back -------------
+{
+  const k = generateKeyPairSync("ed25519");
+  RECEIPT_KEYS.t2 = Buffer.from(k.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
+  let n = 0;
+  const receipt = (install) => {
+    n++;
+    const r = {
+      kind: "training", key_id: "t2", record_id: `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`,
+      install_id: install, terms_version: TERMS_VERSION, notice_version: 3, audio_sha256: "b".repeat(64), confirmed_at_ms: Date.now(),
+    };
+    const text = `panoram-training-v2|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+    r.signature = sign(null, Buffer.from(text), k.privateKey).toString("base64");
+    return r;
+  };
+  const copy = (i) => `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`.replace("9000-0", "9000-a");
+  const store = new Map();
+  const BUCKET = {
+    async head(key) { return store.has(key) ? { customMetadata: store.get(key).meta } : null; },
+    async get(key) { const o = store.get(key); return o ? { json: async () => JSON.parse(o.body) } : null; },
+    async put(key, body, opts = {}) { store.set(key, { body, meta: opts.customMetadata }); },
+    async delete(keys) { for (const key of [].concat(keys)) store.delete(key); },
+    async list({ prefix }) { return { objects: [...store.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false }; },
+  };
+  // The accounts service: two good tokens, anything else refused.
+  const ACCOUNTS = {
+    seen: [],
+    async fetch(req) {
+      this.seen.push(new URL(req.url).pathname);
+      const id = { "token-of-alice-0000000000": "11111111-1111-4111-8111-111111111111", "token-of-bob-00000000000000": "22222222-2222-4222-8222-222222222222" }[
+        (req.headers.get("authorization") || "").slice(7)
+      ];
+      return id ? Response.json({ id, email: "x@example.com" }) : Response.json({ error: "signed_out" }, { status: 401 });
+    },
+  };
+  const env = { BUCKET, ACCOUNTS, TOKEN_SECRET: "t".repeat(40), TRAINER_WRITE_SECRET: "w".repeat(40), JOIN_LIMIT: { async limit() { return { success: true }; } } };
+  const join = (agreement, account_token) =>
+    worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms: TERMS_VERSION, agreement, ...(account_token !== undefined ? { account_token } : {}) }) }), { cf: { country: "US" } }), env);
+
+  let r = await join(receipt(copy(1)), "token-of-alice-0000000000");
+  assert.equal(r.status, 200);
+  const alice = await r.json();
+  assert.deepEqual(ACCOUNTS.seen, ["/api/me"], "the account is asked of the accounts service");
+  const aliceKey = await accountKey("11111111-1111-4111-8111-111111111111");
+  assert.equal(JSON.parse(store.get(`testers/${alice.tester}.json`).body).account, aliceKey);
+  assert.ok(![...store.values()].some((o) => String(o.body).includes("11111111-1111")), "only the account's hash is stored");
+  // The same account from another copy (or a script making copies) is the same member.
+  r = await join(receipt(copy(2)), "token-of-alice-0000000000");
+  assert.deepEqual([(await r.json()).tester, r.status], [alice.tester, 200]);
+  assert.ok(!store.has(`installs/${copy(1)}.json`) && store.has(`installs/${copy(2)}.json`), "the account's one copy is the last that joined");
+  // A token the accounts service doesn't accept is refused, not taken as the legacy path.
+  assert.equal((await join(receipt(copy(3)), "forged-token-0000000000000")).status, 403);
+  assert.equal((await join(receipt(copy(3)), 42)).status, 403);
+  // Another account on a copy that was Alice's is a new member.
+  r = await join(receipt(copy(2)), "token-of-bob-00000000000000");
+  const bob = await r.json();
+  assert.ok(r.status === 200 && bob.tester !== alice.tester);
+
+  // A legacy member is tied to the account when it agrees to new terms with one.
+  r = await join(receipt(copy(4)));
+  const old = await r.json();
+  assert.equal(JSON.parse(store.get(`testers/${old.tester}.json`).body).account, undefined);
+  const terms = (token, agreement, account_token) =>
+    worker.fetch(Object.assign(new Request("https://x/v1/terms", { method: "POST", body: JSON.stringify({ terms: TERMS_VERSION, agreement, account_token }), headers: { authorization: `Bearer ${token}` } }), { cf: { country: "US" } }), env);
+  assert.equal((await terms(old.token, receipt(copy(4)), "token-of-alice-0000000000")).status, 200, "Alice has a member: not tied, still agreed");
+  assert.equal(JSON.parse(store.get(`testers/${old.tester}.json`).body).account, undefined);
+  // Bob's member agreeing from Alice's account is refused.
+  assert.equal((await terms(bob.token, receipt(copy(2)), "token-of-alice-0000000000")).status, 403);
+
+  // Banning: only with the trainer's write token; the member leaves and can't join again.
+  const ban = (body, token = "w".repeat(40)) =>
+    worker.fetch(new Request("https://x/v1/admin/ban", { method: "POST", body: JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), env);
+  store.set(`recordings/${alice.tester}/20261230-120000-paint/meta.json`, { body: "{}" });
+  assert.equal((await ban({ member: alice.tester, reason: "x" }, "r".repeat(40))).status, 404);
+  assert.equal((await ban({ member: alice.tester })).status, 400, "a reason is needed");
+  r = await ban({ member: alice.tester, reason: "forged recordings" });
+  assert.deepEqual(await r.json(), { banned: true, account: true });
+  assert.ok(!store.has(`testers/${alice.tester}.json`) && ![...store.keys()].some((k) => k.startsWith(`recordings/${alice.tester}/`)));
+  assert.ok(!store.has(`accounts/${aliceKey}.json`) && store.has(`banned/accounts/${aliceKey}.json`));
+  assert.equal((await join(receipt(copy(5)), "token-of-alice-0000000000")).status, 403, "the account");
+  assert.equal((await join(receipt(copy(2)))).status, 403, "the copy, on the legacy path");
+
+  // The legacy path makes at most LEGACY_JOINS_PER_DAY new members a day; accounts aren't held to it.
+  const day = new Date().toISOString().slice(0, 10);
+  store.set(`joins/legacy-${day}.json`, { body: JSON.stringify({ joins: LEGACY_JOINS_PER_DAY }) });
+  assert.equal((await join(receipt(copy(6)))).status, 429);
+  assert.equal((await join(receipt(copy(6)), "token-of-bob-00000000000000")).status, 200);
 }
 
 console.log("tester checks pass");

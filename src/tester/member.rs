@@ -61,7 +61,7 @@ pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     let res = agent(30)
         .post(url)
         .header("Authorization", format!("Bearer {token}"))
-        .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement }))
+        .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement, "account_token": account_token() }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
     answer(res).map_err(|(_, m)| anyhow!(m))?;
     with(true, |s| {
@@ -296,8 +296,16 @@ pub(super) fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::
     }
 }
 
-/// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs): the
-/// service requires it, uses each receipt once, and checks where the connection comes from.
+/// The Projord account's access token, sent when joining and agreeing: the service asks Projord's
+/// accounts service whose it is, and each account is one member. None when nobody is signed in:
+/// the field is then null, which the service takes as a copy that sends no account.
+fn account_token() -> Option<String> {
+    crate::account::access_token().ok().flatten()
+}
+
+/// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs) and the
+/// Projord account (account_token): the service requires the receipt, uses each receipt once,
+/// checks the account with Projord and where the connection comes from.
 pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     if let Some(why) = unsupported() {
         bail!("{why}");
@@ -310,6 +318,7 @@ pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
             "terms": TERMS_VERSION,
             "app_version": env!("CARGO_PKG_VERSION"),
             "agreement": agreement,
+            "account_token": account_token(),
         }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
     let body = answer(res).map_err(|(_, m)| anyhow!(m))?;
