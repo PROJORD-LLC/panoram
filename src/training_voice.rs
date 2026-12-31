@@ -339,7 +339,11 @@ fn fingerprint(text: &str) -> String {
 pub const RENEW: &str = "{name}, the Training Terms have changed. I'll save a recording of your answer as your agreement. If you agree to the new Training Terms, say \u{201c}I agree\u{201d}. If not, tell me, and I'll stop and delete everything you've sent.";
 pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
-pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
+pub const RENEW_LATER: &str = "Okay. I won't record until you agree, and I'll ask again next time Panoram starts.";
+
+/// Said when a member asks for something else while the new Training Terms wait: the question is
+/// answered first (owner, Dec 30, 2026), and waiting is an answer too.
+pub const RENEW_FIRST: &str = "Let's sort out the new Training Terms first. To keep helping, say \u{201c}I agree\u{201d}. If you want to wait, I'll pause recording and ask next time. If you'd rather stop, I'll delete what you've sent.";
 
 /// A no that only means "not yet" ("not now", "maybe later"): to the new terms, it doesn't
 /// delete anything.
@@ -632,7 +636,7 @@ mod tests {
         assert!(q.contains("how you use Terraria and your other apps?") && q.contains("Training Terms"));
         assert!(question(None).contains("how you use your apps?"));
         // Only the legal "I agree" is quoted, and no other answer is scripted.
-        for line in [QUESTION, JOINING, RENEW, RENEW_HINT] {
+        for line in [QUESTION, JOINING, RENEW, RENEW_HINT, RENEW_FIRST] {
             assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");
             assert!(!line.contains("say no"), "{line}");
         }

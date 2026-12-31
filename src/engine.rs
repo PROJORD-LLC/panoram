@@ -225,13 +225,13 @@ fn change_name(ui: &UiHandle, speak: &voice::Speak, name: String, part: crate::p
     });
 }
 
-/// Whether a Training Program member has new Training Terms to be asked about: asked once, by
-/// itself, when they change.
+/// Whether a Training Program member has new Training Terms to be asked about: once each launch
+/// until they answer yes or no ("not now" asks again next launch; owner, Dec 30, 2026).
 fn renewal_due() -> bool {
     crate::tester::unsupported().is_none()
         && crate::tester::joined()
         && !crate::tester::terms_current()
-        && !crate::profile::training_renew_asked()
+        && !OFFERED.load(Ordering::Relaxed)
 }
 
 /// Pano's hello when Panoram opens, new each time, once the intro has settled. The line is asked

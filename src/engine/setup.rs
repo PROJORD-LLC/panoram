@@ -34,8 +34,8 @@ pub(super) struct Listen<'a> {
     /// turns Pano off too (router.rs `is_turn_off_in_setup`). Questions asked while awake use the
     /// conversation's check, which needs Pano's name for those.
     pub setup: bool,
-    /// Words that stopped Pano by talking over it count. Off where Pano's voice is read whole
-    /// (an agreement, interrupt.rs `hold`), so its own "I agree" over it never counts.
+    /// Words that stopped Pano by talking over it come through, marked `over_pano`. Off for the
+    /// setup terms, so nothing said over that notice is taken.
     pub talked_over: bool,
     /// Sounds Whisper wasn't sure were words come through, marked doubtful (only the terms take
     /// them, and only to read the terms again).
@@ -168,13 +168,12 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
     };
     // One line at a time, each up while Pano says it (or for its reading time if nothing is
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
-    // answer only counts once the whole notice has been given. Talking over Pano doesn't stop it
-    // here: the notice is read whole, the question included.
+    // answer only counts once the whole notice has been given. Talking over Pano stops its voice
+    // (owner, Dec 30, 2026); the lines still go up, and what was said over it never counts.
     // Pano's voice starting or stopping, or Pano turned off, wakes these waits (voice::SPEECH).
     let speech = &crate::voice::SPEECH;
     let off = || !running.load(Ordering::Relaxed);
     let show_notice = |steps: Vec<String>| {
-        let _hold = crate::interrupt::hold();
         // In another language: the terms are agreed to in English (plan part I, until the legal
         // side has agreed each language's own "I agree"), and Pano says so in that language.
         if !crate::lang::is_english() {
@@ -851,9 +850,6 @@ pub(super) fn offer_training(
     } else {
         Notice::Offer
     };
-    if renewing {
-        crate::profile::set_training_renew_asked();
-    }
     // Not asked by itself again this launch; on a later one only if this goes unanswered.
     OFFERED.store(true, Ordering::Relaxed);
     let answered = || {
@@ -889,10 +885,9 @@ pub(super) fn offer_training(
         app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()
     ));
     let question = notice.for_app(app.as_deref());
-    // Read whole, like the terms at setup (interrupt.rs `hold`): talking over it doesn't stop the
-    // voice, and anything said over it isn't taken as the answer (Dec 21, 2026: the voice
-    // stopped at "I agree" while the answer still had to wait for the question's end).
-    let _hold = crate::interrupt::hold();
+    // Talking over it stops the voice (owner, Dec 30, 2026), and the notice stays up. What was
+    // said over it is heard, but never as the answer: a yes or no said over the question is asked
+    // for again once it's finished, so an interruption never agrees, declines or deletes.
     ui.notice(question.clone(), Tone::Normal, tv::LINKS);
     match lead_in {
         Some(l) => say(&format!("{l} {question}")),
@@ -902,12 +897,15 @@ pub(super) fn offer_training(
     let mut wait = AnswerWait::new();
     let mut hinted = false;
     // Asked while awake: the conversation's turn-off check, handed back to go to sleep there.
-    // Pano saying "I agree" in the question never counts.
-    let listen = Listen { rx, ui, running, setup: false, talked_over: false, doubtful: false };
+    // Pano saying "I agree" in the question never counts: only words that stopped it come
+    // through from over its voice.
+    let listen = Listen { rx, ui, running, setup: false, talked_over: true, doubtful: false };
     const LIMIT: Duration = Duration::from_secs(120);
     let heard = loop {
         let heard = match next_answer(&listen, Some(wait.left(LIMIT))) {
             Next::Heard(h) => h,
+            // A member's new terms wait for an answer, however long (owner, Dec 30, 2026).
+            Next::Idle if renewing => continue,
             // No answer two minutes after the question was said: left unanswered (it stays
             // off), and the notice comes down.
             Next::Idle if wait.over(LIMIT) => {
@@ -929,7 +927,19 @@ pub(super) fn offer_training(
         if base_command(ui, &heard.text, say) {
             continue;
         }
-        match tv::answer(&heard.text) {
+        let answer = tv::answer(&heard.text);
+        // A yes or no said over the question: asked for again, never taken.
+        if heard.over_pano && answer != Answer::Unclear {
+            ui.user(heard.text.clone());
+            ui.log("A yes or no said over the Training Program question: asked for again.");
+            hinted = true;
+            let hint = if renewing { tv::RENEW_HINT } else { tv::HINT };
+            ui.notice(hint, Tone::Normal, tv::LINKS);
+            say(hint);
+            wait = AnswerWait::new();
+            continue;
+        }
+        match answer {
             Answer::Yes => {
                 ui.user(heard.text.clone());
                 break heard;
@@ -942,7 +952,7 @@ pub(super) fn offer_training(
             }
             // "Not today", or a question: the small model on this computer. It never decides an
             // agreement: that's the exact phrase above, and never deletes anything either.
-            Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("decline") => {
+            Answer::Unclear if !heard.over_pano && crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("decline") => {
                 ui.user(heard.text.clone());
                 answered();
                 declined(true);
@@ -953,6 +963,14 @@ pub(super) fn offer_training(
                 hinted = true;
                 ui.notice(tv::ABOUT, Tone::Normal, tv::LINKS);
                 say(tv::ABOUT);
+                wait = AnswerWait::new();
+            }
+            // Something else while a member's new terms wait: they're answered first.
+            Answer::Unclear if renewing && (hinted || router::obvious_command(&heard.text).is_some()) => {
+                ui.user(heard.text.clone());
+                ui.log("Asked for something else: the new Training Terms are answered first.");
+                ui.notice(tv::RENEW_FIRST, Tone::Normal, tv::LINKS);
+                say(tv::RENEW_FIRST);
                 wait = AnswerWait::new();
             }
             // A plain command, or a second answer that isn't one: back to the usual handling, and
