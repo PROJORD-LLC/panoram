@@ -417,9 +417,9 @@ export function pageVersion(html) {
   return m ? Number(m[1]) : null;
 }
 
-/** Each terms version's own permanent page: the plain address plus this, with {version} replaced
- * (projord.com/panoram/training-terms/v5). The plain address shows the latest released version.
- * Panoram and projord.com use the same pattern. */
+/** Each version of a connector's terms has its own page: the plain address plus this, with
+ * {version} replaced (projord.com/connectors/ad-skipper/terms/v1). Panoram's own legal pages have
+ * one address each, showing the version in force. */
 export const VERSIONED_PAGE = "/v{version}";
 export const versionedUrl = (url, version) => url + VERSIONED_PAGE.replace("{version}", String(version));
 
@@ -436,10 +436,8 @@ async function pageShowing(url, version) {
 }
 
 /** The pages agreed to, kept once per version. Returns their fingerprints.
- * Each version's own page (versionedUrl) is read first, and kept if it shows that version.
- * Without one, the plain address is read: a Training Program Terms page is kept under a version
- * only if it shows that version (Panoram's terms and privacy pages show none, and are kept as
- * served). If an older version's page was never kept and the plain page has moved on, the record
+ * The page's one address is read: a Training Program Terms page is kept under a version only if it
+ * shows that version (the terms and privacy pages are kept as served). If an older version's page was never kept and the plain page has moved on, the record
  * is kept without it, marked page_archived: false with the version the page showed. If the plain
  * page shows an older version (or none), `version` isn't published yet: `unpublished` is set, and
  * the caller accepts the record only from an early copy (earlyCopy()). */
@@ -450,20 +448,17 @@ async function keepPages(env, version, training) {
     const key = `${VERSIONS}${name}-${version}.html`;
     let stored = await read(env, key);
     if (!stored) {
-      let text = await pageShowing(versionedUrl(url, version), version);
-      if (text == null) {
-        const res = await fetch(url, { cf: { cacheTtl: 0 } });
-        if (!res.ok) throw new Error(`couldn't read ${url}`);
-        text = await res.text();
-        if (training) {
-          const seen = pageVersion(text);
-          if (seen !== version) {
-            if (seen == null || seen < version) out.unpublished = true;
-            else console.error(`${url} shows version ${seen}, not ${version}: record kept without the page`);
-            out.page_archived = false;
-            out.page_version_seen = seen;
-            continue;
-          }
+      const res = await fetch(url, { cf: { cacheTtl: 0 } });
+      if (!res.ok) throw new Error(`couldn't read ${url}`);
+      const text = await res.text();
+      if (training) {
+        const seen = pageVersion(text);
+        if (seen !== version) {
+          if (seen == null || seen < version) out.unpublished = true;
+          else console.error(`${url} shows version ${seen}, not ${version}: record kept without the page`);
+          out.page_archived = false;
+          out.page_version_seen = seen;
+          continue;
         }
       }
       const page = text;

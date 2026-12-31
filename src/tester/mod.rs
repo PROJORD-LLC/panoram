@@ -88,8 +88,8 @@ macro_rules! training_terms_version {
 /// Bump when the tester terms change: testers who joined earlier are asked again. Raise it in
 /// `training_terms_version!` above.
 pub const TERMS_VERSION: u32 = training_terms_version!();
-/// This version's own page (see [`crate::config::legal_page`]).
-pub const TERMS_URL: &str = crate::config::legal_page!("training-terms", training_terms_version!());
+/// The Training Terms page, showing the version in force (see [`crate::config::legal_page`]).
+pub const TERMS_URL: &str = crate::config::legal_page!("training-terms");
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
 /// How a clip's video is encoded: at the same quality as the 160 kb/s H.264 it replaced, or better,

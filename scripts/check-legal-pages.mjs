@@ -2,9 +2,11 @@
 // Checks that the legal pages this code asks people to agree to are live on projord.com, before a
 // build is kept (release.yml runs it before each build's files are uploaded; it runs here too):
 //
-//   node scripts/check-legal-pages.mjs            each version's own page (/panoram/<page>/v<N>)
-//   node scripts/check-legal-pages.mjs --release  also the plain addresses, for a version tag
-//   ... --site http://127.0.0.1:8787              another copy of the site, such as a local one
+//   node scripts/check-legal-pages.mjs                         the pages on projord.com
+//   node scripts/check-legal-pages.mjs --site http://127.0.0.1:8787   another copy, such as a local one
+//
+// Each page has one address, showing the version in force, so a build that raises a version passes
+// once that version is made current in the projord repo, just before its release is tagged.
 //
 // The versions come from the code: terms_version! in src/config.rs (Terms of Use and Privacy
 // Policy) and training_terms_version! in src/tester/mod.rs (Training Terms), and the addresses from
@@ -18,7 +20,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const release = process.argv.includes("--release");
 const siteAt = process.argv.indexOf("--site");
 const site = siteAt > 0 ? process.argv[siteAt + 1]?.replace(/\/+$/, "") : null;
 
@@ -70,7 +71,7 @@ async function checkAt(name, url, version) {
     }
     await new Promise((r) => setTimeout(r, 2000 * attempt));
   }
-  if (!res.ok) return `${name} version ${version}: ${url} is missing (HTTP ${res.status}). Publish it on projord.com first.`;
+  if (!res.ok) return `${name} version ${version}: ${url} is missing (HTTP ${res.status}).`;
   const seen = pageVersion(await res.text());
   if (seen !== version) return `${name}: ${url} shows ${seen == null ? "no version" : `version ${seen}`}, not version ${version}.`;
   return null;
@@ -78,18 +79,17 @@ async function checkAt(name, url, version) {
 
 const checks = [];
 for (const [name, page, version] of pages) {
-  checks.push([name, `${base}${page}/v${version}`, version]);
-  if (release) checks.push([name, `${base}${page}`, version]);
+  checks.push([name, `${base}${page}`, version]);
 }
 const results = await Promise.all(checks.map(([n, u, v]) => check(n, u, v)));
 for (let i = 0; i < checks.length; i++) console.log(`${results[i] ? "missing" : "ok     "} ${checks[i][1]}`);
 const problems = results.filter(Boolean);
 if (problems.length) {
-  const msg = `This build asks people to agree to legal pages that aren't live on projord.com:\n${problems.map((p) => `  - ${p}`).join("\n")}\nBuild files aren't kept until they are (the projord repo: js/data/legal-versions.js says how to publish a version).`;
+  const msg = `This build asks people to agree to legal pages that aren't live on projord.com:\n${problems.map((p) => `  - ${p}`).join("\n")}\nBuild files aren't kept until they are (the projord repo: js/data/legal-versions.js says how to make a version current).`;
   console.error(msg);
   if (process.env.GITHUB_ACTIONS) console.log(`::error title=Legal pages not live::${problems.join(" ")}`);
   // exitCode, not exit(): Node on Windows can crash exiting with requests' handles still open.
   process.exitCode = 1;
 } else {
-  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}${release ? ", at their own and the plain addresses" : ""}.`);
+  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}.`);
 }

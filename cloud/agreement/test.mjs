@@ -548,10 +548,10 @@ console.log("ok");
     assert.equal(clockProblem({ kind: "training", terms_version: 10, said_at_ms: before }, tenv, Date.now()), "said before these terms were published");
     assert.equal(clockProblem({ kind: "training", terms_version: 4, said_at_ms: before }, tenv, Date.now()), null);
 
-    // Each version's own page (training-terms/v6) is read first; without one, the plain address.
+    // The Training Terms page has one address; a connector's versions have their own pages.
     const { versionedUrl, VERSIONED_PAGE } = await import("./src/index.js");
     assert.equal(VERSIONED_PAGE, "/v{version}");
-    assert.equal(versionedUrl("https://www.projord.com/panoram/training-terms", 6), "https://www.projord.com/panoram/training-terms/v6");
+    assert.equal(versionedUrl("https://www.projord.com/connectors/ad-skipper/terms", 1), "https://www.projord.com/connectors/ad-skipper/terms/v1");
     const site = new Map();
     const asked = [];
     globalThis.fetch = async (url) => {
@@ -561,23 +561,17 @@ console.log("ok");
     const T = "https://www.projord.com/panoram/training-terms";
     const t6 = { ...tenv, TRAINING_TERMS_VERSION: "6" };
     const send6 = (r) => worker.fetch(new Request("https://x/v1/agreement", { method: "POST", body: JSON.stringify(r) }), t6);
-    // No versioned page, plain page still on version 5: version 6 isn't published.
+    // The page still on version 5: version 6 isn't published.
     site.set(T, page(5));
     res = await send6(await joining(6, V3));
     assert.equal(res.status, 409);
-    assert.deepEqual(asked, [`${T}/v6`, T]);
-    // A versioned address that serves another version's page (a fallback page, say) doesn't count.
-    site.set(`${T}/v6`, page(5));
-    assert.equal((await send6(await joining(6, V3))).status, 409);
-    // The version 6 page at its own address: accepted for everyone and kept from there, even while
-    // the plain address still shows version 5.
-    site.set(`${T}/v6`, `${page(6)}<!-- versioned -->`);
-    asked.length = 0;
+    assert.deepEqual(asked, [T], "only the page's one address is read");
+    // The page on version 6: accepted for everyone and kept from there.
+    site.set(T, `${page(6)}<!-- current -->`);
     const v6 = await joining(6, V3);
     res = await send6(v6);
     assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
-    assert.deepEqual(asked, [`${T}/v6`], "the plain address isn't needed");
-    assert.equal(store.get("panoram/versions/tester-terms-6.html"), `${page(6)}<!-- versioned -->`);
+    assert.equal(store.get("panoram/versions/tester-terms-6.html"), `${page(6)}<!-- current -->`);
     assert.ok((await keptOf(v6)).tester_terms_sha256 && !("page_archived" in (await keptOf(v6))) && !("accepted_early" in (await keptOf(v6))));
     // A version 4 copy still joins under version 6's settings (here without its page, deleted above).
     assert.equal((await send6(await joining(4, V3))).status, 200);
