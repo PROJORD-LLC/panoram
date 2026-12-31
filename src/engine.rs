@@ -368,9 +368,19 @@ fn controller(
         };
         name_by_voice(&ui, &utt_rx, &say, &running);
     } else if let Some(g) = greeting {
-        // Just after agreeing to the terms: a friendly hand-off, said aloud like the notice was.
-        ui.message(g.clone());
-        let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+        // Just after agreeing to the terms: new Training Terms come first, then the friendly
+        // hand-off, said aloud like the notice was (owner, Dec 30, 2026: the hand-off ended on
+        // "What can I help with?" and the Training Terms followed it).
+        if renewal_due() && first.is_none() {
+            let say = |text: &str| {
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            };
+            first = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, false);
+        }
+        if first.is_none() {
+            ui.message(g.clone());
+            let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+        }
     } else if crate::greet::take_on_open() {
         if renewal_due() && first.is_none() {
             // Panoram just opened with new Training Terms to agree to: the question comes first,
