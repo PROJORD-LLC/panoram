@@ -26,11 +26,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool saves or executes a pre-configured file-processing job by validating the job name, locating the source file based on saved patterns, and applying the defined transformation steps.",
+  "behaviour_sha256": "650e9e0abcee5c5da8601828d811cddb1450997aebec7a2d3db85871dc8caff4",
+  "fact": "This tool saves a defined job configuration to a file or runs a saved job by locating and processing the most recent matching source file.",
   "fact_code_sha256": "69581c4cbb0221c400dccd41286b3fcf51ea4985590a6cd18ae40879f1cf03e7",
-  "fact_examples_sha256": "472d563541889d526cf534f48027b90978e2c37048904c30c5812649245168d3",
+  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "behaviour_sha256": "650e9e0abcee5c5da8601828d811cddb1450997aebec7a2d3db85871dc8caff4"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

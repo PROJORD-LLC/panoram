@@ -33,28 +33,24 @@
       "check-read_maths-0"
     ],
     "runs": 3,
-    "passed": 2,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-read_maths-0": [
-        "The maths reader finds numbers on your screen and turns them into equations you can use."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "What is the primary function of the maths reader tool?",
+        "question": "How does this tool extract mathematical expressions from a screen?",
         "said": [
           {
-            "right": false,
-            "answer": "The maths reader finds numbers on your screen and turns them into equations you can use."
+            "right": true,
+            "answer": "It either finds existing LaTeX text or uses an optical reader to turn an image crop into a readable string."
           },
           {
             "right": true,
-            "answer": "The maths reader extracts equations from your screen using text detection or image analysis, then runs algebraic commands like setting or stopping calculations."
+            "answer": "It looks for text written in LaTeX or uses an optical reader to turn an image crop into a readable string."
           },
           {
             "right": true,
-            "answer": "The maths reader tool finds equations on your screen to make them readable."
+            "answer": "I can pull math formulas from a picture on your screen either by finding existing text or by reading the image directly."
           }
         ]
       }
@@ -62,15 +58,15 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What is the primary function of the maths reader tool?",
+        "say": "How does this tool extract mathematical expressions from a screen?",
         "answer_has": [
-          "extract",
-          "mathematical expressions",
-          "LaTeX"
+          "LaTeX",
+          "region",
+          "optical reader"
         ]
       }
     ]
   },
-  "fact_use": false,
+  "fact_use": true,
   "behaviour_sha256": "bd993e0c5fb6f500f0e0134d065b6b2acb93156fcca264512879f2595f2d2940"
 }

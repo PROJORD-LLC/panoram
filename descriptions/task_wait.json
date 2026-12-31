@@ -19,60 +19,10 @@
   "score": null,
   "made": "2026-12-26",
   "behaviour_sha256": "d5f70546b38f2a1549f045734096a4c3c6333c315af247c871b48987e2ae7623",
-  "fact": "This tool monitors the state of a specific task ID and returns a message indicating whether the task has ended, released its resources, or was stopped.",
+  "fact": "This tool monitors a specific task to determine when it has completed, released its resources, or been forcefully stopped, reporting the current state of that task.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-task_wait-0"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "check-task_wait-0": [
-        "I'm not sure about that specific tool because I don't see any code block in your message. You can find details about my capabilities in the Panoram app.",
-        "I don't know what the last code block refers to, so I'm not sure. You might find that information in the app's settings or by checking the Projord website.",
-        "I'm not sure about that specific tool, but I can tell you that Pano generally monitors task status to tell you if something has finished, stopped, or been released."
-      ]
-    },
-    "answers": [
-      {
-        "question": "What does the tool described in the last code block monitor and report on?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure about that specific tool because I don't see any code block in your message. You can find details about my capabilities in the Panoram app."
-          },
-          {
-            "right": false,
-            "answer": "I don't know what the last code block refers to, so I'm not sure. You might find that information in the app's settings or by checking the Projord website."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure about that specific tool, but I can tell you that Pano generally monitors task status to tell you if something has finished, stopped, or been released."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What does the tool described in the last code block monitor and report on?",
-        "answer_has": [
-          "task state",
-          "ended",
-          "released resources"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "e5e5057caeb9f4db6f382cc8c5545c1035d97243c3b764f5bc5012424fcc688f"
 }

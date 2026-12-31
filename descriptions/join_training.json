@@ -27,5 +27,48 @@
   "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-join_training-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the training voice tool verify before proceeding?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I verify that you are eligible and that your environment is ready before starting the program."
+          },
+          {
+            "right": true,
+            "answer": "Before proceeding, the training voice tool checks if you are eligible and if the environment is ready."
+          },
+          {
+            "right": true,
+            "answer": "Before starting, the tool checks if you are eligible and if the environment is ready."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the training voice tool verify before proceeding?",
+        "answer_has": [
+          "eligibility",
+          "environment"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

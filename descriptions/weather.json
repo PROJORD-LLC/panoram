@@ -86,11 +86,11 @@
     "placeholder": false
   },
   "made": "2026-12-28",
-  "fact": "This tool retrieves current and forecasted weather data for a specific location, processes temperature units based on regional settings, and formats a detailed textual report including wind, precipitation, and daily outlooks.",
+  "behaviour_sha256": "0040aed4a6aad6d7ff31e4f0f2a9019290aab3c5a9cef3a8780bb50f1d8cd4f7",
+  "fact": "This tool retrieves current weather conditions and forecasts, formats the data with temperature and precipitation details, and updates the application's internal weather state.",
   "fact_code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
-  "fact_examples_sha256": "158a85cf22032ad4d32419b09bfb89c3da2c1e194a9e2c10893f75b9165a7f07",
-  "fact_instruction_sha256": "4854c4829bbf42a8fd996276c744cc87398f79f40814d5cd578217c533caffee",
+  "fact_examples_sha256": "96d653ff958b1d0213fe0217c6f51758a14bf9b4091619726d5a5571d339aa83",
   "fact_approved": false,
   "fact_rejected": false,
-  "behaviour_sha256": "0040aed4a6aad6d7ff31e4f0f2a9019290aab3c5a9cef3a8780bb50f1d8cd4f7"
+  "fact_instruction_sha256": "a1996d7549cfc24ffb5be09438cc817eeb0b0c6a60909070b7ec72941f678267"
 }

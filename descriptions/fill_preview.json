@@ -21,12 +21,13 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "The tool previews a data filling operation by simulating the application of a plan to a source file and mapping it to a destination, then reporting the row count, filtered results, and potential errors before requesting user confirmation.",
+  "behaviour_sha256": "62d0873512691dcac5bd8587d3508af55f3b75ecd7acc806eb6ce95e0ccb0a54",
+  "fact": "This tool simulates a data import operation by reading source tables, applying transformation rules, and generating a preview of the expected rows and headers before committing any changes.",
   "fact_code_sha256": "3b5bad3a68a6e92c5b5246ec1d43bc585aa8cbbfbb044184efd76699da42f249",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
-  "fact_approved": true,
+  "fact_examples_sha256": "162b7261a90e4e4f3f09521425bcdf23964ebc5cbc39136e00bfcb3be1c02482",
+  "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "e5e5057caeb9f4db6f382cc8c5545c1035d97243c3b764f5bc5012424fcc688f",
   "fact_score": {
     "judge": [
       "local",
@@ -41,19 +42,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "Can you show me what will happen if I run this data fill operation?",
+        "question": "What is the purpose of the tool that simulates a data import operation?",
         "said": [
           {
             "right": true,
-            "answer": "I can read a preview of the operation for you before you run it, but I cannot show you the specific results that will happen. To see a preview, just ask me to fill the file from another file and I wil"
+            "answer": "That tool reads your data, applies rules to it, and shows you what the result would look like before making any changes."
           },
           {
             "right": true,
-            "answer": "I can show you a preview of that data fill before it happens, but I cannot run the operation itself without your confirmation."
+            "answer": "That tool simulates a data import by reading your source tables and applying rules to show you what the new rows and headers would look like before any changes are actually saved."
           },
           {
             "right": true,
-            "answer": "I cannot show you exactly what will happen because I don't know which files or spreadsheets you are referring to. I can read and fill data for you after showing a preview, but I need you to tell me th"
+            "answer": "The tool simulates a data import operation by reading source tables and applying transformation rules to show you what the result will look like before it makes any actual changes."
           }
         ]
       }
@@ -61,16 +62,14 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Can you show me what will happen if I run this data fill operation?",
+        "say": "What is the purpose of the tool that simulates a data import operation?",
         "answer_has": [
-          "Preview",
-          "rows",
-          "confirm"
+          "preview",
+          "transformation rules",
+          "rows and headers"
         ]
       }
     ]
   },
-  "fact_use": true,
-  "fact_approved_on": "2026-12-25",
-  "behaviour_sha256": "62d0873512691dcac5bd8587d3508af55f3b75ecd7acc806eb6ce95e0ccb0a54"
+  "fact_use": true
 }

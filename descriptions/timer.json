@@ -83,12 +83,12 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "074d27deeb8029e2ef8e285d5122d34ebe5640f62954923999fedd3b4fa32344",
-  "fact": "This tool manages timer operations by accepting commands to start, pause, cancel, or snooze a countdown, while also providing information about remaining time or the current list of active timers.",
+  "fact": "This tool accepts commands to start, check remaining time, cancel, stop, or snooze a timer, returning the appropriate status or error message.",
   "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
-  "fact_examples_sha256": "9341c58d07bad933c584eba3f0bf39614c3c49bf66574d6d143b5040f77f93cf",
+  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_score": {
     "judge": [
       "local",
@@ -98,11 +98,13 @@
       "a-timer-reminder"
     ],
     "runs": 3,
-    "passed": 2,
+    "passed": 0,
     "out_of": 3,
     "failed": {
       "a-timer-reminder": [
-        "I can set an alarm to go off in a few minutes or repeat a simple task until you tell me to stop."
+        "I can set an alarm for a specific time to remind you, but I cannot create a recurring reminder that waits in the background.",
+        "I can set a timer for a few minutes that repeats a simple step, or I can schedule an alarm, but I cannot save a reminder to check later when I'm asleep.",
+        "I can set an alarm or timer to remind you, but I cannot schedule reminders for later dates without an AI service connected."
       ]
     },
     "answers": [
@@ -110,16 +112,16 @@
         "question": "Pano, can you remind me about something in a few minutes?",
         "said": [
           {
-            "right": true,
-            "answer": "I can set an alarm to remind you, but I don't support setting general reminders yet."
+            "right": false,
+            "answer": "I can set an alarm for a specific time to remind you, but I cannot create a recurring reminder that waits in the background."
           },
           {
             "right": false,
-            "answer": "I can set an alarm to go off in a few minutes or repeat a simple task until you tell me to stop."
+            "answer": "I can set a timer for a few minutes that repeats a simple step, or I can schedule an alarm, but I cannot save a reminder to check later when I'm asleep."
           },
           {
-            "right": true,
-            "answer": "Yes, I can set an alarm for you at a specific time, or I can repeat a simple step on a timer until you tell me to stop."
+            "right": false,
+            "answer": "I can set an alarm or timer to remind you, but I cannot schedule reminders for later dates without an AI service connected."
           }
         ]
       }

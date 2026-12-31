@@ -1,6 +1,6 @@
 {
   "tool": "task_stop",
-  "description": "This function stops a specific task by setting its internal cancellation flag to true and waking up the system to process the stop signal.",
+  "description": "This function stops a specific background task by setting its cancellation flag and waking the system to apply the change immediately.",
   "use": false,
   "sources": [
     {
@@ -15,15 +15,13 @@
   "code_sha256": "ceec04780bb80545418ad741332b29e2645328384d01e7ea1b61cf1554bccd65",
   "behaviour_sha256": "2e140b94b3daca926069669f969fcb7c6551e34a7e09baa064d0cd78c0056d7c",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "a36c8edf28c610690ee1a862446ead324f06b7fcb813019d6a4e481d6f043d0f",
+  "own_instruction_sha256": "9609ba41a17729637ae4dc9634dd0f7e3b085ed55e83aa06237adbb0977013ad",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-28",
-  "fact": "This tool halts the execution of a specific task by setting its cancellation flag and signaling the system to wake up.",
+  "made": "2026-12-30",
+  "fact": "This tool stops a specific background task by setting its cancellation flag and signaling the system to wake up.",
   "fact_code_sha256": "ceec04780bb80545418ad741332b29e2645328384d01e7ea1b61cf1554bccd65",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
-  "fact_approved": false,
-  "fact_rejected": false,
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
   "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
   "fact_score": {
     "judge": [
@@ -34,29 +32,24 @@
       "check-task_stop-0"
     ],
     "runs": 3,
-    "passed": 1,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-task_stop-0": [
-        "When you use the STOP_TOOL action, Pano immediately stops whatever task it's currently doing. It will also pause its voice output right where it is speaking.",
-        "When you use the STOP_TOOL action, Pano stops its current task and wakes up so it can listen to your next request."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "What happens when I use the STOP_TOOL action?",
+        "question": "How do I stop a background task?",
         "said": [
           {
-            "right": false,
-            "answer": "When you use the STOP_TOOL action, Pano immediately stops whatever task it's currently doing. It will also pause its voice output right where it is speaking."
+            "right": true,
+            "answer": "You can stop a background task by saying stop or pressing the Esc key."
           },
           {
             "right": true,
-            "answer": "That action stops what I'm doing and wakes me back up, but I don't know the exact name of it. You can just say stop to do the same thing."
+            "answer": "You can stop a background task by saying \"stop\" or pressing the Esc key."
           },
           {
-            "right": false,
-            "answer": "When you use the STOP_TOOL action, Pano stops its current task and wakes up so it can listen to your next request."
+            "right": true,
+            "answer": "You can say stop or press Esc to stop Pano immediately."
           }
         ]
       }
@@ -64,14 +57,15 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What happens when I use the STOP_TOOL action?",
+        "say": "How do I stop a background task?",
         "answer_has": [
-          "halts",
-          "cancellation flag",
-          "wake up"
+          "STOP_TOOL",
+          "cancellation flag"
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true,
+  "fact_approved": false,
+  "fact_rejected": false
 }

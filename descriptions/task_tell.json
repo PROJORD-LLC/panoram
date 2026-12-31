@@ -18,11 +18,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-27",
-  "fact": "The tool adds specific words to the queue of a designated task, ensuring the task can process them during its next execution step.",
+  "behaviour_sha256": "cf85c6c2fae4f7ee6b04d88917f84769367abbecfa4ed0615b2168232e30f0fc",
+  "fact": "This tool attaches specific text words to a designated task so they can be included in its next execution step.",
   "fact_code_sha256": "b70733c318dbd35a3c845d8b133e96cc8d946afdc4a65b70d07e0acb0f1d2850",
-  "fact_examples_sha256": "a56525d0d3e2a0c11cc7f9dde7bc31ba27ce8acbd24bd689a8fc4c3e5b751452",
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "758bb9c4216fce8d927e871e68dee87600ef6fb2683abecf232401ad53663ac8",
-  "behaviour_sha256": "cf85c6c2fae4f7ee6b04d88917f84769367abbecfa4ed0615b2168232e30f0fc"
+  "fact_instruction_sha256": "e5e5057caeb9f4db6f382cc8c5545c1035d97243c3b764f5bc5012424fcc688f"
 }

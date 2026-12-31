@@ -23,58 +23,10 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "31963952ff040a9657d6f9edddcc2b4f0f68ea7bd392c60f33d52ac2a72410c6",
-  "fact": "This tool searches specific user directories for files matching a text query and file extensions, then displays a formatted list of the results sorted by modification date.",
+  "fact": "This tool searches specified user directories for files matching a query and file extensions, then displays a formatted list of the top 15 results sorted by modification date.",
   "fact_code_sha256": "3110d9bb2173da3073ceebabc4f721a67853229faf47eef90732e02a1c4bf1dd",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-find_files-0"
-    ],
-    "runs": 3,
-    "passed": 2,
-    "out_of": 3,
-    "failed": {
-      "check-find_files-0": [
-        "I can search your Downloads folder for PDF files named 'budget', but I need the exact name you want to find. Please tell me the specific filename you are looking for."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you search for files containing 'budget' in my Downloads folder with a .pdf extension?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I can search your Downloads folder for PDF files with 'budget' in the name and show you the list, but I can't open them yet. Would you like me to find them now?"
-          },
-          {
-            "right": true,
-            "answer": "I can search your Downloads folder for PDF files with \"budget\" in the name and show you the results."
-          },
-          {
-            "right": false,
-            "answer": "I can search your Downloads folder for PDF files named 'budget', but I need the exact name you want to find. Please tell me the specific filename you are looking for."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Pano, can you search for files containing 'budget' in my Downloads folder with a .pdf extension?",
-        "answer_has": [
-          "find_files",
-          "query",
-          "extensions"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "e5e5057caeb9f4db6f382cc8c5545c1035d97243c3b764f5bc5012424fcc688f"
 }

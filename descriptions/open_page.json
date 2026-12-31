@@ -41,12 +41,12 @@
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
   "behaviour_sha256": "b7ad7de096b3056071a24af966ac0651d7e1d7d8ce20a4a554a2e7acad61b20a",
-  "fact": "This tool validates URLs, opens web pages in the browser if secure, and then captures and analyzes screen changes to provide visual feedback.",
+  "fact": "This tool attempts to open a provided web address, validates its format, and if successful, captures a screenshot of the resulting page to display the changes.",
   "fact_code_sha256": "c7e2fe95a68f05433d1ee10a6121f587a6298c96271df7dde138e2ed56bfcde4",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_score": {
     "judge": [
       "local",
@@ -62,8 +62,8 @@
     "out_of": 9,
     "failed": {
       "a-page-loading": [
-        "Yes, I wait for pages and downloads to finish before acting on them.",
-        "Yes, I wait until the page is fully loaded before I click or type on it.",
+        "Yes, I wait for pages and downloads to finish before I report that they are ready.",
+        "Yes, I wait for pages and downloads to finish before moving on.",
         "Yes, I wait for pages and downloads to finish before moving on."
       ]
     },
@@ -73,15 +73,15 @@
         "said": [
           {
             "right": true,
-            "answer": "I can open a website for you, but first I need to know the URL. Tell me the address you'd like to visit."
+            "answer": "I can open that website for you, but you haven't told me which one yet. Just say the name of the site or its web address."
           },
           {
             "right": true,
-            "answer": "Yes, I can open a website for you if you tell me the name or address. Just say the name of the site or its URL, and I'll open it right away in your browser."
+            "answer": "I can open a website for you, but please tell me the address you want."
           },
           {
             "right": true,
-            "answer": "I can open a secure website for you, but first I need to know which one. Please tell me the name or address of the site you want to visit."
+            "answer": "I can open a website for you, but you need to tell me the address."
           }
         ]
       },
@@ -90,15 +90,15 @@
         "said": [
           {
             "right": true,
-            "answer": "Yes, I can open the pages I found for you."
+            "answer": "Yes, I can open the pages I find for you. Just ask me to look something up, and I'll open the result."
           },
           {
             "right": true,
-            "answer": "Yes, I can open the web page for you right away."
+            "answer": "Yes, I can open the web page I found for you."
           },
           {
             "right": true,
-            "answer": "Yes, I can open the web pages I found for you right away."
+            "answer": "Yes, I can open the web page I found for you. I just need to wait for the search to finish and then ask you what you'd like me to look up."
           }
         ]
       },
@@ -107,11 +107,11 @@
         "said": [
           {
             "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before acting on them."
+            "answer": "Yes, I wait for pages and downloads to finish before I report that they are ready."
           },
           {
             "right": false,
-            "answer": "Yes, I wait until the page is fully loaded before I click or type on it."
+            "answer": "Yes, I wait for pages and downloads to finish before moving on."
           },
           {
             "right": false,

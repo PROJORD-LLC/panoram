@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This code enables automatic gameplay by launching a game model, checking for availability, and capturing the screen after play, or it triggers a download if the model is missing.",
+  "description": "This tool attempts to automatically play a game by checking if the required software is installed and permitted, then executing it with optional time limits or instructions before capturing the screen.",
   "use": false,
   "sources": [
     {
@@ -28,25 +28,21 @@
       "start": "fn capture("
     },
     {
-      "file": "src/skill.rs",
-      "start": "fn for_front("
-    },
-    {
-      "file": "src/updates.rs",
-      "start": "fn want_game("
+      "file": "src/agent.rs",
+      "start": "fn words("
     }
   ],
-  "code_sha256": "bb12dc22b4ba120eaa116e49e2e5c54dd7808d899713ca51df3baf338a176924",
-  "behaviour_sha256": "d4c957f09d6cd82e37bb9ccbb4fb2a3d2e3d9f858d5f5a5b36ff02805e7853d0",
+  "code_sha256": "4087383e44c007be4adc7befd4be1e177b8bf3576c8309a8aa126b181e31292d",
+  "behaviour_sha256": "651ad5c594d6be89c97ec72e731d7588c167e3df9876314640556b15f21d751b",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "cb747ea0bd12299b09da9d02b239def5140a353d8b05938b2c7fc193586a87f0",
+  "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-29",
-  "fact": "This tool initiates automated gameplay by launching a learned model to interact with the active window, optionally running for a set duration or until manually stopped, and captures the resulting screen state for feedback.",
-  "fact_code_sha256": "bb12dc22b4ba120eaa116e49e2e5c54dd7808d899713ca51df3baf338a176924",
-  "fact_examples_sha256": "9341c58d07bad933c584eba3f0bf39614c3c49bf66574d6d143b5040f77f93cf",
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "made": "2026-12-30",
+  "fact": "This tool automatically launches a game, monitors its progress until completion or a time limit, captures the final screen image, and displays the result to the user.",
+  "fact_code_sha256": "4087383e44c007be4adc7befd4be1e177b8bf3576c8309a8aa126b181e31292d",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

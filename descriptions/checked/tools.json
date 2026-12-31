@@ -1,15 +1,19 @@
 {
   "alarm": "80c780ac0de56f34",
-  "calculate": "baa6db8fa7d73de4",
+  "calculate": "7e819fd6cd0c1849",
   "connector_disconnect": "3d27e817d866268b",
   "fill_preview": "58c4a9f8a7df4ece",
-  "flight_status": "138e7e8eb3cce9a1",
+  "flight_status": "57569cb3db6d8fa4",
   "installed_list": "f28bac21f75c5c59",
   "installed_remove": "7c7b848f60d656fb",
   "interrupt_allow": "b03b1c7daf772ecd",
+  "join_training": "d080a7fa2e48b491",
   "keep_going": "bf654875adb33e4e",
   "look_up": "cffd7073759c336a",
   "play_sound": "f0b44260697cdb1c",
   "projord_account": "5482bf9b8c5734b1",
-  "remember": "95089dd53ffc1203"
+  "read_file": "5cf5a06b9e555818",
+  "read_maths": "10f8e4ed685454c6",
+  "remember": "95089dd53ffc1203",
+  "task_stop": "641c8194c4e3fc92"
 }

@@ -70,10 +70,10 @@
   },
   "made": "2026-12-23",
   "behaviour_sha256": "aa2b4946c2450231696882253c7c4b08a63ca7d1f110af96586b9c4fda47c646",
-  "fact": "This tool identifies read-like commands to establish a service connection, automatically updates the interface icon, and generates a unique connection key for the specified service.",
+  "fact": "This tool connects to a specified service by generating a unique key and updating the interface to display the relevant connection icon.",
   "fact_code_sha256": "a935787b53ac2f2a9e2ddd34644d4859a26e234d5533574076c8dd46ea60b065",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "162b7261a90e4e4f3f09521425bcdf23964ebc5cbc39136e00bfcb3be1c02482",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "a5a58e7237c033c7ab05ace4131da77df29bef5c6ce640a4f8490e4a5a3eb380"
 }

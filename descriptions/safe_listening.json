@@ -53,12 +53,12 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "e3150f8e07da820757d6f03f73e93bed2ce9519b20b57e502f49e3a490d3143a",
-  "fact": "This tool enables or disables a safety monitoring feature that checks user input to prevent harmful content, providing immediate feedback on the current status.",
+  "fact": "It enables or disables a safety feature and confirms the new status to the user.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_score": {
     "judge": [
       "local",
@@ -72,9 +72,9 @@
     "out_of": 3,
     "failed": {
       "a-safe-listening": [
-        "I can lower the volume of music or videos automatically when I hear you talking. I can't block all loud noises from the computer, but I can adjust what's playing for you.",
-        "I can turn down music and video sounds when people talk, but I can't permanently lower all volume to protect your ears.",
-        "I can turn the music or video down when you speak, but I can't stop all loud noises on your computer."
+        "I can lower the volume smoothly when someone is talking nearby, but I cannot permanently stop loud sounds or protect your hearing. You might want to check with a doctor about hearing protection.",
+        "I can turn down the volume smoothly when people start talking, but I don't have a specific mode to block really loud noises.",
+        "I can turn down music or other sounds while you talk, but I can't automatically block or lower every loud noise on your computer."
       ]
     },
     "answers": [
@@ -83,15 +83,15 @@
         "said": [
           {
             "right": false,
-            "answer": "I can lower the volume of music or videos automatically when I hear you talking. I can't block all loud noises from the computer, but I can adjust what's playing for you."
+            "answer": "I can lower the volume smoothly when someone is talking nearby, but I cannot permanently stop loud sounds or protect your hearing. You might want to check with a doctor about hearing protection."
           },
           {
             "right": false,
-            "answer": "I can turn down music and video sounds when people talk, but I can't permanently lower all volume to protect your ears."
+            "answer": "I can turn down the volume smoothly when people start talking, but I don't have a specific mode to block really loud noises."
           },
           {
             "right": false,
-            "answer": "I can turn the music or video down when you speak, but I can't stop all loud noises on your computer."
+            "answer": "I can turn down music or other sounds while you talk, but I can't automatically block or lower every loud noise on your computer."
           }
         ]
       }

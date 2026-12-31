@@ -43,9 +43,9 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "f18c7149cacb981d39bd3b993c04edf4cd738edee73d802720298b79ec691b96",
-  "fact": "The tool safely reads data from specified file paths, automatically detecting and protecting sensitive files like passwords or keys by prompting for confirmation, then extracts and displays the table headers, row count, and initial rows.",
+  "fact": "This tool securely reads file contents by detecting sensitive paths, displaying a preview of the data, and notifying the user upon successful access.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "d9827dbd13e417ccf5c1a8dfec05df6919cfbf62498a3a784e880bbdff3003c0",
+  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
@@ -63,19 +63,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "What is the purpose of the tool that safely reads data from specified file paths?",
+        "question": "How does the file reading tool work?",
         "said": [
           {
             "right": true,
-            "answer": "That tool reads files like spreadsheets to show you their structure and preview how data changes, asking for permission before opening sensitive files. It helps you see what your data looks like befor"
+            "answer": "I can read file contents for you by detecting sensitive paths and showing a preview, but I need you to ask me to read a specific file first."
           },
           {
             "right": true,
-            "answer": "This tool safely reads files like spreadsheets and tables, protecting sensitive data like passwords by asking for your permission first before showing you the results. It displays the file's structure"
+            "answer": "The tool searches your folders for files, shows you a preview of the content, and asks if you want to read it."
           },
           {
             "right": true,
-            "answer": "That tool safely reads files from specific locations on your computer while protecting sensitive items like passwords. It checks each file, warns you if it looks private, and then shows you a summary "
+            "answer": "The file reading tool searches your folders for specific files and then shows you a preview of their contents right here in the app. If it finds sensitive files, it notifies you before letting you loo"
           }
         ]
       }
@@ -83,14 +83,14 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What is the purpose of the tool that safely reads data from specified file paths?",
+        "say": "How does the file reading tool work?",
         "answer_has": [
-          "detects",
-          "protects",
-          "sensitive files"
+          "detecting sensitive paths",
+          "displaying a preview",
+          "notifying the user"
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true
 }

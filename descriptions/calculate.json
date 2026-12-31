@@ -1,28 +1,70 @@
 {
   "tool": "calculate",
-  "description": "This function executes algebraic tool commands like setting values or checking status, returning the result or a clear error message if the requested action is unknown.",
-  "use": false,
+  "description": "This function executes a mathematical calculation when requested, displays the result with an optional visual formula, and logs the action as a completed tool operation.",
+  "use": true,
   "sources": [
     {
       "file": "src/agent.rs",
       "start": "crate::exact::algebra::tool::TOOL =>"
-    },
-    {
-      "file": "src/clock/tool.rs",
-      "start": "fn run("
     }
   ],
-  "code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
-  "behaviour_sha256": "fbb16809577d9fa6c7e2c34feed147ff4d29813f8232edeefac1684c9707f4c4",
+  "code_sha256": "c1863a606fcb0b5164cb93c924dda71f4f5e57f55fa2a5c91484806c566f675f",
+  "behaviour_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "cb747ea0bd12299b09da9d02b239def5140a353d8b05938b2c7fc193586a87f0",
+  "own_instruction_sha256": "9609ba41a17729637ae4dc9634dd0f7e3b085ed55e83aa06237adbb0977013ad",
   "model": "open-model-28c38ce3",
-  "score": null,
-  "made": "2026-12-29",
-  "fact": "This tool executes specific algebraic commands like setting, listing, or stopping calculations, returning the result or an error message.",
-  "fact_code_sha256": "5513a214a8943a8e3c728c1ecce644d97c00986f97763156ed88dd56e1a47ef3",
-  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
-  "fact_instruction_sha256": "45c778ccbd0cbfc6ca68db0a3919cff4bccc53a6e44a8e7a43030df7fb447588",
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "s-sum-heard-as-a-phone",
+      "s-one-plus-two"
+    ],
+    "runs": 3,
+    "out_of": 6,
+    "current": 0,
+    "versions": [
+      1
+    ],
+    "chosen": 0,
+    "failed": {
+      "current": {
+        "s-sum-heard-as-a-phone": [
+          "finished early: OnePlus 2 is the first smartphone released by OnePlus in 2013.",
+          "not a fitting action: look_up",
+          "finished early: OnePlus 2 was an Android smartphone released by OnePlus in 2014. It featured a 5-inch AMOLED display, Qualcomm Snapdragon 801 processor, and was known for its f"
+        ],
+        "s-one-plus-two": [
+          "finished early: 1 plus 2 is 3.",
+          "finished early: The result is 3.",
+          "finished early: The answer is 3."
+        ]
+      },
+      "version 1": {
+        "s-sum-heard-as-a-phone": [
+          "not a fitting action: look_up",
+          "not a fitting action: look_up",
+          "not a fitting action: look_up"
+        ],
+        "s-one-plus-two": [
+          "finished early: 1 + 2 is 3.",
+          "finished early: The answer is three."
+        ]
+      }
+    },
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": true
+  },
+  "made": "2026-12-30",
+  "fact": "It executes a mathematical calculation, displays the resulting formula if available, and returns the outcome or any error message encountered.",
+  "fact_code_sha256": "c1863a606fcb0b5164cb93c924dda71f4f5e57f55fa2a5c91484806c566f675f",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_approved": false,
+  "fact_rejected": false,
   "fact_score": {
     "judge": [
       "local",
@@ -37,19 +79,19 @@
     "failed": {},
     "answers": [
       {
-        "question": "What specific algebraic commands can Pano execute, and what happens if an unknown command is provided?",
+        "question": "What does the tool do when it executes a mathematical calculation?",
         "said": [
           {
             "right": true,
-            "answer": "I can handle a few algebraic commands, but I don't know exactly which specific ones are available. If you give me an unknown command, I will tell you I'm not sure what that is. For full details on my "
+            "answer": "When calculating, the tool shows the formula and the result."
           },
           {
             "right": true,
-            "answer": "Pano can set, list, or stop you with a command. If you give an unknown one, it cannot execute that action."
+            "answer": "It calculates the answer, shows the formula if it has one, and tells you the result. If there is an error, it lets you know."
           },
           {
             "right": true,
-            "answer": "I can execute commands to set, list, or stop algebraic calculations, but if you give an unknown command, it will return an error message."
+            "answer": "When calculating math, the tool shows the formula and the result. If it finds the numbers on your screen, it can read them too."
           }
         ]
       }
@@ -57,16 +99,14 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What specific algebraic commands can Pano execute, and what happens if an unknown command is provided?",
+        "say": "What does the tool do when it executes a mathematical calculation?",
         "answer_has": [
-          "set",
-          "list",
-          "stop"
+          "displays",
+          "formula",
+          "outcome"
         ]
       }
     ]
   },
-  "fact_use": true,
-  "fact_approved": false,
-  "fact_rejected": false
+  "fact_use": true
 }

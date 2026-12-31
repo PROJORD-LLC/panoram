@@ -18,11 +18,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool configures a repeating task sequence by validating user-defined actions and timing intervals, ensuring only supported operations like typing or clicking are included in the loop.",
+  "behaviour_sha256": "3558cd26fabf862cacff3940c83d3b077706072fa1a198eae68ca00ffe35b186",
+  "fact": "This tool configures the system to replay a sequence of specific actions like typing or clicking at regular intervals after a reply is received.",
   "fact_code_sha256": "c2753e38b63593b6b4d142313dcf62e4ea6eaa47e3f3ee442e33273b41a43785",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "96d653ff958b1d0213fe0217c6f51758a14bf9b4091619726d5a5571d339aa83",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "behaviour_sha256": "3558cd26fabf862cacff3940c83d3b077706072fa1a198eae68ca00ffe35b186"
+  "fact_instruction_sha256": "a1996d7549cfc24ffb5be09438cc817eeb0b0c6a60909070b7ec72941f678267"
 }

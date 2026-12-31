@@ -1,31 +1,36 @@
 {
   "tool": "run_job",
-  "description": "This tool executes a saved job by locating the job definition, resolving its source file, updating the job's last source record, and returning the preview outcome.",
+  "description": "This code handles Excel job actions by identifying the target file name, updating the user interface icon to show a connection status, and preparing the system for data transfer tasks.",
   "use": false,
   "sources": [
     {
-      "file": "src/sheets.rs",
+      "file": "src/agent.rs",
       "start": "\"run_job\" =>"
     },
     {
-      "file": "src/sheets.rs",
-      "start": "fn run_job("
+      "file": "src/agent.rs",
+      "start": "fn sheet_name("
     },
     {
-      "file": "src/sheets.rs",
-      "start": "fn file_name("
+      "file": "src/lanes.rs",
+      "start": "fn set_icon("
+    },
+    {
+      "file": "src/icons.rs",
+      "start": "fn connection_key("
     }
   ],
-  "code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
-  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
-  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "code_sha256": "1b6ffad199e36bdc2e8c8c0d15705e59c543500e9012f2bf2f46c2c73de630e4",
+  "behaviour_sha256": "1ca901ceb4efdf128c52500e0392416f9ac82edb7baf61e5eb8789637922f5a3",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
+  "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-23",
-  "fact": "This tool executes a saved job by locating its definition, matching it with the latest relevant source file, and running the associated preview.",
-  "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
-  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
+  "made": "2026-12-30",
+  "fact": "This tool extracts the file name from a workbook path to create an Excel task identifier and updates the interface icon to show a connection key.",
+  "fact_code_sha256": "1b6ffad199e36bdc2e8c8c0d15705e59c543500e9012f2bf2f46c2c73de630e4",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9"
+  "fact_rejected": false
 }
