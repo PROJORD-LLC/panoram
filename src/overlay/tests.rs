@@ -713,10 +713,9 @@ fn the_terms_notice_waits_and_its_links_work() {
     assert_eq!(bar.next_deadline(), None);
     // A small screen, not a wall of text.
     assert!(c.block.h as f32 <= LINE * 4.0, "the question should stay short");
-    // All four links are marked: "Terms of Use", "Privacy Policy", "Projord's Terms of Use" and
-    // "Projord's Privacy Policy".
+    // Both links are marked: "Terms of Use" and "Privacy Policy".
     let marked = c.block.link.iter().filter(|&&l| l > 0).count();
-    assert_eq!(marked, 3 + 2 + 4 + 3, "each link marked where it's named");
+    assert_eq!(marked, 3 + 2, "each link marked where it's named");
     // Still up a minute later, and while you answer.
     run(&mut bar, 60.0, QUIET, false, &notice);
     run(&mut bar, 1.0, TALK, false, &notice);

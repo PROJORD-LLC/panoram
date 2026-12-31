@@ -265,7 +265,7 @@ pub fn delete_last() -> String {
 /// Raised when what the question says changes (its fingerprint goes on TRAINING_NOTICES in the
 /// agreement service whenever its words change). The offer, joining and renewal notices change
 /// together, so they share one version.
-pub const NOTICE_VERSION: u32 = 6;
+pub const NOTICE_VERSION: u32 = 7;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL)];
 
@@ -277,11 +277,11 @@ const APP: &str = "{app}";
 /// copy sends the same notice. Like the terms' notice (agreement.rs `steps`), it says what joining
 /// means in a few words, who may join, that the answer is recorded, and how to answer; the linked
 /// Training Terms say the rest (owner, Dec 24, 2026).
-pub const QUESTION: &str = "{name}, want to help train me by letting me record how you use {app} and your other apps? You need to be 18 or older and agree to the Training Terms. Your answer is recorded as proof. If you do, say \u{201c}I agree\u{201d}. If not, just tell me.";
+pub const QUESTION: &str = "{name}, want to help train me by letting me record how you use {app} and your other apps? You need to be 18 or older and agree to the Training Terms. I'll save a recording of your answer as your agreement. If you do, say \u{201c}I agree\u{201d}. If not, just tell me.";
 
 /// The same notice for someone who just asked to join: they've said they want to, so it isn't
 /// asked as a question (owner, Dec 23, 2026). The same 18+, link, recording and "I agree".
-pub const JOINING: &str = "Great, {name}. I'll learn by recording how you use {app} and your other apps. You need to be 18 or older and agree to the Training Terms. Your answer is recorded as proof. If you do, say \u{201c}I agree\u{201d}.";
+pub const JOINING: &str = "Great, {name}. I'll learn by recording how you use {app} and your other apps. You need to be 18 or older and agree to the Training Terms. I'll save a recording of your answer as your agreement. If you do, say \u{201c}I agree\u{201d}.";
 
 /// Which notice was shown and said: the record keeps that one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -336,7 +336,7 @@ fn fingerprint(text: &str) -> String {
 /// Asked once to a member when the Training Terms change (tester::TERMS_VERSION rose since they
 /// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
 /// stops training and deletes what they sent. The agreement service checks its fingerprint too.
-pub const RENEW: &str = "{name}, the Training Terms have changed. Your answer is recorded as proof. If you agree to the new Training Terms, say \u{201c}I agree\u{201d}. If not, tell me, and I'll stop and delete everything you've sent.";
+pub const RENEW: &str = "{name}, the Training Terms have changed. I'll save a recording of your answer as your agreement. If you agree to the new Training Terms, say \u{201c}I agree\u{201d}. If not, tell me, and I'll stop and delete everything you've sent.";
 pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
 pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
@@ -576,10 +576,10 @@ mod tests {
         let j = Notice::Joining.for_app(Some("Visual Studio Code"));
         assert!(j.contains("recording how you use Visual Studio Code and your other apps") && !j.contains('?'), "{j}");
         assert!(Notice::Joining.for_app(None).contains("recording how you use your apps."));
-        for must in ["record", "18 or older", "Training Terms", "recorded as proof", "\u{201c}I agree\u{201d}"] {
+        for must in ["record", "18 or older", "Training Terms", "recording of your answer", "\u{201c}I agree\u{201d}"] {
             assert!(QUESTION.contains(must) && JOINING.contains(must), "{must}");
         }
-        for must in ["Training Terms have changed", "recorded as proof", "\u{201c}I agree\u{201d}", "delete everything you've sent"] {
+        for must in ["Training Terms have changed", "recording of your answer", "\u{201c}I agree\u{201d}", "delete everything you've sent"] {
             assert!(RENEW.contains(must), "{must}");
         }
         assert!(!JOINING.contains('\u{2014}') && !JOINING.contains('\u{2013}'), "no dashes");
