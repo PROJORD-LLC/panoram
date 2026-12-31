@@ -19,44 +19,85 @@
   "score": null,
   "made": "2026-12-26",
   "behaviour_sha256": "d5f70546b38f2a1549f045734096a4c3c6333c315af247c871b48987e2ae7623",
-  "fact": "This tool checks the status of a specific task by monitoring whether it has finished, been stopped, released its resources, or is still waiting in the system.",
+  "fact": "This tool monitors specific task lanes to confirm when a task completes, releases resources, or stops unexpectedly, while checking for cancellation signals.",
   "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
   "fact_score": {
     "judge": [
       "local",
       "open-model-28c38ce3"
     ],
     "tasks": [
-      "check-task_wait-0"
+      "check-task_wait-0",
+      "check-task_wait-1",
+      "check-task_wait-2"
     ],
     "runs": 3,
-    "passed": 1,
-    "out_of": 3,
+    "passed": 4,
+    "out_of": 9,
     "failed": {
       "check-task_wait-0": [
-        "Pano isn't sure about the specific return values for that function. Check the Projord website for more details.",
-        "I'm not sure about the specific states that function returns. You can check the project's code or visit projord.com/panoram for more details."
+        "I'm not sure about the three specific conditions this monitoring tool checks, and you should check projord.com/panoram for more details.",
+        "I'm not sure about the specific conditions it checks. The facts mention it monitors task lanes for completion, unexpected stops, and cancellation signals, but don't list exactly three specific conditi"
+      ],
+      "check-task_wait-1": [
+        "If the task ID isn't found, the tool simply does nothing because there is no task to stop.",
+        "I'm not sure about that specific scenario based on the available facts. For more details, please check projord.com/panoram.",
+        "I'm not sure exactly what happens if a task ID isn't found, and you'll need to check the code or visit projord.com/panoram for more details."
       ]
     },
     "answers": [
       {
-        "question": "What are the possible states returned by the `wait_for` function for a specific task?",
+        "question": "What are the three specific conditions this monitoring tool checks for in task lanes?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I am not sure about the specific conditions that monitoring tool checks for in task lanes. I can only tell you that it helps track when tasks complete, release resources, or stop unexpectedly. For ful"
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the three specific conditions this monitoring tool checks, and you should check projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the specific conditions it checks. The facts mention it monitors task lanes for completion, unexpected stops, and cancellation signals, but don't list exactly three specific conditi"
+          }
+        ]
+      },
+      {
+        "question": "Based on the code, what does the tool do if the task ID is not found in any lane?",
         "said": [
           {
             "right": false,
-            "answer": "Pano isn't sure about the specific return values for that function. Check the Projord website for more details."
+            "answer": "If the task ID isn't found, the tool simply does nothing because there is no task to stop."
           },
           {
             "right": false,
-            "answer": "I'm not sure about the specific states that function returns. You can check the project's code or visit projord.com/panoram for more details."
+            "answer": "I'm not sure about that specific scenario based on the available facts. For more details, please check projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly what happens if a task ID isn't found, and you'll need to check the code or visit projord.com/panoram for more details."
+          }
+        ]
+      },
+      {
+        "question": "How does the tool handle cancellation signals during the waiting loop?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool stops the task and releases its resources as soon as it receives a cancellation signal."
           },
           {
             "right": true,
-            "answer": "I'm not sure about that specific function, but the system tracks tasks as finished, stopped, released, or still waiting. You can find more details on the Projord website."
+            "answer": "When the tool checks the waiting loop, it looks for a cancellation signal to stop the task immediately and release resources."
+          },
+          {
+            "right": true,
+            "answer": "The tool checks for cancellation signals in its waiting loop and stops the task immediately if one is found, then wakes up the system. You can also stop Pano by saying stop or pressing the Escape key."
           }
         ]
       }
@@ -64,10 +105,26 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What are the possible states returned by the `wait_for` function for a specific task?",
+        "say": "What are the three specific conditions this monitoring tool checks for in task lanes?",
         "answer_has": [
-          "Ended",
-          "Freed",
+          "completes",
+          "releases resources",
+          "stops unexpectedly"
+        ]
+      },
+      {
+        "say": "Based on the code, what does the tool do if the task ID is not found in any lane?",
+        "answer_has": [
+          "NoSuchLane",
+          "missing",
+          "Err"
+        ]
+      },
+      {
+        "say": "How does the tool handle cancellation signals during the waiting loop?",
+        "answer_has": [
+          "cancel.load",
+          "AtomicBool",
           "Stopped"
         ]
       }

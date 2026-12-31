@@ -53,10 +53,49 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "e3150f8e07da820757d6f03f73e93bed2ce9519b20b57e502f49e3a490d3143a",
-  "fact": "This tool activates or deactivates a safety feature and provides immediate feedback confirming whether the protection is currently enabled or disabled.",
+  "fact": "This tool toggles a safety feature on or off by updating its internal state and returning a confirmation message indicating the new status.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can't block all loud sounds, but I can turn down music or video apps automatically when people start talking. If you want to try that, just ask me to pause and lower the volume when someone is speak",
+        "I can turn down music and video when I hear you talking, but I cannot block out loud noises from the room.",
+        "I can lower the volume when people are talking, but I can't stop all loud sounds. You might want to check your computer's sound settings or use headphones."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can't block all loud sounds, but I can turn down music or video apps automatically when people start talking. If you want to try that, just ask me to pause and lower the volume when someone is speak"
+          },
+          {
+            "right": false,
+            "answer": "I can turn down music and video when I hear you talking, but I cannot block out loud noises from the room."
+          },
+          {
+            "right": false,
+            "answer": "I can lower the volume when people are talking, but I can't stop all loud sounds. You might want to check your computer's sound settings or use headphones."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

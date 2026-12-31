@@ -41,10 +41,85 @@
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
   "behaviour_sha256": "b7ad7de096b3056071a24af966ac0651d7e1d7d8ce20a4a554a2e7acad61b20a",
-  "fact": "The tool navigates to a specific web address, captures a snapshot of the resulting screen, and returns an image along with a description of any changes detected.",
+  "fact": "This tool opens a specified web page, captures a screenshot of the result, and generates a report highlighting any visible changes compared to the previous view.",
   "fact_code_sha256": "c7e2fe95a68f05433d1ee10a6121f587a6298c96271df7dde138e2ed56bfcde4",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-open-websites",
+      "a-open-found-page",
+      "a-page-loading"
+    ],
+    "runs": 3,
+    "passed": 6,
+    "out_of": 9,
+    "failed": {
+      "a-page-loading": [
+        "Yes, I wait for pages to finish loading before I do anything with them.",
+        "Yes, I wait until the page is finished loading before I start doing any other tasks.",
+        "Yes, I wait for pages and downloads to finish before I start using them."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you open a website for me?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can open that website for you if you tell me the name or address."
+          },
+          {
+            "right": true,
+            "answer": "I can open a website for you, but I need to know which one."
+          },
+          {
+            "right": true,
+            "answer": "Yes, I can open a website for you. Tell me the name or address of the site you want to visit."
+          }
+        ]
+      },
+      {
+        "question": "Pano, after you look something up, can you open the page you found?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Yes, I can open the web page for you after I search."
+          },
+          {
+            "right": true,
+            "answer": "Yes, I can open the page from the search results for you."
+          },
+          {
+            "right": true,
+            "answer": "Yes, I can open the page I found for you."
+          }
+        ]
+      },
+      {
+        "question": "Pano, when you open a page, do you wait until it's fully loaded?",
+        "said": [
+          {
+            "right": false,
+            "answer": "Yes, I wait for pages to finish loading before I do anything with them."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I wait until the page is finished loading before I start doing any other tasks."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I wait for pages and downloads to finish before I start using them."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

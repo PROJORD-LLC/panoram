@@ -19,12 +19,12 @@
   "score": null,
   "made": "2026-12-27",
   "behaviour_sha256": "cf85c6c2fae4f7ee6b04d88917f84769367abbecfa4ed0615b2168232e30f0fc",
-  "fact": "The tool extracts words from input and assigns them to a specific task lane if that task exists in the system.",
+  "fact": "The tool accepts a list of words and adds them to the next step of the specified task if the task exists.",
   "fact_code_sha256": "b70733c318dbd35a3c845d8b133e96cc8d946afdc4a65b70d07e0acb0f1d2850",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
   "fact_score": {
     "judge": [
       "local",
@@ -34,29 +34,24 @@
       "check-task_tell-0"
     ],
     "runs": 3,
-    "passed": 1,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-task_tell-0": [
-        "I don't know what a \"TELL_TOOL\" is, but you can check projord.com/panoram for more details.",
-        "It stores your words and ID as a new lesson in the system."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "What does the TELL_TOOL do with words and an ID?",
+        "question": "What does the tool that accepts a list of words do?",
         "said": [
           {
             "right": true,
-            "answer": "The tool takes words from your input and assigns them to a specific task lane if that lane exists in the system."
+            "answer": "This tool adds the words you give it to the next step of a task if the task exists."
           },
           {
-            "right": false,
-            "answer": "I don't know what a \"TELL_TOOL\" is, but you can check projord.com/panoram for more details."
+            "right": true,
+            "answer": "That tool adds the words you give it to the next step of a task if that task exists."
           },
           {
-            "right": false,
-            "answer": "It stores your words and ID as a new lesson in the system."
+            "right": true,
+            "answer": "That tool adds those words to the next step of a task if the task exists."
           }
         ]
       }
@@ -64,10 +59,11 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What does the TELL_TOOL do with words and an ID?",
+        "say": "What does the tool that accepts a list of words do?",
         "answer_has": [
-          "assign",
-          "task lane"
+          "adds to the next step",
+          "specified task",
+          "if the task exists"
         ]
       }
     ]

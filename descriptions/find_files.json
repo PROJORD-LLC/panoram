@@ -23,10 +23,58 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "31963952ff040a9657d6f9edddcc2b4f0f68ea7bd392c60f33d52ac2a72410c6",
-  "fact": "The tool searches for files matching specific extensions and text queries across standard directories, displaying a summary of results including file size, modification date, and path.",
+  "fact": "This tool searches specific user directories for files matching a query and extensions, then displays a formatted list of the top fifteen results sorted by modification date.",
   "fact_code_sha256": "3110d9bb2173da3073ceebabc4f721a67853229faf47eef90732e02a1c4bf1dd",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-find_files-0"
+    ],
+    "runs": 3,
+    "passed": 2,
+    "out_of": 3,
+    "failed": {
+      "check-find_files-0": [
+        "Pano searches your folders for files matching your request and shows the top fifteen results sorted by their last modified date."
+      ]
+    },
+    "answers": [
+      {
+        "question": "How does the tool handle searching for files and displaying results?",
+        "said": [
+          {
+            "right": true,
+            "answer": "It searches your user directories for files that match your request and shows you a list of the top fifteen results, sorted by when they were last modified."
+          },
+          {
+            "right": false,
+            "answer": "Pano searches your folders for files matching your request and shows the top fifteen results sorted by their last modified date."
+          },
+          {
+            "right": true,
+            "answer": "It searches your directories for files matching your query, then shows the top fifteen results sorted by the most recent dates."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does the tool handle searching for files and displaying results?",
+        "answer_has": [
+          "directories",
+          "extensions",
+          "modification date"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

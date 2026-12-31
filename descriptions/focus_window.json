@@ -22,10 +22,53 @@
   "score": null,
   "made": "2026-12-23",
   "behaviour_sha256": "f3e34bbb22382ef52de75a5bbed4012dfa44b988b2761dfe2a95f8368f1ca8b6",
-  "fact": "The tool identifies and brings a specific application window to the foreground by validating its ID against known processes and ensuring it matches the requested application name.",
+  "fact": "This tool processes a command to bring a specific application window to the foreground by validating its ID and ensuring it matches the requested application name before focusing it.",
   "fact_code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-focus_window-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the tool that processes a command to bring a specific application window to the foreground do?",
+        "said": [
+          {
+            "right": true,
+            "answer": "That tool validates the window's ID and matches the name you gave, then brings that specific application to the front so it becomes active."
+          },
+          {
+            "right": true,
+            "answer": "This tool brings a specific window to the front by checking its ID and name first to make sure it is safe. It only does this after confirming the window matches what you asked for."
+          },
+          {
+            "right": true,
+            "answer": "This tool brings the specific window you asked for to the front of your screen after checking that it is safe and valid. It ensures the correct application is targeted before making the change."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the tool that processes a command to bring a specific application window to the foreground do?",
+        "answer_has": [
+          "validating its ID",
+          "focusing it"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
