@@ -295,8 +295,32 @@ pub fn one_shot(model: &str, system: &str, user: &str) -> Value {
     body
 }
 
-/// The text of a Chat Completions reply. Content is a string, or (some servers) a list of parts.
+/// The model's reasoning markers. A reply is never shown or said with them in it.
+pub const THINK_TAGS: [&str; 2] = ["<think>", "</think>"];
+
+/// A reply without the model's reasoning: what follows the last `</think>` (reasoning written
+/// without its opening tag ends there; owner's log, Dec 30, 2026, a second answer after one),
+/// with any other reasoning marker taken out.
+pub fn without_reasoning(text: &str) -> String {
+    let after = text.rfind(THINK_TAGS[1]).map_or(text, |i| &text[i + THINK_TAGS[1].len()..]);
+    let mut out = after.to_string();
+    for t in THINK_TAGS {
+        out = out.replace(t, "");
+    }
+    if out.len() == text.len() {
+        out
+    } else {
+        out.trim_start().to_string()
+    }
+}
+
+/// The text of a Chat Completions reply, without the model's reasoning. Content is a string, or
+/// (some servers) a list of parts.
 pub fn chat_text(v: &Value) -> String {
+    without_reasoning(&raw_chat_text(v))
+}
+
+fn raw_chat_text(v: &Value) -> String {
     let c = &v["choices"][0]["message"]["content"];
     match c {
         Value::String(s) => s.clone(),
@@ -323,6 +347,18 @@ pub fn extract_json_object(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's reply of Dec 30, 2026: an answer, "</think>", then the answer again. Only the
+    /// last is the reply, and no marker is left anywhere.
+    #[test]
+    fn reasoning_never_reaches_the_reply() {
+        assert_eq!(without_reasoning("First go.\n</think>\n\nThe answer."), "The answer.");
+        assert_eq!(without_reasoning("<think>hmm</think>Yes."), "Yes.");
+        assert_eq!(without_reasoning("Plain <think> text."), "Plain  text.");
+        assert_eq!(without_reasoning("  Untouched."), "  Untouched.");
+        let v = json!({ "choices": [{ "message": { "content": "a</think>b" } }] });
+        assert_eq!(chat_text(&v), "b");
+    }
 
     /// The owner's question that failed when the session changed mid-question (Dec 28, 2026):
     /// Projord's relay refused the sign-in once, and the request is sent again with a renewed one,

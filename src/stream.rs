@@ -192,6 +192,9 @@ pub fn run(
     Err(last)
 }
 
+/// The longest reasoning marker's length (llm::THINK_TAGS).
+const THINK_TAGS_MAX: usize = 8;
+
 /// How much of a continuation is held back before it's shown, to trim words it repeats.
 const HOLD: usize = 48;
 
@@ -257,16 +260,35 @@ pub struct Reader {
     calls: Vec<Value>,
     last: Value,
     finished: Option<Value>,
+    /// The end of the text so far that could be the start of a reasoning marker
+    /// (llm::THINK_TAGS), held back until the next piece says whether it is.
+    tail: String,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        Reader { started: false, text: String::new(), calls: Vec::new(), last: Value::Null, finished: None }
+        Reader { started: false, text: String::new(), calls: Vec::new(), last: Value::Null, finished: None, tail: String::new() }
     }
 
     /// The finished reply, once the stream said it's done.
     pub fn finished(&self) -> Option<&Value> {
         self.finished.as_ref()
+    }
+
+    /// A piece of the reply as it may be shown and said: never a reasoning marker, even one
+    /// split across pieces. The whole reply drops the reasoning before one (llm::chat_text).
+    fn shown(&mut self, t: &str) -> String {
+        let mut s = std::mem::take(&mut self.tail) + t;
+        for tag in crate::llm::THINK_TAGS {
+            s = s.replace(tag, "");
+        }
+        // Hold back an ending that a marker could start with ("<", "</th").
+        let keep = (1..s.len().min(THINK_TAGS_MAX) + 1)
+            .rev()
+            .find(|&n| s.is_char_boundary(s.len() - n) && crate::llm::THINK_TAGS.iter().any(|tag| tag.starts_with(&s[s.len() - n..])))
+            .unwrap_or(0);
+        self.tail = s.split_off(s.len() - keep);
+        s
     }
 
     /// One event.
@@ -288,7 +310,10 @@ impl Reader {
         let choice = &v["choices"][0];
         if let Some(t) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
             self.text.push_str(t);
-            out.push(Piece::Text(t.to_string()));
+            let shown = self.shown(t);
+            if !shown.is_empty() {
+                out.push(Piece::Text(shown));
+            }
         }
         // A tool call comes in pieces by index: its id and name first, its arguments a bit at a time.
         for d in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
@@ -314,6 +339,9 @@ impl Reader {
         }
         if let Some(m) = v["model"].as_str() {
             self.last["model"] = m.into();
+        }
+        if choice["finish_reason"].is_string() && !self.tail.is_empty() {
+            out.push(Piece::Text(std::mem::take(&mut self.tail)));
         }
         if choice["finish_reason"].is_string() || self.finished.is_some() {
             let reason = if choice["finish_reason"].is_string() { choice["finish_reason"].clone() } else { self.last["finish_reason"].clone() };
@@ -524,6 +552,18 @@ mod tests {
         })
         .unwrap();
         (text, r.finished().cloned(), failed)
+    }
+
+    /// A reasoning marker split across pieces is never shown, and words with "<" still are.
+    #[test]
+    fn reasoning_markers_never_stream() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"One.</th\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"content\":\"ink> Two < three.\"},\"finish_reason\":\"stop\"}]}\n\n";
+        let (text, done, _) = feed_all(sse);
+        assert_eq!(text, "One. Two < three.");
+        assert_eq!(crate::llm::chat_text(&done.unwrap()), "Two < three.");
+        let (text, _, _) = feed_all("data: {\"choices\":[{\"delta\":{\"content\":\"a <\"},\"finish_reason\":\"stop\"}]}\n\n");
+        assert_eq!(text, "a <", "a held ending comes out at the end");
     }
 
     #[test]
