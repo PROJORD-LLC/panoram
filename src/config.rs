@@ -103,7 +103,7 @@ pub(crate) use legal_page;
 /// [`TERMS_VERSION`] as a literal, so the page addresses can carry it.
 macro_rules! terms_version {
     () => {
-        6
+        7
     };
 }
 
