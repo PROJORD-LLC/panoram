@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool attempts to automatically play a game by checking if the required software is installed and permitted, then executing it with optional time limits or instructions before capturing the screen.",
+  "description": "This code enables an AI to automatically play a game by detecting the active window, checking for anti-cheat restrictions, and executing gameplay actions while capturing the screen.",
   "use": false,
   "sources": [
     {
@@ -42,7 +42,7 @@
   "fact": "This tool automatically launches a game, monitors its progress until completion or a time limit, captures the final screen image, and displays the result to the user.",
   "fact_code_sha256": "4087383e44c007be4adc7befd4be1e177b8bf3576c8309a8aa126b181e31292d",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
+  "fact_rejected": false
 }
