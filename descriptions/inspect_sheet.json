@@ -23,10 +23,10 @@
   "score": null,
   "made": "2026-12-25",
   "behaviour_sha256": "f3447959d387f03c24e7631ca3f90e81076ddf50495b78c5ae82f4ab529a8bd1",
-  "fact": "This tool inspects open Excel workbooks or specific files to display their structure, while also previewing data filling operations by simulating plan application and reporting row counts and potential errors before execution.",
+  "fact": "This tool inspects open spreadsheets to display their contents and previews planned data transformations by showing the first few rows before requesting user confirmation.",
   "fact_code_sha256": "cda42d79e8e690a1cc9bd5b1a4665d965d59802ab8b5c922736594bc7fcc5600",
-  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

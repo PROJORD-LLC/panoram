@@ -21,11 +21,11 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-23",
-  "fact": "This tool brings a specific application window to the foreground by verifying its existence, checking if it matches the requested app, and safely updating the system focus.",
+  "behaviour_sha256": "f3e34bbb22382ef52de75a5bbed4012dfa44b988b2761dfe2a95f8368f1ca8b6",
+  "fact": "This tool locates and brings a specific application window to the front using its unique identifier, while validating that the request matches the currently active application.",
   "fact_code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
-  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "behaviour_sha256": "f3e34bbb22382ef52de75a5bbed4012dfa44b988b2761dfe2a95f8368f1ca8b6"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

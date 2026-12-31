@@ -41,85 +41,10 @@
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
   "behaviour_sha256": "b7ad7de096b3056071a24af966ac0651d7e1d7d8ce20a4a554a2e7acad61b20a",
-  "fact": "This tool attempts to open a provided web address, validates its format, and if successful, captures a screenshot of the resulting page to display the changes.",
+  "fact": "This tool attempts to open a provided web address, captures a screenshot of the resulting page or the full screen if access is restricted, and returns a summary of any visual changes detected.",
   "fact_code_sha256": "c7e2fe95a68f05433d1ee10a6121f587a6298c96271df7dde138e2ed56bfcde4",
-  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "a-open-websites",
-      "a-open-found-page",
-      "a-page-loading"
-    ],
-    "runs": 3,
-    "passed": 6,
-    "out_of": 9,
-    "failed": {
-      "a-page-loading": [
-        "Yes, I wait for pages and downloads to finish before I report that they are ready.",
-        "Yes, I wait for pages and downloads to finish before moving on.",
-        "Yes, I wait for pages and downloads to finish before moving on."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you open a website for me?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I can open that website for you, but you haven't told me which one yet. Just say the name of the site or its web address."
-          },
-          {
-            "right": true,
-            "answer": "I can open a website for you, but please tell me the address you want."
-          },
-          {
-            "right": true,
-            "answer": "I can open a website for you, but you need to tell me the address."
-          }
-        ]
-      },
-      {
-        "question": "Pano, after you look something up, can you open the page you found?",
-        "said": [
-          {
-            "right": true,
-            "answer": "Yes, I can open the pages I find for you. Just ask me to look something up, and I'll open the result."
-          },
-          {
-            "right": true,
-            "answer": "Yes, I can open the web page I found for you."
-          },
-          {
-            "right": true,
-            "answer": "Yes, I can open the web page I found for you. I just need to wait for the search to finish and then ask you what you'd like me to look up."
-          }
-        ]
-      },
-      {
-        "question": "Pano, when you open a page, do you wait until it's fully loaded?",
-        "said": [
-          {
-            "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before I report that they are ready."
-          },
-          {
-            "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before moving on."
-          },
-          {
-            "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before moving on."
-          }
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

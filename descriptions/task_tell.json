@@ -19,10 +19,10 @@
   "score": null,
   "made": "2026-12-27",
   "behaviour_sha256": "cf85c6c2fae4f7ee6b04d88917f84769367abbecfa4ed0615b2168232e30f0fc",
-  "fact": "This tool attaches specific text words to a designated task so they can be included in its next execution step.",
+  "fact": "It assigns a specific set of words to a task lane for its next step if the task exists.",
   "fact_code_sha256": "b70733c318dbd35a3c845d8b133e96cc8d946afdc4a65b70d07e0acb0f1d2850",
-  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "e5e5057caeb9f4db6f382cc8c5545c1035d97243c3b764f5bc5012424fcc688f"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }
