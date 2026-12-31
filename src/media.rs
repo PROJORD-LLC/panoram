@@ -68,6 +68,65 @@ struct Shown {
 }
 
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
+/// The window playing what the player shows is in front (its app, and in a browser its tab): the
+/// person can see it there, so the bar leaves the player out until another window or tab is.
+static SOURCE_IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the window playing the player's sound is the one in front ([`front_changed`]).
+pub fn source_in_front() -> bool {
+    SOURCE_IN_FRONT.load(Ordering::Relaxed)
+}
+
+/// Another window came to the front or the one in front was retitled (a browser tab switched):
+/// looks again whether it's the one playing, away from the caller's thread.
+pub fn front_changed() {
+    // One look at a time; changes during it make one more look, of what's in front then.
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    static AGAIN: AtomicBool = AtomicBool::new(false);
+    AGAIN.store(true, Ordering::SeqCst);
+    if LOOKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("media-front".into()).spawn(|| {
+        while AGAIN.swap(false, Ordering::SeqCst) {
+            check_front();
+        }
+        LOOKING.store(false, Ordering::SeqCst);
+        // A change that came as it finished.
+        if AGAIN.load(Ordering::SeqCst) {
+            front_changed();
+        }
+    });
+    if spawned.is_err() {
+        LOOKING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn check_front() {
+    let shown = SHOWN.lock().ok().and_then(|s| s.as_ref().map(|s| (s.now.app.clone(), s.now.title.clone())));
+    let in_front = shown.is_some_and(|(app, title)| {
+        let (front_app, front_title) = crate::desktop::front_app_title();
+        plays_in(&app, &title, &front_app, &front_title)
+    });
+    if SOURCE_IN_FRONT.swap(in_front, Ordering::Relaxed) != in_front {
+        crate::overlay::wake();
+    }
+}
+
+/// Whether the sound `app` plays as `title` is in the window `front_app` shows as `front_title`:
+/// the same program, and in a browser, a tab whose title holds the sound's (a tab's title is the
+/// page's, which a site's player names after what it plays). A browser sound with no title can't
+/// be told apart from the browser's other tabs, so it isn't taken as in front.
+pub(crate) fn plays_in(app: &str, title: &str, front_app: &str, front_title: &str) -> bool {
+    if front_app.trim().is_empty() || app_name(app) != app_name(front_app) {
+        return false;
+    }
+    if !crate::stop_signs::is_browser(&front_app.trim().to_lowercase()) {
+        return true;
+    }
+    let title = title.trim().to_lowercase();
+    !title.is_empty() && front_title.to_lowercase().contains(&title)
+}
 static VERSION: AtomicU64 = AtomicU64::new(1);
 static WATCHING: AtomicBool = AtomicBool::new(false);
 /// A paused player closes itself after this.
@@ -169,6 +228,8 @@ pub fn show_when_anything_plays(running: Arc<AtomicBool>) {
 
 fn show(now: Now) {
     wake_duck();
+    // A new sound (not the same one read again) may be the one in the window in front.
+    let new_sound = SHOWN.lock().ok().is_none_or(|s| s.as_ref().is_none_or(|s| s.now.app != now.app || s.now.title != now.title));
     if let Ok(mut s) = SHOWN.lock() {
         let paused_since = match s.as_ref() {
             _ if now.playing => None,
@@ -183,6 +244,9 @@ fn show(now: Now) {
             }
         }
         *s = Some(Shown { now, version: VERSION.fetch_add(1, Ordering::Relaxed), paused_since });
+    }
+    if new_sound {
+        front_changed();
     }
     crate::overlay::wake();
     watch();
@@ -1047,6 +1111,18 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The player is left out only while the window playing it is in front: the same app, and in
+    /// a browser, the tab playing it.
+    #[test]
+    fn the_player_hides_while_its_window_is_in_front() {
+        assert!(plays_in("Spotify.exe", "Pyramids", "Spotify", "Frank Ocean - Pyramids"));
+        assert!(!plays_in("Spotify.exe", "Pyramids", "Code", "main.rs - panoram"));
+        assert!(plays_in("chrome", "Frank Ocean - Pyramids", "chrome", "Frank Ocean - Pyramids - YouTube - Google Chrome"));
+        assert!(!plays_in("chrome", "Frank Ocean - Pyramids", "chrome", "Inbox - Gmail - Google Chrome"), "another tab");
+        assert!(!plays_in("chrome", "", "chrome", "Inbox - Gmail - Google Chrome"), "no title: can't tell the tab");
+        assert!(!plays_in("chrome", "Pyramids", "", ""), "nothing in front known");
+    }
 
     #[test]
     fn hears_asks_to_play() {

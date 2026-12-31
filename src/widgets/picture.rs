@@ -1,5 +1,6 @@
 //! A picture a widget shows: decoded once (PNG or JPEG, from a service, an app's cover or a clip),
-//! then fitted to the size it's drawn at, never cropped.
+//! then fitted to the size it's drawn at: whole ([`Picture::fit`]), or a cover's middle square
+//! ([`Picture::fill`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +45,24 @@ impl Picture {
         let mut res = agent.get(url).call().ok()?;
         let bytes = res.body_mut().with_config().limit(MAX_BYTES as u64).read_to_vec().ok()?;
         Picture::decode(&bytes)
+    }
+
+    /// Its middle square, scaled to `size` x `size`: a cover fills its square as music players
+    /// show it, where a 16:9 video thumbnail fitted whole is a strip that its rounded corners
+    /// make a pill (owner, Dec 31, 2026). Thumbnails that hold square art between bars lose
+    /// the bars.
+    pub fn fill(&self, size: usize) -> Fitted {
+        let side = self.w.min(self.h);
+        if self.w == self.h {
+            return self.fit(size);
+        }
+        let (x0, y0) = ((self.w - side) / 2, (self.h - side) / 2);
+        let mut rgba = Vec::with_capacity(side * side * 4);
+        for y in y0..y0 + side {
+            let o = (y * self.w + x0) * 4;
+            rgba.extend_from_slice(&self.rgba[o..o + side * 4]);
+        }
+        Picture { w: side, h: side, rgba }.fit(size)
     }
 
     /// Scaled to fit inside `size` x `size`, keeping its shape (never cropped), as premultiplied
@@ -99,5 +118,16 @@ mod tests {
         image::RgbaImage::from_pixel(3, 3, image::Rgba([10, 20, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let d = Picture::decode(&png).unwrap();
         assert_eq!((d.w, d.h, d.rgba[0]), (3, 3, 10));
+    }
+
+    /// A wide thumbnail fills the square with its middle: black bars on its sides are cut off.
+    #[test]
+    fn a_cover_fills_its_square() {
+        // 4 x 2: a black column, two white, a black column.
+        let px = |x: usize| if x == 0 || x == 3 { [0, 0, 0, 255] } else { [255, 255, 255, 255] };
+        let rgba = (0..2).flat_map(|_| (0..4).flat_map(px)).collect();
+        let f = Picture { w: 4, h: 2, rgba }.fill(2);
+        assert_eq!((f.w, f.h), (2, 2));
+        assert!(f.px.iter().all(|c| (c[0] - 255.0).abs() < 0.01), "{:?}", f.px);
     }
 }

@@ -204,6 +204,7 @@ fn run(voice: &VoiceMeter, captions: &Captions, closed: &AtomicBool) {
             taking = take;
         }
         if win.front_changed() {
+            crate::media::front_changed();
             raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
         }
 

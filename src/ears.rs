@@ -377,6 +377,9 @@ pub(crate) fn open_mic() -> Result<Mic> {
     })
     .map_err(|e| anyhow!(e))?;
     let heard = first_heard.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(false);
+    if heard {
+        crate::playback::share(&pb);
+    }
     Ok(Mic { rx, rate: crate::aec::OUT_RATE, playback: heard.then_some(pb), held })
 }
 

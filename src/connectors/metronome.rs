@@ -13,12 +13,13 @@
 //! Linux's "Monitor of …" input), so aec.rs takes them out of the microphone's sound like Pano's
 //! voice: Pano doesn't hear its own clicks as someone talking.
 //!
-//! **Reactive, later** (owner, Dec 23, 2026: "it can react to the environment"). Queued in
-//! docs/STATUS.md with "Hearing the computer's sound": the tempo and beats of what the computer is
-//! playing, worked out on this computer from playback.rs `subscribe()` (an onset envelope, then the
-//! tempo whose beat lines up with it best), so the metronome can match a song and stay on its beat
-//! by moving its `origin`. Nothing would go to any AI. Not built yet: tempo detection that holds up
-//! on real music (rubato, songs with few drums, tempo changes) is a project of its own.
+//! **Matching what's playing** (`metronome_match_playing`). The tempo of what the computer plays
+//! is worked out here from the speakers' recording (playback.rs, tempo.rs), from the last
+//! [`LISTEN`] of it (heard afresh when the metronome was clicking over it), and the metronome
+//! starts at it. Then it lines up with the beat: over the next [`ALIGN`] the song's beat and the
+//! clicks are both found in the same recording, so the sound card's and the recording's delays
+//! cancel, and the clicks move later by the difference. A song whose tempo changes is matched
+//! where it is when asked. Nothing is kept, and nothing goes to any AI but the tempo found.
 
 use super::mcp::Tool;
 use super::Out;
@@ -29,6 +30,7 @@ use crossbeam_channel::{Receiver, Sender};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub const ID: &str = "metronome";
 
@@ -109,6 +111,12 @@ impl Clock {
     pub fn set_per_bar(&mut self, per_bar: u32) {
         self.per_bar = per_bar;
         self.bar_from = self.beat;
+    }
+
+    /// The beats from the next one on, `frames` later (from 0 up to a beat, so none is lost).
+    pub fn shift(&mut self, frames: f64) {
+        self.origin = self.exact(self.beat) + frames.rem_euclid(self.period);
+        self.origin_beat = self.beat;
     }
 
     /// No more clicks.
@@ -195,6 +203,7 @@ impl Synth {
         match c {
             Cmd::Bpm(b) => self.clock.set_bpm(b),
             Cmd::PerBar(n) => self.clock.set_per_bar(n),
+            Cmd::Later(s) => self.clock.shift(s * self.clock.rate),
             Cmd::Stop => self.clock.stop(),
         }
     }
@@ -207,6 +216,8 @@ impl Synth {
 enum Cmd {
     Bpm(f64),
     PerBar(u32),
+    /// The beats this many seconds later (lining up with a song).
+    Later(f64),
     Stop,
 }
 
@@ -349,6 +360,72 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
     Ok(stream)
 }
 
+// ───────────────────────────── Matching what's playing ─────────────────────────────
+
+/// How much of the computer's sound the tempo is found from: a few bars at any tempo in range.
+const LISTEN: Duration = Duration::from_secs(10);
+/// How long the clicks and the song are heard together to line them up.
+const ALIGN: Duration = Duration::from_secs(5);
+/// The clicks' notes, found in the computer's sound.
+const NOTES: [f64; 2] = [TICK_HZ, ACCENT_HZ];
+
+/// Finds the tempo of what the computer is playing and starts the metronome at it (beats in a bar
+/// as asked, else as it was, else 4), then lines it up with the beat on a thread of its own.
+fn match_playing(per_bar: Option<u32>) -> Result<(f64, u32)> {
+    let pb = crate::playback::shared().ok_or_else(|| anyhow!("Panoram can't hear what this computer plays on these speakers, so it can't measure the tempo"))?;
+    let was = NOW.lock().ok().and_then(|n| n.as_ref().map(|p| p.per_bar));
+    // Its own clicks would be counted as the song's beat: heard afresh without them.
+    let clicked = stop();
+    let mut to = Instant::now();
+    let mut chunks = pb.chunks_between(to - LISTEN, to);
+    let heard: usize = chunks.iter().map(|(_, c)| c.len()).sum();
+    if clicked || (heard as f64) < LISTEN.as_secs_f64() * pb.rate() as f64 * 0.8 {
+        // A measurement's window, not a wait for something to happen.
+        std::thread::sleep(LISTEN);
+        to = Instant::now();
+        chunks = pb.chunks_between(to - LISTEN, to);
+    }
+    let sound = crate::tempo::signal(&chunks, pb.rate(), to - LISTEN, to);
+    if !crate::playback::audible(&sound.x) {
+        bail!("nothing is playing on this computer to match");
+    }
+    let onsets = crate::tempo::onsets(&sound, &[]);
+    let found = crate::tempo::tempo(&onsets)
+        .filter(|t| t.strength >= crate::tempo::MIN_STRENGTH)
+        .ok_or_else(|| anyhow!("what's playing has no steady beat to match"))?;
+    let bpm = found.bpm;
+    // Where the song's beat falls, from before any click, carried on at its tempo.
+    let song = crate::tempo::phase(&onsets, bpm, to).map(|(at, _)| at);
+    let per_bar = per_bar.or(was).unwrap_or(4);
+    start(bpm, per_bar, None)?;
+    let id = NOW.lock().ok().and_then(|n| n.as_ref().map(|p| p.id));
+    if let Some(song) = song {
+        let _ = std::thread::Builder::new().name("metronome-align".into()).spawn(move || align(&pb, bpm, (to, song), id));
+    }
+    Ok((bpm, per_bar))
+}
+
+/// Hears the clicks for [`ALIGN`] and moves them onto the song's beat, which falls `song` seconds
+/// (and whole beats) after `at`.
+fn align(pb: &crate::playback::Playback, bpm: f64, (at, song): (Instant, f64), id: Option<u64>) {
+    let from = Instant::now();
+    // A measurement's window, not a wait for something to happen.
+    std::thread::sleep(ALIGN);
+    let to = Instant::now();
+    let sound = crate::tempo::signal(&pb.chunks_between(from, to), pb.rate(), from, to);
+    let Some((clicks, _)) = crate::tempo::phase(&crate::tempo::tones(&sound, &NOTES), bpm, at) else {
+        crate::logs::append("metronome", "couldn't hear the clicks to line them up");
+        return;
+    };
+    let later = (song - clicks).rem_euclid(60.0 / bpm);
+    let Ok(n) = NOW.lock() else { return };
+    // Still the metronome this started, not one started or stopped since.
+    if let Some(p) = n.as_ref().filter(|p| Some(p.id) == id) {
+        let _ = p.tx.send(Cmd::Later(later));
+        crate::logs::append("metronome", &format!("lined up with the beat: {:.0} ms later", later * 1000.0));
+    }
+}
+
 // ───────────────────────────── As a connector ─────────────────────────────
 
 /// Until the open model's description is approved (projord-ai `training/describe`, kept in
@@ -372,6 +449,7 @@ pub fn tools() -> Vec<Tool> {
         }, "required": ["bpm"] })),
         t("metronome_change", json!({ "type": "object", "properties": { "bpm": bpm, "beats_per_bar": per_bar } })),
         t("metronome_stop", json!({ "type": "object", "properties": {} })),
+        t("metronome_match_playing", json!({ "type": "object", "properties": { "beats_per_bar": per_bar } })),
     ]
 }
 
@@ -446,6 +524,16 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle, _speak: &crate::voice::Spea
             ok(format!("From the next beat, the metronome plays at {}.", tempo_line(bpm, per_bar)))
         }
         "metronome_stop" => ok(if stop() { "The metronome stopped.".into() } else { "The metronome wasn't playing.".into() }),
+        "metronome_match_playing" => {
+            let per_bar = per_bar_of(args)?;
+            let (bpm, per_bar) = match_playing(per_bar)?;
+            ui.log(format!("Metronome matched what's playing: {}", tempo_line(bpm, per_bar)));
+            ok(format!(
+                "The metronome is playing at {}, the tempo of what this computer is playing now, measured from its sound. It lines up with the beat over the next {} seconds.",
+                tempo_line(bpm, per_bar),
+                ALIGN.as_secs()
+            ))
+        }
         _ => bail!("Reactive Metronome has no tool called {tool}"),
     }
 }
@@ -474,6 +562,22 @@ mod tests {
     /// The frames a clock clicks on over `frames`, with whether each is an accent.
     fn clicks(c: &mut Clock, frames: u64) -> Vec<(u64, bool)> {
         (0..frames).filter_map(|f| c.tick(f).map(|a| (f, a))).collect()
+    }
+
+    /// Lining up with a song moves the beats from the next one on, later only, by less than a beat.
+    #[test]
+    fn a_shift_moves_the_next_beats_later() {
+        let mut c = Clock::new(48_000, 120.0, 4, 0, None);
+        assert_eq!(clicks(&mut c, 24_001).len(), 2);
+        c.shift(6_000.0);
+        let got = clicks(&mut c, 24_000 * 4);
+        assert_eq!(got[0].0, 48_000 + 6_000);
+        assert_eq!(got[1].0, 72_000 + 6_000);
+        // A shift of more than a beat, or backwards, wraps into one beat later at most.
+        let mut c = Clock::new(48_000, 120.0, 4, 0, None);
+        c.tick(0);
+        c.shift(-6_000.0);
+        assert_eq!(c.frame_of(c.beat), 24_000 + 18_000);
     }
 
     #[test]
@@ -574,7 +678,7 @@ mod tests {
         assert_eq!(tempo_line(90.0, 4), "90 beats a minute, 4 beats a bar");
         assert_eq!(tempo_line(72.5, 1), "72.5 beats a minute, 1 beat a bar");
         let names: Vec<String> = tools().into_iter().map(|t| t.name).collect();
-        assert_eq!(names, ["metronome_start", "metronome_change", "metronome_stop"]);
+        assert_eq!(names, ["metronome_start", "metronome_change", "metronome_stop", "metronome_match_playing"]);
         assert!(change(Some(100.0), None).is_err(), "nothing playing to change");
     }
 }

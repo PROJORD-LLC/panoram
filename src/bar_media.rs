@@ -167,7 +167,10 @@ impl Media {
             changed = true;
         }
         self.checkout = checkout.then_some(Room { dpi });
-        match crate::media::shown() {
+        // Left out while the window or tab playing it is in front: it's on screen there already.
+        // Pano's own clip has no other window, so it always shows.
+        let shown = crate::media::shown().filter(|_| crate::clip::active() || !crate::media::source_in_front());
+        match shown {
             Some((now, v)) if v != self.player_version => {
                 self.player_version = v;
                 self.player = Some(Player::new(now, dpi, max_w, self.player.take()));

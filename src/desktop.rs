@@ -50,20 +50,30 @@ pub fn open_windows() -> String {
 
 /// The window in front as `app — title`, for the log. Empty if it can't be told.
 pub fn front_window() -> String {
-    let Ok(all) = xcap::Window::all() else { return String::new() };
+    let (app, title) = front_app_title();
+    if app.is_empty() && title.is_empty() {
+        return String::new();
+    }
+    format!("{app} — {title}")
+}
+
+/// The window in front: its program's name (the file's name without its folder) and its title.
+/// Both empty if it can't be told.
+pub fn front_app_title() -> (String, String) {
+    let Ok(all) = xcap::Window::all() else { return (String::new(), String::new()) };
     // Panoram's own windows (the bubble, the pointer) aren't what the user is working in.
     let me = std::process::id();
     let Some(w) = all
         .into_iter()
         .find(|w| w.is_focused().unwrap_or(false) && !w.pid().is_ok_and(|p| p == me))
     else {
-        return String::new();
+        return (String::new(), String::new());
     };
     let title: String = w.title().unwrap_or_default().trim().chars().take(MAX_TITLE).collect();
     // On Windows the app name is the program's full path: keep just its name.
     let app = w.app_name().unwrap_or_default();
     let app = std::path::Path::new(app.trim()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    format!("{app} — {title}")
+    (app, title)
 }
 
 /// Whether the window in front fills its whole screen without being maximized (a full-screen game

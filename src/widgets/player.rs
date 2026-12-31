@@ -62,7 +62,7 @@ impl Player {
         let row_h = pic.max(stack);
         let text_y = (row_h - stack) / 2.0;
         let track_y = text_y + text.h as f32 + HALF * d;
-        let cover = now.cover.as_ref().map(|p| p.fit(pic as usize));
+        let cover = now.cover.as_ref().map(|p| p.fill(pic as usize));
         // A video's box: the row's width, the video's shape, no taller than VIDEO_MAX_H.
         let mut old_video = old.and_then(|p| p.video);
         let video = crate::clip::state().and_then(|c| c.video).filter(|(vw, vh)| *vw > 0 && *vh > 0).map(|(vw, vh)| {

@@ -148,6 +148,15 @@ impl Playback {
         rx
     }
 
+    /// The chunks that arrived between `from` and `to`, each stamped with when it arrived, at
+    /// [`Playback::rate`]: for timing what played (tempo.rs).
+    pub fn chunks_between(&self, from: Instant, to: Instant) -> Vec<(Instant, Vec<f32>)> {
+        let Ok(c) = self.chunks.lock() else {
+            return vec![];
+        };
+        c.iter().filter(|(at, _)| *at >= from && *at <= to).cloned().collect()
+    }
+
     /// What played between `from` and `to` (silence while nothing plays may be left out).
     pub fn between(&self, from: Instant, to: Instant) -> Vec<f32> {
         let Ok(c) = self.chunks.lock() else {
@@ -158,6 +167,20 @@ impl Playback {
             .flat_map(|(_, s)| s.iter().copied())
             .collect()
     }
+}
+
+/// The recording of the speakers the microphone's canceller uses, once it has started (ears.rs):
+/// for what else needs to hear the computer's sound (the metronome matching a song).
+static SHARED: std::sync::OnceLock<Playback> = std::sync::OnceLock::new();
+
+/// Keeps `pb` as the one recording others read.
+pub fn share(pb: &Playback) {
+    let _ = SHARED.set(pb.clone());
+}
+
+/// The recording of the speakers, when one is running.
+pub fn shared() -> Option<Playback> {
+    SHARED.get().cloned()
 }
 
 /// Panoram's own sound (its voice, chimes, clips and the metronome) as it goes to the speakers:

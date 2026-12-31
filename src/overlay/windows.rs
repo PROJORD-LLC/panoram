@@ -21,7 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, IsWindow, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, HTCLIENT,
+    GetForegroundWindow, ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
+    GWL_EXSTYLE, HTCLIENT, OBJID_WINDOW,
     HTTRANSPARENT, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG, PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN,
     SM_CYSCREEN, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
     SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WINEVENT_OUTOFCONTEXT,
@@ -45,6 +46,14 @@ pub fn wake() {
 unsafe extern "system" fn on_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     FRONT_CHANGED.store(true, Ordering::Relaxed);
     wake();
+}
+
+/// The window in front was retitled (a browser switching tabs): the player looks again whether
+/// that's where its sound plays. Other windows' titles and their parts' names are left alone.
+unsafe extern "system" fn on_title(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object == OBJID_WINDOW && id_child == 0 && !hwnd.is_null() && hwnd == GetForegroundWindow() {
+        crate::media::front_changed();
+    }
 }
 
 /// When a program comes to the front, the bar goes back on top then, and again shortly
@@ -261,6 +270,15 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         0,
         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
     );
+    let title_hook = SetWinEventHook(
+        EVENT_OBJECT_NAMECHANGE,
+        EVENT_OBJECT_NAMECHANGE,
+        std::ptr::null_mut(),
+        Some(on_title),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
     let raise = || {
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     };
@@ -310,6 +328,7 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
         }
         if FRONT_CHANGED.swap(false, Ordering::Relaxed) {
+            crate::media::front_changed();
             raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
             check_at = CHECK_AFTER.iter().map(|d| now + *d).collect();
         }
@@ -403,6 +422,9 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
     WAKE.store(0, Ordering::Relaxed);
     if !hook.is_null() {
         UnhookWinEvent(hook);
+    }
+    if !title_hook.is_null() {
+        UnhookWinEvent(title_hook);
     }
     if !event.is_null() {
         windows_sys::Win32::Foundation::CloseHandle(event);

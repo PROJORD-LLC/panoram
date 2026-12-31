@@ -128,6 +128,7 @@ mod stream;
 mod takeover;
 mod taskset;
 mod telemetry;
+mod tempo;
 mod tester;
 mod truth;
 mod touch;
