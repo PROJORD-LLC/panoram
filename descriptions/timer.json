@@ -83,9 +83,9 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "074d27deeb8029e2ef8e285d5122d34ebe5640f62954923999fedd3b4fa32344",
-  "fact": "This tool accepts commands to start, check remaining time, cancel, stop, or snooze a timer, returning the appropriate status or error message.",
+  "fact": "This tool accepts specific commands to start, display, cancel, stop, or pause a timer, returning the current status or an error if the command is unrecognized.",
   "fact_code_sha256": "47bd9421d36f44b4850c54bfb27bdcd4b5c673de6496bc9968e145cca3ebd254",
-  "fact_examples_sha256": "5d9574167ef8e618296f4c2b1a7b0aaea73ed54c04accf83e9c606ae8d802809",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
@@ -102,9 +102,9 @@
     "out_of": 3,
     "failed": {
       "a-timer-reminder": [
-        "I can set an alarm for a specific time to remind you, but I cannot create a recurring reminder that waits in the background.",
-        "I can set a timer for a few minutes that repeats a simple step, or I can schedule an alarm, but I cannot save a reminder to check later when I'm asleep.",
-        "I can set an alarm or timer to remind you, but I cannot schedule reminders for later dates without an AI service connected."
+        "I cannot set reminders for a specific future time, but I can repeat simple steps on a timer if you ask me to.",
+        "I can set a timer or alarm for a few minutes, but I don't have a built-in reminder that will wake me up later.",
+        "I can set a timer for you to repeat simple steps like moving to the next video or scrolling, but I cannot send you a notification or sound an alarm."
       ]
     },
     "answers": [
@@ -113,15 +113,15 @@
         "said": [
           {
             "right": false,
-            "answer": "I can set an alarm for a specific time to remind you, but I cannot create a recurring reminder that waits in the background."
+            "answer": "I cannot set reminders for a specific future time, but I can repeat simple steps on a timer if you ask me to."
           },
           {
             "right": false,
-            "answer": "I can set a timer for a few minutes that repeats a simple step, or I can schedule an alarm, but I cannot save a reminder to check later when I'm asleep."
+            "answer": "I can set a timer or alarm for a few minutes, but I don't have a built-in reminder that will wake me up later."
           },
           {
             "right": false,
-            "answer": "I can set an alarm or timer to remind you, but I cannot schedule reminders for later dates without an AI service connected."
+            "answer": "I can set a timer for you to repeat simple steps like moving to the next video or scrolling, but I cannot send you a notification or sound an alarm."
           }
         ]
       }

@@ -22,10 +22,54 @@
   "rejected": false,
   "approved_on": "2026-12-25",
   "behaviour_sha256": "36d07419ec00adbaad04defb915fbbf3b7b1061ea2685b0ee0f56f7b7c419f68",
-  "fact": "It permanently disables a specific notification item by removing its data and setting its state to turned off.",
+  "fact": "It disables wake-up notifications for a specific item by updating its status and preventing future alerts.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-interrupt_revoke-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the tool do with wake-up notifications?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool can disable wake-up notifications for a specific item to prevent future alerts."
+          },
+          {
+            "right": true,
+            "answer": "It disables wake-up notifications for a specific item and prevents future alerts."
+          },
+          {
+            "right": true,
+            "answer": "The tool disables wake-up notifications for a specific item by updating its status and preventing future alerts."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the tool do with wake-up notifications?",
+        "answer_has": [
+          "disable",
+          "status",
+          "alerts"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

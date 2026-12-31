@@ -19,10 +19,58 @@
   "score": null,
   "made": "2026-12-27",
   "behaviour_sha256": "cf85c6c2fae4f7ee6b04d88917f84769367abbecfa4ed0615b2168232e30f0fc",
-  "fact": "It assigns a specific set of words to a task lane for its next step if the task exists.",
+  "fact": "The tool extracts words from input and assigns them to a specific task lane if that task exists in the system.",
   "fact_code_sha256": "b70733c318dbd35a3c845d8b133e96cc8d946afdc4a65b70d07e0acb0f1d2850",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-task_tell-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-task_tell-0": [
+        "I don't know what a \"TELL_TOOL\" is, but you can check projord.com/panoram for more details.",
+        "It stores your words and ID as a new lesson in the system."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the TELL_TOOL do with words and an ID?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool takes words from your input and assigns them to a specific task lane if that lane exists in the system."
+          },
+          {
+            "right": false,
+            "answer": "I don't know what a \"TELL_TOOL\" is, but you can check projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "It stores your words and ID as a new lesson in the system."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the TELL_TOOL do with words and an ID?",
+        "answer_has": [
+          "assign",
+          "task lane"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

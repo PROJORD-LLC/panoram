@@ -53,10 +53,49 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "e3150f8e07da820757d6f03f73e93bed2ce9519b20b57e502f49e3a490d3143a",
-  "fact": "This tool activates or deactivates a safety feature based on the provided input and returns the current status of that feature.",
+  "fact": "This tool toggles the safe listening feature on or off based on the provided input and confirms the new status to the user.",
   "fact_code_sha256": "5b7a43fcc1e7af0710a3e78c30da1f7b8039c790fd9d7a5c59a976cf872a6ea7",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can turn down music or videos when people talk, but I cannot stop really loud sounds from hurting your ears.",
+        "I can turn down the volume when music or videos are playing so they don't overpower your voice, but I cannot stop all really loud sounds.",
+        "I can turn down loud music or videos when you speak, but I don't have a setting to block all loud sounds permanently."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can turn down music or videos when people talk, but I cannot stop really loud sounds from hurting your ears."
+          },
+          {
+            "right": false,
+            "answer": "I can turn down the volume when music or videos are playing so they don't overpower your voice, but I cannot stop all really loud sounds."
+          },
+          {
+            "right": false,
+            "answer": "I can turn down loud music or videos when you speak, but I don't have a setting to block all loud sounds permanently."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

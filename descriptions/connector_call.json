@@ -75,5 +75,49 @@
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-connector_call-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the tool do with connector commands and service names?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool identifies connector commands by analyzing the verbs you use and sets the right icon based on the service name. It also generates a unique ID to help manage connections."
+          },
+          {
+            "right": true,
+            "answer": "The tool identifies connector commands by analyzing the verbs you say and matches the service name to the right icon. It then generates a unique connection key to manage that service."
+          },
+          {
+            "right": true,
+            "answer": "It identifies commands from verbs and sets the right icon, then manages the connection for devices and services."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the tool do with connector commands and service names?",
+        "answer_has": [
+          "verbs",
+          "icon",
+          "key ID"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

@@ -87,10 +87,10 @@
   },
   "made": "2026-12-28",
   "behaviour_sha256": "0040aed4a6aad6d7ff31e4f0f2a9019290aab3c5a9cef3a8780bb50f1d8cd4f7",
-  "fact": "This tool retrieves current weather conditions and forecasts, formats the data with temperature and precipitation details, and updates the application's internal weather state.",
+  "fact": "This tool queries the weather service for the current location, formats the temperature and forecast details into a readable string, and displays a progress caption while the data is being fetched.",
   "fact_code_sha256": "df2da0498ac744c137b93e1ea0795dc9df4a92eed8671fe07644665ea8bcf0b6",
-  "fact_examples_sha256": "96d653ff958b1d0213fe0217c6f51758a14bf9b4091619726d5a5571d339aa83",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "a1996d7549cfc24ffb5be09438cc817eeb0b0c6a60909070b7ec72941f678267"
+  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193"
 }

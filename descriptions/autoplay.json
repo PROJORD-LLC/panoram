@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This code enables an AI to automatically play a game by detecting the active window, checking for anti-cheat restrictions, and executing gameplay actions while capturing the screen.",
+  "description": "This tool automatically starts a game by checking for the application, confirming user consent if needed, and then playing it for a set time or until the user stops it.",
   "use": false,
   "sources": [
     {
@@ -28,19 +28,39 @@
       "start": "fn capture("
     },
     {
-      "file": "src/agent.rs",
-      "start": "fn words("
+      "file": "src/skill.rs",
+      "start": "fn for_front("
     }
   ],
-  "code_sha256": "4087383e44c007be4adc7befd4be1e177b8bf3576c8309a8aa126b181e31292d",
-  "behaviour_sha256": "651ad5c594d6be89c97ec72e731d7588c167e3df9876314640556b15f21d751b",
+  "code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
+  "behaviour_sha256": "596e06bf74d4d1526cc1869d96da8dac7158254857267e9e7e985f4f4943c761",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
   "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "s-play-game"
+    ],
+    "runs": 3,
+    "out_of": 3,
+    "current": 3,
+    "versions": [
+      3
+    ],
+    "names_only": 3,
+    "chosen": 0,
+    "failed": {},
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2026-12-30",
-  "fact": "This tool automatically launches a game, monitors its progress until completion or a time limit, captures the final screen image, and displays the result to the user.",
-  "fact_code_sha256": "4087383e44c007be4adc7befd4be1e177b8bf3576c8309a8aa126b181e31292d",
+  "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
+  "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_approved": false,
