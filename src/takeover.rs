@@ -89,6 +89,21 @@ pub fn may_use_hands() -> bool {
     false
 }
 
+/// One key press, click or mouse move the hook saw. Input Panoram sent (injected, with its stamp,
+/// actor.rs `STAMP`) means it's controlling the keyboard and mouse, whichever part of Panoram sent
+/// it (owner, Dec 30, 2026: game play sends its own and wasn't counted, so W didn't stop it).
+/// Your own press or click (`counts`: not a move, a modifier or a click on Panoram) stops the
+/// running task once Panoram is controlling. Other programs' sent input is neither.
+fn seen(injected: bool, extra: usize, counts: bool) {
+    if injected {
+        if extra == crate::actor::STAMP as usize && !HANDS.load(Ordering::Relaxed) {
+            hands_used();
+        }
+    } else if counts {
+        touched();
+    }
+}
+
 /// You pressed a key or clicked: stop the running task, if any, once it has used its hands.
 fn touched() {
     OWN.store(true, Ordering::Relaxed);
@@ -136,19 +151,19 @@ mod imp {
         if code >= 0 && (w as u32 == WM_KEYDOWN || w as u32 == WM_SYSKEYDOWN) {
             let k = &*(l as *const KBDLLHOOKSTRUCT);
             super::KEYS_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if k.flags & LLKHF_INJECTED == 0 && !super::ignored_key(k.vkCode) {
-                super::touched();
-            }
+            super::seen(k.flags & LLKHF_INJECTED != 0, k.dwExtraInfo, !super::ignored_key(k.vkCode));
         }
         CallNextHookEx(std::ptr::null_mut(), code, w, l)
     }
 
     unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let down = matches!(w as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
-        if code >= 0 && down {
+        if code >= 0 {
             let m = &*(l as *const MSLLHOOKSTRUCT);
-            if m.flags & LLMHF_INJECTED == 0 && !on_panoram(m.pt) {
-                super::touched();
+            let injected = m.flags & LLMHF_INJECTED != 0;
+            // Moves count only as Panoram's; your clicks count unless they're on Panoram.
+            if injected || down {
+                super::seen(injected, m.dwExtraInfo, down && !injected && !on_panoram(m.pt));
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, w, l)
@@ -234,6 +249,53 @@ mod tests {
         assert!(ignored_key(0xAF)); // volume up
     }
 
+    /// The stop is a safety feature, armed by Panoram's stamp on what it sends ([`seen`]): every
+    /// keyboard Panoram opens carries it, and so does input sent another way, or a part of
+    /// Panoram could control the computer without your key or click stopping it.
+    #[test]
+    fn everything_panoram_sends_carries_its_stamp() {
+        // (file, why it needs no stamp)
+        const SENDS_NOTHING: &[(&str, &str)] = &[
+            ("engine.rs", "reads where the pointer is, and sends nothing"),
+            ("input_gate.rs", "its test's sample code"),
+            ("door.rs", "its test lists the names it looks for"),
+            ("takeover.rs", "this test"),
+        ];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut bad = vec![];
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let rel = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+                if SENDS_NOTHING.iter().any(|(f, _)| *f == rel) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
+                for (i, line) in lines.iter().enumerate() {
+                    let t = line.trim_start();
+                    if t.starts_with("//") || !(line.contains("Enigo::new(") || line.contains("SendInput(")) {
+                        continue;
+                    }
+                    // The stamp in the few lines that build what's sent.
+                    let near = lines[i.saturating_sub(4)..=i].join("\n");
+                    if !(near.contains("enigo_settings()") || near.contains("STAMP")) {
+                        bad.push(format!("{rel}:{}: {}", i + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "send input with crate::actor::enigo_settings() (or STAMP in dwExtraInfo), so taking over stops it:\n{}", bad.join("\n"));
+    }
+
     #[test]
     fn only_the_running_task_stops() {
         let a = Arc::new(AtomicBool::new(false));
@@ -281,5 +343,18 @@ mod tests {
         task_started(&d);
         assert!(may_use_hands());
         assert!(!task_ended(&d));
+        // Panoram's own stamped input marks it controlling, wherever it came from (`seen`);
+        // another program's sent input doesn't, and a press of yours then stops the task.
+        let s = Arc::new(AtomicBool::new(false));
+        task_started(&s);
+        seen(true, 0x1234, true);
+        seen(false, 0, true);
+        assert!(!s.load(Ordering::Relaxed), "only looking: another program's input and your key leave it");
+        seen(true, crate::actor::STAMP as usize, false);
+        seen(false, 0, false);
+        assert!(!s.load(Ordering::Relaxed), "a move or modifier of yours doesn't stop it");
+        seen(false, 0, true);
+        assert!(s.load(Ordering::Relaxed), "your key stops it once Panoram is controlling");
+        assert!(task_ended(&s));
     }
 }
