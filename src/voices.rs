@@ -573,9 +573,15 @@ impl Model {
     /// A sentence, or a piece of one, with the end's pitch given: a sentence said in pieces takes
     /// the whole sentence's contour on its last piece.
     pub fn say_with(&self, voice: &str, text: &str, speed: f32, contour: crate::intonation::Contour) -> Result<Spoken> {
+        self.say_shaped(voice, text, speed, &contour.into())
+    }
+
+    /// A sentence, or a piece of one, said in `shape` (intonation.rs: its end, tone, emphasis
+    /// and list rises, counted in `text`). The tone's pace multiplies `speed`.
+    pub fn say_shaped(&self, voice: &str, text: &str, speed: f32, shape: &crate::intonation::Shape) -> Result<Spoken> {
         let voice = self.voice_now(voice);
         let ps = self.phonemes(voice, text)?;
-        self.make(voice, &ps, speed, contour, None)
+        self.make(voice, &ps, speed * shape.tone.pace(), shape.clone(), None)
     }
 
     #[cfg(test)]
@@ -603,22 +609,38 @@ impl Model {
         }
         drop(styles);
         let ps = self.phonemes(mix[0].0, text)?;
-        let contour = crate::intonation::contour(crate::intonation::lang_of_voice(mix[0].0), text);
-        self.make_from(&pack, &ps, speed, contour, None)
+        let shape = crate::intonation::shape(crate::intonation::lang_of_voice(mix[0].0), text, crate::intonation::Tone::Plain);
+        self.make_from(&pack, &ps, speed, shape, None)
     }
 
     /// `seed` fixes the model's random numbers, so two runs can be compared by ear.
-    fn make(&self, voice: &str, ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
+    fn make(&self, voice: &str, ps: &str, speed: f32, shape: impl Into<crate::intonation::Shape>, seed: Option<u64>) -> Result<Spoken> {
         let style_pack = self.styles.read().ok().and_then(|s| s.get(info(voice).id).cloned()).ok_or_else(|| anyhow!("no voice {voice}"))?;
-        self.make_from(&style_pack, ps, speed, contour, seed)
+        self.make_from(&style_pack, ps, speed, shape, seed)
     }
 
-    fn make_from(&self, style_pack: &[f32], ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
+    fn make_from(&self, style_pack: &[f32], ps: &str, speed: f32, shape: impl Into<crate::intonation::Shape>, seed: Option<u64>) -> Result<Spoken> {
+        let shape: crate::intonation::Shape = shape.into();
         let chars: Vec<char> = ps.chars().filter(|&c| id_of(c).is_some()).collect();
         let mut out = Spoken { samples: vec![], marks: vec![], lead: 0, trail: 0 };
         let pieces = split_ids(&chars, MAX_IDS - 2);
         let last = pieces.len().saturating_sub(1);
+        // Emphasis and list rises are placed by counting words and commas: in the phonemes when
+        // they have as many as the text, else left out.
+        let ps_words = |p: &[char]| p.split(|&c| c == ' ').filter(|w| w.iter().any(|c| c.is_alphabetic())).count();
+        let ps_commas = |p: &[char]| p.iter().filter(|&&c| c == ',').count();
+        let mut shape = shape;
+        if ps_words(&chars) != shape.words {
+            shape.emphasis.clear();
+        }
+        if ps_commas(&chars) != shape.commas {
+            shape.list.clear();
+        }
+        let (mut words_before, mut commas_before) = (0, 0);
         for (n, piece) in pieces.into_iter().enumerate() {
+            let (w, c) = (ps_words(piece), ps_commas(piece));
+            let here = shape.slice(words_before..words_before + w, commas_before..commas_before + c, n == last);
+            (words_before, commas_before) = (words_before + w, commas_before + c);
             let ids: Vec<usize> = piece.iter().filter_map(|&c| id_of(c)).collect();
             if ids.is_empty() {
                 continue;
@@ -626,10 +648,13 @@ impl Model {
             let row = (ids.len() - 1).min(509);
             let style = &style_pack[row * 256..(row + 1) * 256];
             let mut trace = Trace { seed, ..Default::default() };
-            // The end's pitch goes on the last piece, the one the sentence ends in.
-            if n == last && contour != crate::intonation::Contour::Level {
+            // The piece's part of the shape; the end's pitch goes on the last piece, the one the
+            // sentence ends in.
+            if !here.plain() {
+                let (spoken, shaped) = (piece.to_vec(), here.clone());
+                trace.lengths = Some(Box::new(move |durs: &mut [usize]| crate::intonation::shape_lengths(&shaped, &spoken, durs)));
                 let spoken = piece.to_vec();
-                trace.pitch = Some(Box::new(move |f0: &mut [f32], loud: &[f32], durs: &[usize]| crate::intonation::apply(contour, &spoken, f0, loud, durs)));
+                trace.pitch = Some(Box::new(move |f0: &mut [f32], loud: &mut [f32], durs: &[usize]| crate::intonation::shape_curve(&here, &spoken, f0, loud, durs)));
             }
             let (samples, durs) = self.kokoro.speak(&ids, style, speed, &mut trace)?;
             // durs has the two ends; the phonemes are in between.
@@ -889,6 +914,73 @@ mod tests {
         crate::neural::kokoro::write_quant(&from, &to, "q8_0").unwrap();
         let (a, b) = (std::fs::metadata(&from).unwrap().len(), std::fs::metadata(&to).unwrap().len());
         println!("{}: {a} bytes; {}: {b} bytes ({:.1}% of it)", from.display(), to.display(), b as f64 * 100.0 / a as f64);
+    }
+
+    /// The owner's listening test for tone (plan part R): each line as the model says it and in
+    /// its tone (intonation.rs), with the same random numbers, written as NN-X.wav and NN-Y.wav in
+    /// an order picked from a fixed seed; which is which goes in key.tsv. With
+    /// PANORAM_TONE_BLEND=<voice id>, a third file NN-Z.wav says the toned line in a blend of 90%
+    /// the default voice and 10% that one, for hearing whether a blend sounds warmer.
+    /// PANORAM_TONE_AB=<out folder> cargo test --profile quick tone_ab -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn tone_ab() {
+        use crate::intonation::{shape, Tone};
+        use std::fmt::Write as _;
+        let Ok(out) = std::env::var("PANORAM_TONE_AB") else { return };
+        let out = PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        let m = Model::load(&dir()).unwrap();
+        let blend = std::env::var("PANORAM_TONE_BLEND").ok();
+        if let Some(b) = &blend {
+            m.warm(b);
+        }
+        let lines = [
+            (Tone::Good, "Done. Your file is saved and backed up."),
+            (Tone::Good, "You're signed in to Projord."),
+            (Tone::Sorry, "Sorry, I couldn't open that page."),
+            (Tone::Sorry, "That didn't work. The download stopped halfway."),
+            (Tone::Warning, "Your battery is at five percent."),
+            (Tone::Careful, "I can't undo this one. Should I delete these 3 files?"),
+            (Tone::Plain, "It's *not* the blue one, it's the red one."),
+            (Tone::Plain, "You have eggs, milk, and bread on the list."),
+            (Tone::Plain, "Where should I save it?"),
+        ];
+        let mut state: u64 = 20_270_101;
+        let mut coin = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) & 1 == 1
+        };
+        let mut key = String::from("line\ttone\tX\tY\ttext\n");
+        let voice = DEFAULT_VOICE;
+        let styles = |id: &str| m.styles.read().unwrap().get(info(id).id).cloned().expect("that voice isn't on this computer");
+        for (i, (tone, text)) in lines.iter().enumerate() {
+            let n = i + 1;
+            let (said, stressed) = crate::intonation::emphasis(text);
+            let ps = m.phonemes(voice, &said).unwrap();
+            let seed = Some(900 + n as u64);
+            let plain = m.make(voice, &ps, 1.0, crate::intonation::Contour::Level, seed).unwrap().samples;
+            let mut sh = shape("en", &said, *tone);
+            sh.emphasis = stressed;
+            let toned = m.make(voice, &ps, tone.pace(), sh.clone(), seed).unwrap().samples;
+            let toned_first = coin();
+            let (x, y) = if toned_first { (&toned, &plain) } else { (&plain, &toned) };
+            crate::neural::kokoro::write_wav(&out.join(format!("{n:02}-X.wav")), x).unwrap();
+            crate::neural::kokoro::write_wav(&out.join(format!("{n:02}-Y.wav")), y).unwrap();
+            let (lx, ly) = if toned_first { ("toned", "plain") } else { ("plain", "toned") };
+            writeln!(key, "{n:02}\t{tone:?}\t{lx}\t{ly}\t{text}").unwrap();
+            if let Some(b) = &blend {
+                let (a, c) = (styles(voice), styles(b));
+                let pack: Vec<f32> = a.iter().zip(c.iter()).map(|(x, y)| 0.9 * x + 0.1 * y).collect();
+                let z = m.make_from(&pack, &ps, tone.pace(), sh, seed).unwrap().samples;
+                crate::neural::kokoro::write_wav(&out.join(format!("{n:02}-Z.wav")), &z).unwrap();
+            }
+            println!("line {n:02}: {:.2} s plain, {:.2} s toned", plain.len() as f32 / 24000.0, toned.len() as f32 / 24000.0);
+        }
+        std::fs::write(out.join("key.tsv"), key).unwrap();
     }
 
     /// The blind listening test for the 8-bit weights against the half-precision ones that ship:
@@ -1327,7 +1419,8 @@ mod tests {
     /// cargo test --profile quick question_rises_in_the_real_voice -- --nocapture
     #[test]
     fn question_rises_in_the_real_voice() {
-        use crate::intonation::{apply, contour, stretch, track, Contour};
+        use crate::intonation::{apply, contour, stretch, Contour};
+        let track = |x: &[f32], rate: f32, hop: usize| crate::pitch::track(x, rate, hop, 65.0, 500.0);
         if !dir().join("kokoro.safetensors").exists() {
             return;
         }
@@ -1364,7 +1457,7 @@ mod tests {
                 let mut tr = Trace { keep: true, seed: Some(7), ..Default::default() };
                 if bent {
                     let spoken = chars.clone();
-                    tr.pitch = Some(Box::new(move |f0: &mut [f32], loud: &[f32], d: &[usize]| apply(c, &spoken, f0, loud, d)));
+                    tr.pitch = Some(Box::new(move |f0: &mut [f32], loud: &mut [f32], d: &[usize]| apply(c, &spoken, f0, loud, d)));
                 }
                 let t = std::time::Instant::now();
                 let (audio, durs) = m.kokoro.speak(&ids, style, 1.0, &mut tr).unwrap();

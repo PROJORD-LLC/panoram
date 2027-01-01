@@ -268,7 +268,7 @@ pub fn speak(ps: &str, contour: crate::intonation::Contour) -> Vec<f32> {
     let end_from = last_stress.unwrap_or(total * 0.7);
     let end_by = match contour {
         crate::intonation::Contour::Rise(st) => st,
-        crate::intonation::Contour::Level => -END_FALL,
+        crate::intonation::Contour::Level | crate::intonation::Contour::Fall(_) => -END_FALL,
     };
     let lift_at = move |t: f32| -> f32 {
         match points.iter().position(|&(pt, _)| pt > t) {

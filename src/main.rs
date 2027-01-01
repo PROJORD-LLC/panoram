@@ -82,6 +82,7 @@ mod ingame;
 mod install;
 mod items;
 mod intonation;
+mod pitch;
 mod keys;
 mod link;
 mod llm;

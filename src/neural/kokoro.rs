@@ -894,10 +894,13 @@ pub struct Trace {
     /// A fixed seed for the random numbers, so two runs can be compared by ear.
     pub seed: Option<u64>,
     pub keep: bool,
-    /// A change to the predicted pitch before it's spoken (intonation.rs): gets the pitch curve
-    /// (two values a frame, in Hz), the loudness curve beside it, and each id's length in frames,
-    /// ends included. Lengths and sound timing stay as they are; only the pitch moves.
-    pub pitch: Option<Box<dyn Fn(&mut [f32], &[f32], &[usize]) + Send + Sync>>,
+    /// A change to the predicted lengths before the pitch is predicted for them (intonation.rs:
+    /// an emphasized vowel said longer): each id's length in frames, ends included.
+    pub lengths: Option<Box<dyn Fn(&mut [usize]) + Send + Sync>>,
+    /// A change to the predicted pitch and loudness before they're spoken (intonation.rs): gets
+    /// the pitch curve (two values a frame, in Hz), the loudness curve beside it, and each id's
+    /// length in frames, ends included. Lengths and sound timing stay as they are.
+    pub pitch: Option<Box<dyn Fn(&mut [f32], &mut [f32], &[usize]) + Send + Sync>>,
 }
 
 impl Trace {
@@ -1038,6 +1041,9 @@ impl Kokoro {
             .chunks_exact(50)
             .map(|r| (r.iter().map(|&x| sigmoid(x)).sum::<f32>() / speed).round_ties_even().max(1.0) as usize)
             .collect();
+        if let Some(longer) = &trace.lengths {
+            longer(&mut durs);
+        }
         if let Some(force) = &trace.durations {
             durs = force.clone();
         }
@@ -1073,9 +1079,9 @@ impl Kokoro {
             }
             self.te_lstm.run(&te, t)
         };
-        let ((mut f0, nn), te) = rayon::join(|| rayon::join(|| curve(&self.f0, &self.f0_proj), || curve(&self.n, &self.n_proj)), text);
+        let ((mut f0, mut nn), te) = rayon::join(|| rayon::join(|| curve(&self.f0, &self.f0_proj), || curve(&self.n, &self.n_proj)), text);
         if let Some(bend) = &trace.pitch {
-            bend(&mut f0, &nn, &durs);
+            bend(&mut f0, &mut nn, &durs);
         }
         clock.lap("pitch, text enc");
         trace.put("f0", &f0);
