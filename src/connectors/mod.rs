@@ -93,6 +93,8 @@ pub const CHECKED: &[Known] = &[
         heard: &["sound search", "sounds search", "sound finder", "sound effects", "sound effect search"],
         ask_always: &[],
     },
+    // Built in too: Shopping (shop/), always on for searching; what it's for is the open model's to write.
+    Known { id: crate::shop::ID, name: crate::shop::NAME, url: "", about: crate::shop::UNWRITTEN, heard: &["shopping", "shopping connector", "shop"], ask_always: &[] },
     Known {
         id: "stripe",
         name: "Stripe",
@@ -170,6 +172,7 @@ const ALWAYS_ON: &[AlwaysOn] = &[
     AlwaysOn { id: crate::clock::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: metronome::ID, tools: metronome::tools, call: metronome::call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: sounds::ID, tools: crate::found_sounds::tools, call: crate::found_sounds::call, files: &[sounds::DIR], clear: crate::found_sounds::clear },
+    AlwaysOn { id: crate::shop::ID, tools: crate::shop::tools, call: crate::shop::call, files: &[], clear: nothing_to_clear },
 ];
 
 fn always_on(id: &str) -> Option<&'static AlwaysOn> {

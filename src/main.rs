@@ -122,6 +122,7 @@ mod selftest;
 mod shortcut;
 mod sign;
 mod sheets;
+mod shop;
 mod skill;
 mod skip_ads;
 mod stop_signs;

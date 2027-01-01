@@ -492,3 +492,11 @@ Pano's name model	Pano का नाम मॉडल
 Projord's game model	Projord का गेम मॉडल
 {}'s sounds	{} की आवाज़ें
 the {} widget	{} विजेट
+{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{store} से {item}, {total}, {date} तक डिलीवरी, आपके {card} से। खरीद लूँ?
+{item} from {store}, {total} delivered by {date}. Buy it?	{store} से {item}, {total}, {date} तक डिलीवरी। खरीद लूँ?
+{item} from {store}, {total}, on your {card}. Buy it?	{store} से {item}, {total}, आपके {card} से। खरीद लूँ?
+{item} from {store}, {total}. Buy it?	{store} से {item}, {total}। खरीद लूँ?
+{total}, delivered by {date}	{total}, {date} तक डिलीवरी
+Fits your vehicle	आपकी गाड़ी में फ़िट होता है
+Doesn't fit your vehicle	आपकी गाड़ी में फ़िट नहीं होता
+In stock at {store}	{store} में स्टॉक में है

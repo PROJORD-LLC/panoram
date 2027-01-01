@@ -164,6 +164,25 @@ pub fn allow_checkout(order: &str) {
     crate::screen_guard::allow_checkout(order)
 }
 
+/// After `shop_buy`'s yes (shop/pay.rs), the store's checkout presses go through until the order
+/// is placed: one yes for one purchase, on that store's site (`store`, "partsgeek.com").
+pub fn allow_store_checkout(store: &str, order: &str) {
+    crate::tone::note(crate::tone::Moment::Money);
+    crate::screen_guard::allow_store(store, order)
+}
+
+/// `fill_payment` with the person's saved card (way 3): their password manager fills it. Only on
+/// the store's site, under the yes to that purchase.
+pub fn fill_saved_card(manager: &str) -> anyhow::Result<()> {
+    crate::screen_guard::fill_saved_card(manager)
+}
+
+/// `fill_payment` from a single-use card token (way 2): Panoram's code types the values into the
+/// payment form; the AI never sees them. Only on the store's site, under the yes to that purchase.
+pub fn fill_card_token(values: &[&str]) -> anyhow::Result<()> {
+    crate::screen_guard::fill_card_fields(values)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{write_question, Write};
@@ -202,7 +221,7 @@ mod tests {
     #[test]
     fn one_door() {
         // Reached only through this module.
-        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "screen_guard::offer_sign_in(", "guard::needs_yes("];
+        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "screen_guard::allow_store(", "screen_guard::fill_saved_card(", "screen_guard::fill_card_fields(", "screen_guard::offer_sign_in(", "guard::needs_yes("];
         // Where keyboard and mouse input is sent, and why that's safe.
         let input_ok: &[(&str, &str)] = &[
             ("hands.rs", "the AI's steps: door::press runs before every one"),

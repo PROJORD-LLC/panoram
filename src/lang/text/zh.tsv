@@ -492,3 +492,11 @@ Pano's name model	Pano 的名字模型
 Projord's game model	Projord 的游戏模型
 {}'s sounds	{}的声音
 the {} widget	{}小组件
+{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{store}的{item}，{total}，{date}前送达，用你的{card}付款。要买吗？
+{item} from {store}, {total} delivered by {date}. Buy it?	{store}的{item}，{total}，{date}前送达。要买吗？
+{item} from {store}, {total}, on your {card}. Buy it?	{store}的{item}，{total}，用你的{card}付款。要买吗？
+{item} from {store}, {total}. Buy it?	{store}的{item}，{total}。要买吗？
+{total}, delivered by {date}	{total}，{date}前送达
+Fits your vehicle	适合你的车
+Doesn't fit your vehicle	不适合你的车
+In stock at {store}	{store}有货

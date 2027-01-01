@@ -492,3 +492,11 @@ Pano's name model	il modello del nome di Pano
 Projord's game model	il modello di gioco di Projord
 {}'s sounds	i suoni di {}
 the {} widget	il widget {}
+{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{item} da {store}, {total}, consegna entro {date}, con la tua {card}. Lo compro?
+{item} from {store}, {total} delivered by {date}. Buy it?	{item} da {store}, {total}, consegna entro {date}. Lo compro?
+{item} from {store}, {total}, on your {card}. Buy it?	{item} da {store}, {total}, con la tua {card}. Lo compro?
+{item} from {store}, {total}. Buy it?	{item} da {store}, {total}. Lo compro?
+{total}, delivered by {date}	{total}, consegna entro {date}
+Fits your vehicle	Compatibile con il tuo veicolo
+Doesn't fit your vehicle	Non compatibile con il tuo veicolo
+In stock at {store}	Disponibile da {store}
