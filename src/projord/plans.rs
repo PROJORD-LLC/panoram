@@ -16,7 +16,7 @@ pub struct Plan {
     /// Usage as a multiple of Free's.
     pub multiple: Option<f64>,
     /// Enterprise: its smallest plan, once Projord's list gives it (`from`): the credits a month
-    /// everyone at the company shares, and its price in cents a month and a year.
+    /// everyone in the organization shares, and its price in cents a month and a year.
     pub from: Option<(u64, u64, Option<u64>)>,
     /// Enterprise: Projord's page that works out the price for a team and sells it (`url`, on
     /// accounts.projord.com), once Projord's list gives it.
@@ -155,7 +155,7 @@ pub fn price(month: u64, year: Option<u64>) -> String {
 /// Enterprise's price, said: from its smallest plan once Projord's list has one.
 fn team_line(x: &Plan) -> String {
     match x.from {
-        Some((c, m, y)) => format!("{} starts at {} a month, shared by everyone at the company, for {}.", x.name, credits(c), price(m, y)),
+        Some((c, m, y)) => format!("{} starts at {} a month, shared by everyone in the organization, for {}.", x.name, credits(c), price(m, y)),
         None => format!("{} is priced for your team.", x.name),
     }
 }

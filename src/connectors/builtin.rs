@@ -85,7 +85,7 @@ pub fn plan_items(p: &Plans) -> Vec<Item> {
             let usage = match (x.month, x.multiple) {
                 (Some(0), _) => Some("Monthly usage for everyday questions".to_string()),
                 (_, Some(m)) => Some(format!("{}\u{d7} Free's monthly usage", projord::number(m))),
-                (None, _) if x.from.is_some() => Some("Usage your whole company shares".to_string()),
+                (None, _) if x.from.is_some() => Some("Usage your whole organization shares".to_string()),
                 _ => None,
             };
             if let Some(u) = usage {
