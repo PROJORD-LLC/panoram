@@ -63,6 +63,7 @@ pub fn norm(s: &str) -> String {
 
 // ---------- finding files ----------
 
+#[derive(Clone, Debug)]
 pub struct Found {
     pub path: PathBuf,
     pub size: u64,
@@ -501,7 +502,7 @@ pub fn apply(plan: &Plan, src: &Table) -> Result<Applied> {
     Ok(Applied { headers, rows: out, filtered, duplicates, missing_required, problems })
 }
 
-fn compare(a: &Cell, b: &Cell) -> std::cmp::Ordering {
+pub(crate) fn compare(a: &Cell, b: &Cell) -> std::cmp::Ordering {
     match (a, b) {
         (Cell::Num(x), Cell::Num(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
         _ => {
@@ -514,7 +515,7 @@ fn compare(a: &Cell, b: &Cell) -> std::cmp::Ordering {
     }
 }
 
-fn passes(v: &str, f: &Filter) -> bool {
+pub(crate) fn passes(v: &str, f: &Filter) -> bool {
     let want = f.value.clone().unwrap_or_default();
     let (lv, lw) = (v.trim().to_lowercase(), want.trim().to_lowercase());
     let num = |s: &str| parse_number(s);
@@ -538,7 +539,7 @@ fn passes(v: &str, f: &Filter) -> bool {
     }
 }
 
-fn check_step(step: &str) -> Result<()> {
+pub(crate) fn check_step(step: &str) -> Result<()> {
     let (name, _) = step.split_once(':').unwrap_or((step, ""));
     const KNOWN: &[&str] = &[
         "trim", "upper", "lower", "title", "number", "integer", "digits", "date", "date_dmy", "replace", "default", "prefix", "suffix", "before", "after", "first_word", "last_word", "left", "right",
@@ -549,7 +550,7 @@ fn check_step(step: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_step(step: &str, cell: Cell) -> Result<Cell> {
+pub(crate) fn run_step(step: &str, cell: Cell) -> Result<Cell> {
     let (name, arg) = match step.split_once(':') {
         Some((n, a)) => (n.trim(), Some(a)),
         None => (step.trim(), None),

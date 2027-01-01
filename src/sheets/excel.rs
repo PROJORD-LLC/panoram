@@ -115,6 +115,53 @@ pub fn undo(workbook: &str, dest: &Dest, row: u32, first_col: u32, rows: u32, co
     run_ps_json(UNDO_PS, &job).map(|_| ())
 }
 
+/// A whole sheet as Excel holds it: each cell's value, and its formula (or value) to put back.
+pub struct SheetRead {
+    pub values: Vec<Vec<String>>,
+    pub formulas: Vec<Vec<String>>,
+    pub r0: u32,
+    pub c0: u32,
+}
+
+/// Reads the used part of a sheet of an open workbook.
+pub fn read_sheet(workbook: &str, sheet: &str) -> Result<SheetRead> {
+    let v = run_ps_json(READ_PS, &json!({ "workbook": workbook, "sheet": sheet }))?;
+    Ok(SheetRead { values: grid(&v["values"]), formulas: grid(&v["formulas"]), r0: v["r0"].as_u64().unwrap_or(1) as u32, c0: v["c0"].as_u64().unwrap_or(1) as u32 })
+}
+
+/// Writes `values` (headers first) at (`r0`, `c0`) on `sheet`, a new sheet when `create` (named
+/// like it, numbered when taken). `clear` empties a block first: (row, column, width, height).
+/// Returns the sheet written and what reading the written block back found.
+pub fn write_sheet(workbook: &str, sheet: &str, create: bool, r0: u32, c0: u32, values: &[Vec<Value>], clear: Option<(u32, u32, u32, u32)>) -> Result<(String, Vec<Vec<String>>)> {
+    let job = json!({
+        "workbook": workbook, "sheet": sheet, "create": create, "r0": r0, "c0": c0,
+        "ncols": values.iter().map(Vec::len).max().unwrap_or(0), "values": values,
+        "clear": clear.map(|(r, c, w, h)| json!({ "r": r, "c": c, "w": w, "h": h })),
+    });
+    let v = run_ps_json(WRITE_SHEET_PS, &job)?;
+    Ok((text(&v["sheet"]), grid(&v["back"])))
+}
+
+/// Removes a sheet Panoram added (and the query it loaded), without Excel's own question.
+pub fn remove_sheet(workbook: &str, sheet: &str, query: Option<&str>) -> Result<()> {
+    run_ps_json(REMOVE_SHEET_PS, &json!({ "workbook": workbook, "sheet": sheet, "query": query })).map(|_| ())
+}
+
+/// A Power Query loaded onto a new sheet.
+pub struct Loaded {
+    pub sheet: String,
+    pub rows: usize,
+    pub headers: Vec<String>,
+    pub first: Vec<Vec<String>>,
+}
+
+/// Adds the query `name` with the M code `m`, loads it onto a new sheet as a table and refreshes
+/// it. On an error nothing is left behind.
+pub fn load_query(workbook: &str, name: &str, m: &str) -> Result<Loaded> {
+    let v = run_ps_json(QUERY_PS, &json!({ "workbook": workbook, "name": name, "m": m }))?;
+    Ok(Loaded { sheet: text(&v["sheet"]), rows: v["rows"].as_u64().unwrap_or(0) as usize, headers: grid(&v["headers"]).into_iter().next().unwrap_or_default(), first: grid(&v["first"]) })
+}
+
 fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -336,4 +383,104 @@ if ($j.header_row) {
   [void]$ws.Range($ws.Cells([int]$j.header_row, $c), $ws.Cells([int]$j.header_row, $c + [int]$j.cols - 1)).ClearContents()
 }
 '{"ok":true}'
+"#;
+
+const READ_PS: &str = r#"
+param([string]$In)
+$j = Get-Content -Raw -Encoding UTF8 $In | ConvertFrom-Json
+$wb = Book $j.workbook
+$ws = $wb.Worksheets.Item($j.sheet)
+$ur = $ws.UsedRange
+$f = $ur.Formula
+$forms = New-Object System.Collections.ArrayList
+if ($f -is [System.Array]) {
+  for ($i = 1; $i -le $f.GetLength(0); $i++) {
+    $r = New-Object System.Collections.ArrayList
+    for ($k = 1; $k -le $f.GetLength(1); $k++) { [void]$r.Add((Txt $f[$i, $k])) }
+    [void]$forms.Add(@($r.ToArray()))
+  }
+} else { [void]$forms.Add(@((Txt $f))) }
+@{ r0 = $ur.Row; c0 = $ur.Column; values = (Grid $ur); formulas = @($forms.ToArray()) } | ConvertTo-Json -Depth 6 -Compress
+"#;
+
+const WRITE_SHEET_PS: &str = r#"
+param([string]$In)
+$j = Get-Content -Raw -Encoding UTF8 $In | ConvertFrom-Json
+$wb = Book $j.workbook
+if ($j.create) {
+  $name = [string]$j.sheet
+  if ($name.Length -gt 31) { $name = $name.Substring(0, 31) }
+  $base = $name; $n = 2
+  $taken = @{}; foreach ($s in $wb.Worksheets) { $taken[$s.Name.ToLower()] = $true }
+  while ($taken.ContainsKey($name.ToLower())) { $name = "$($base.Substring(0, [Math]::Min($base.Length, 28))) $n"; $n++ }
+  $ws = $wb.Worksheets.Add([Type]::Missing, $wb.Worksheets.Item($wb.Worksheets.Count))
+  $ws.Name = $name
+} else { $ws = $wb.Worksheets.Item($j.sheet) }
+if ($j.clear) {
+  $c = $j.clear
+  if ([int]$c.w -gt 0 -and [int]$c.h -gt 0) {
+    [void]$ws.Range($ws.Cells([int]$c.r, [int]$c.c), $ws.Cells([int]$c.r + [int]$c.h - 1, [int]$c.c + [int]$c.w - 1)).ClearContents()
+  }
+}
+$vals = @($j.values)
+$n = $vals.Count; $m = [int]$j.ncols
+$r0 = [int]$j.r0; $c0 = [int]$j.c0
+$back = @()
+if ($n -gt 0 -and $m -gt 0) {
+  $arr = New-Object 'object[,]' $n, $m
+  for ($i = 0; $i -lt $n; $i++) {
+    $r = @($vals[$i])
+    for ($k = 0; $k -lt $m; $k++) { if ($k -lt $r.Count) { $arr[$i, $k] = $r[$k] } }
+  }
+  $rng = $ws.Range($ws.Cells($r0, $c0), $ws.Cells($r0 + $n - 1, $c0 + $m - 1))
+  $rng.Formula = $arr
+  $back = Grid $rng
+}
+@{ sheet = $ws.Name; back = $back } | ConvertTo-Json -Depth 6 -Compress
+"#;
+
+const REMOVE_SHEET_PS: &str = r#"
+param([string]$In)
+$j = Get-Content -Raw -Encoding UTF8 $In | ConvertFrom-Json
+$wb = Book $j.workbook
+$xl = $wb.Application
+$alerts = $xl.DisplayAlerts
+$xl.DisplayAlerts = $false
+try {
+  foreach ($s in $wb.Worksheets) { if ($s.Name -eq $j.sheet) { $s.Delete() } }
+  if ($j.query) { foreach ($q in $wb.Queries) { if ($q.Name -eq $j.query) { $q.Delete() } } }
+} finally { $xl.DisplayAlerts = $alerts }
+'{"ok":true}'
+"#;
+
+const QUERY_PS: &str = r#"
+param([string]$In)
+$j = Get-Content -Raw -Encoding UTF8 $In | ConvertFrom-Json
+$wb = Book $j.workbook
+$xl = $wb.Application
+$q = $null; $ws = $null
+try {
+  $q = $wb.Queries.Add([string]$j.name, [string]$j.m)
+  $ws = $wb.Worksheets.Add([Type]::Missing, $wb.Worksheets.Item($wb.Worksheets.Count))
+  $sheet = [string]$j.name
+  if ($sheet.Length -gt 31) { $sheet = $sheet.Substring(0, 31) }
+  try { $ws.Name = $sheet } catch { }
+  $conn = "OLEDB;Provider=Microsoft.Mashup.OleDb.1;Data Source=`$Workbook`$;Location=`"$($j.name)`";Extended Properties=`"`""
+  $lo = $ws.ListObjects.Add(0, $conn, [Type]::Missing, 1, $ws.Range('A1'))
+  $lo.QueryTable.CommandType = 2
+  $lo.QueryTable.CommandText = @("SELECT * FROM [$($j.name)]")
+  $lo.QueryTable.BackgroundQuery = $false
+  [void]$lo.QueryTable.Refresh($false)
+  $rows = $lo.ListRows.Count
+  $first = @()
+  if ($rows -gt 0) { $first = Grid $lo.DataBodyRange.Resize([Math]::Min($rows, 5)) }
+  @{ sheet = $ws.Name; rows = $rows; headers = (Grid $lo.HeaderRowRange); first = $first } | ConvertTo-Json -Depth 6 -Compress
+} catch {
+  $msg = "$($_.Exception.Message)"
+  $alerts = $xl.DisplayAlerts; $xl.DisplayAlerts = $false
+  try { if ($ws) { $ws.Delete() } } catch { }
+  try { if ($q) { $q.Delete() } } catch { }
+  $xl.DisplayAlerts = $alerts
+  @{ error = "The query didn't load: $msg" } | ConvertTo-Json -Compress
+}
 "#;
