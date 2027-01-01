@@ -67,6 +67,9 @@ jobs:
     # environment, "release", whichever tag or manual run started it.
     environment: release
     permissions: { contents: read, id-token: write }
+    # This build is for people, so it installs itself (install.rs). Set for the whole job, so the
+    # test step's build of the program is the same one.
+    env: { PANORAM_DISTRIBUTED: "1" }
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

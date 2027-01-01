@@ -3,9 +3,10 @@
 //!
 //! On Linux the entry also makes panoram:// links open Panoram (link.rs).
 //!
-//! Panoram can be run straight from its download, so nothing else may add it. The entry is made
-//! once for each place the program runs from: a user who deletes it isn't overridden, but if
-//! Panoram is moved, the entry follows it. Debug builds leave it alone.
+//! On Windows a build made for people installs itself first (install.rs); other copies can run
+//! straight from where they are, so the entry is made here, not by an installer. It's made once for
+//! each place the program runs from: a user who deletes it isn't overridden, but if Panoram is
+//! moved, the entry follows it. Debug builds leave it alone. Uninstalling removes it ([`remove`]).
 
 /// Makes or repoints the app-list entry in the background. Never fails visibly.
 pub fn ensure() {
@@ -32,6 +33,16 @@ fn once() -> anyhow::Result<()> {
     std::fs::create_dir_all(crate::config::app_dir())?;
     std::fs::write(&marker, &stamp)?;
     Ok(())
+}
+
+/// Takes the Start menu entry away, and the note of which copy it was made for, so installing
+/// again makes it again (uninstalling, install.rs).
+#[cfg(windows)]
+pub fn remove() {
+    if let Some(data) = crate::user_dirs::data_dir() {
+        let _ = std::fs::remove_file(data.join(r"Microsoft\Windows\Start Menu\Programs\Panoram.lnk"));
+    }
+    let _ = std::fs::remove_file(crate::config::app_dir().join("start-menu-shortcut"));
 }
 
 /// A shortcut in the Start menu's Programs folder.

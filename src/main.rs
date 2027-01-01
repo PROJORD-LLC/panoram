@@ -79,6 +79,7 @@ mod hands;
 mod hotkey;
 mod icons;
 mod ingame;
+mod install;
 mod items;
 mod intonation;
 mod keys;
@@ -648,6 +649,10 @@ fn main() -> eframe::Result {
     }
     // An option this build doesn't have (a tool asked an older build for a newer flag): said and
     // refused, never Panoram opening with its microphone on (Dec 25, 2026).
+    // Settings > Apps' Uninstall button (install.rs).
+    if std::env::args().nth(1).as_deref() == Some(install::UNINSTALL) {
+        install::uninstall();
+    }
     if let Some(a) = std::env::args().nth(1).filter(|a| unknown_option(a)) {
         eprintln!("Panoram: unknown option {a}");
         std::process::exit(2);
@@ -679,6 +684,8 @@ fn gui() -> eframe::Result {
             crate::logs::append("event", &format!("after an update, the old copy didn't close: {e:#}"));
         }
     }
+    // A download installs itself and hands over to the installed copy (Windows).
+    install::handover();
     if !link::claim() {
         return Ok(());
     }

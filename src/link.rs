@@ -28,6 +28,12 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// Set when `Panoram --quit` asked this copy to close.
 static QUIT: AtomicBool = AtomicBool::new(false);
 /// How long `Panoram --quit` waits for the running copy to close.
+/// Takes `panoram://` away when it points at this copy (Windows; uninstalling).
+#[cfg(windows)]
+pub fn unregister_scheme() {
+    imp::unregister_scheme();
+}
+
 pub const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// The window's context, to wake it when the signal arrives while it's idle or minimized.
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
@@ -307,6 +313,21 @@ mod imp {
         reg::write(&format!("{KEY}\\DefaultIcon"), None, &format!("\"{exe}\",0"))?;
         reg::write(&format!("{KEY}\\shell\\open\\command"), None, &command)?;
         Ok(())
+    }
+
+    /// Takes `panoram://` away again when it points at this copy (uninstalling, install.rs).
+    pub fn unregister_scheme() {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let command = format!("\"{}\" \"%1\"", exe.to_string_lossy());
+        const KEY: &str = "Software\\Classes\\panoram";
+        #[cfg(not(debug_assertions))]
+        if reg::read(&format!("{KEY}\\shell\\open\\command")).as_deref() != Some(command.as_str()) {
+            return;
+        }
+        let _ = command;
+        let k = wide(KEY);
+        // SAFETY: the key's name ends in a nul.
+        unsafe { windows_sys::Win32::System::Registry::RegDeleteTreeW(windows_sys::Win32::System::Registry::HKEY_CURRENT_USER, k.as_ptr()) };
     }
 
     #[cfg(not(debug_assertions))]
