@@ -6,7 +6,8 @@
 //! exactly and at no cost. Otherwise a maths-reading model turns the picture into LaTeX: 22
 //! million weights for the picture and 8 million for writing, on the processor (net.rs). It
 //! runs on this computer only; the picture goes nowhere. It's fetched from Projord's download
-//! server the first time it's needed (60 MB), not with the app.
+//! server the first time it's needed (60 MB), not with the app. Newer versions come on the one
+//! update path (updates.rs `MATHS_READER`) once it's here, and go into use at its next use.
 
 mod net;
 
@@ -65,8 +66,12 @@ pub struct Reader {
 
 impl Reader {
     pub fn load(dir: &Path) -> Result<Reader> {
-        let bytes = std::fs::read(dir.join(WEIGHTS)).map_err(|e| anyhow!("couldn't read the maths reader: {e}"))?;
-        let tok = tokenizers::Tokenizer::from_file(dir.join(TOKENIZER)).map_err(|e| anyhow!("couldn't read the maths reader's tokens: {e}"))?;
+        Reader::load_files(&dir.join(WEIGHTS), &dir.join(TOKENIZER))
+    }
+
+    fn load_files(weights: &Path, tokenizer: &Path) -> Result<Reader> {
+        let bytes = std::fs::read(weights).map_err(|e| anyhow!("couldn't read the maths reader: {e}"))?;
+        let tok = tokenizers::Tokenizer::from_file(tokenizer).map_err(|e| anyhow!("couldn't read the maths reader's tokens: {e}"))?;
         Ok(Reader { net: net::Net::load(&bytes)?, tok })
     }
 
@@ -82,14 +87,41 @@ impl Reader {
 /// The reader, kept after its first use while Panoram runs (120 MB in memory).
 static READER: Mutex<Option<Reader>> = Mutex::new(None);
 
+/// Runs `f` with the reader, loading it first. Holding the lock, nothing else reads with it, so
+/// this is its safe point: a newer version that arrived goes into use here.
 fn with_reader<T>(f: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
     let mut slot = READER.lock().map_err(|_| anyhow!("the maths reader is busy"))?;
+    if crate::updates::take(&crate::updates::MATHS_READER) {
+        *slot = None;
+    }
     if slot.is_none() {
-        let d = dir();
-        crate::fetch::get("Pano's maths reader", &SOURCES, &files(&d), &std::sync::atomic::AtomicBool::new(false), &|_| {})?;
-        *slot = Some(Reader::load(&d)?);
+        *slot = Some(load_newest()?);
     }
     f(slot.as_ref().ok_or_else(|| anyhow!("the maths reader didn't load"))?)
+}
+
+/// The reader in use: an updated version's files where it has them, the fetched version's for the
+/// rest. An updated version that doesn't load goes back to the fetched one.
+fn load_newest() -> Result<Reader> {
+    let update = |name: &str| crate::updates::file(&crate::updates::MATHS_READER, name);
+    let (w, t) = (update(WEIGHTS), update(TOKENIZER));
+    if let (Some(w), Some(t)) = (&w, &t) {
+        match Reader::load_files(w, t) {
+            Ok(r) => return Ok(r),
+            Err(e) => crate::updates::refuse(&crate::updates::MATHS_READER, &e),
+        }
+    }
+    let d = dir();
+    crate::fetch::get("Pano's maths reader", &SOURCES, &files(&d), &std::sync::atomic::AtomicBool::new(false), &|_| {})?;
+    if w.is_some() || t.is_some() {
+        let w = update(WEIGHTS).unwrap_or_else(|| d.join(WEIGHTS));
+        let t = update(TOKENIZER).unwrap_or_else(|| d.join(TOKENIZER));
+        match Reader::load_files(&w, &t) {
+            Ok(r) => return Ok(r),
+            Err(e) => crate::updates::refuse(&crate::updates::MATHS_READER, &e),
+        }
+    }
+    Reader::load(&d)
 }
 
 /// LaTeX given as the page's own text: Wikipedia's maths carries `{\displaystyle ...}`.

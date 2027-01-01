@@ -1,7 +1,7 @@
 //! "Can interrupt" (owner, Dec 23, 2026): an item Projord approved may get the person's attention
 //! while Pano is asleep. It doesn't run the item's code while asleep: Panoram fires what it holds.
 //!
-//! - **Who can have it.** Only items in the reviewed list ([`crate::permissions::ITEM_PERMISSIONS`])
+//! - **Who can have it.** Only items in the reviewed list ([`crate::permissions::items`])
 //!   that declare it: Projord's own, and catalog items approved for this permission specifically.
 //!   Never an item added by web address or anything unreviewed, whatever the person says.
 //! - **A yes per item.** The first time an item needs it, Pano asks out loud ([`ask`], through the
@@ -82,8 +82,8 @@ pub fn never_asks(item: &str) -> bool {
 /// with this permission, and (a downloaded widget) its signed manifest declares the same alerts.
 /// None for anything else, whatever the person said.
 pub fn eligible(item: &str) -> Option<Vec<String>> {
-    let a = permissions::approved(item).filter(|a| a.permissions.contains(&CAN_INTERRUPT))?;
-    let reviewed: Vec<String> = a.alerts.iter().map(|x| x.id.to_string()).collect();
+    let a = permissions::approved(item).filter(|a| a.has(CAN_INTERRUPT))?;
+    let reviewed: Vec<String> = a.alerts.iter().map(|x| x.id.clone()).collect();
     if let Some(name) = item.strip_prefix("widget:") {
         let declared = crate::widgets::addon::declared_alerts(name);
         let both: Vec<String> = reviewed.into_iter().filter(|r| declared.contains(r)).collect();
@@ -109,7 +109,7 @@ pub fn allowed(item: &str) -> bool {
 }
 
 fn name_of(item: &str) -> String {
-    permissions::approved(item).map_or_else(|| item.rsplit(':').next().unwrap_or(item).to_string(), |a| a.name.to_string())
+    permissions::approved(item).map_or_else(|| item.rsplit(':').next().unwrap_or(item).to_string(), |a| a.name)
 }
 
 fn kind_of(item: &str) -> ItemKind {
@@ -181,8 +181,8 @@ pub fn sound_files(root: &Path, item: &str) -> Result<Vec<crate::fetch::File>> {
     let a = permissions::approved(item).ok_or_else(|| anyhow!("not reviewed"))?;
     let mut out = vec![];
     for x in a.alerts.iter().filter(|x| !x.sound.is_empty() && !x.sound.contains(['/', '\\']) && !x.sound.starts_with('.')) {
-        let to = items::path_in(root, item, kind_of(item), a.name, &sound_rel(item, x.sound))?;
-        out.push(crate::fetch::File::new(x.sound, to, x.sha256));
+        let to = items::path_in(root, item, kind_of(item), &a.name, &sound_rel(item, &x.sound))?;
+        out.push(crate::fetch::File::new(&x.sound, to, &x.sha256));
     }
     Ok(out)
 }
@@ -253,10 +253,10 @@ pub fn on_removed(item: &items::Item) {
 }
 
 /// Finds an item by what was said, among those that may interrupt.
-fn named(said: &str) -> Option<&'static permissions::ItemPermission> {
+fn named(said: &str) -> Option<permissions::ItemPermission> {
     let s = said.trim().to_lowercase();
     let s = s.trim_start_matches("the ");
-    permissions::ITEM_PERMISSIONS.iter().find(|i| i.name.to_lowercase() == s || i.item.rsplit(':').next() == Some(s))
+    permissions::items().iter().find(|i| i.name.to_lowercase() == s || i.item.rsplit(':').next() == Some(s)).cloned()
 }
 
 // --- Tools for the main model (descriptions are the open model's to write) ----------------------
@@ -276,11 +276,11 @@ pub fn run_tool(tool: &str, said: &str) -> Result<String> {
     };
     match tool {
         ALLOW_TOOL => {
-            ask(i.item)?;
+            ask(&i.item)?;
             Ok(format!("Okay, {} can get your attention while I'm asleep.", i.name))
         }
         REVOKE_TOOL => {
-            revoke(i.item)?;
+            revoke(&i.item)?;
             Ok(format!("Okay, {} won't wake me anymore.", i.name))
         }
         _ => Err(anyhow!("no tool called {tool}")),
@@ -450,12 +450,13 @@ fn sound_for(item: &str, alert: &str) -> Option<Arc<Vec<u8>>> {
     let b = if let Some(name) = item.strip_prefix("widget:") {
         crate::widgets::addon::alert_sound(name, alert)
     } else {
-        let a = permissions::approved(item)?.alerts.iter().find(|a| a.id == alert)?;
+        let reviewed = permissions::approved(item)?;
+        let a = reviewed.alerts.iter().find(|a| a.id == alert)?;
         if a.sound.is_empty() {
             return None;
         }
         // A reviewed connector's sounds ([`fetch_sounds`]); Panoram's own ring until they're here.
-        let b = std::fs::read(crate::config::app_dir().join(sound_rel(item, a.sound))).ok()?;
+        let b = std::fs::read(crate::config::app_dir().join(sound_rel(item, &a.sound))).ok()?;
         use sha2::Digest;
         (crate::fetch::hex(&sha2::Sha256::digest(&b)) == a.sha256.to_lowercase()).then_some(b)
     }?;

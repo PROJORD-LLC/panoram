@@ -8,11 +8,14 @@
 //! - `looks`: the style set's colours and opacities (`looks.json`, as `assets/projord-look.json`),
 //!   in the data group. Sizes stay built in: the widget packs get them with their data.
 //! - `sounds`: chimes (`<sound>.flac`), in the data group.
+//! - `permissions`: the reviewed list of what connectors and widgets may do (`permissions.json`,
+//!   permissions.rs), in the data group; made and signed in projord's publish, not here.
 //! - `pano-<widget>`: a widget drawn by a signed sandboxed module instead of its built-in code
 //!   (widgets/packed.rs), in the widgets group.
 //!
-//! The sources are in this repo; CI on main signs a pack whose files changed and publishes it
-//! (.github/workflows/packs-publish.yml), after the tests that check them pass.
+//! The sources of all but `permissions` are in this repo; CI on main signs a pack whose files
+//! changed and publishes it (.github/workflows/packs-publish.yml), after the tests that check them
+//! pass.
 
 use crate::updates::{self, Group, DATA, WIDGETS};
 use std::collections::HashMap;
@@ -21,12 +24,14 @@ use std::sync::{Arc, Mutex};
 /// The data packs besides each language's lines.
 pub const LOOKS: &str = "looks";
 pub const SOUNDS: &str = "sounds";
+pub const PERMISSIONS: &str = "permissions";
 
 /// Every pack Panoram fetches: its group and name.
 pub fn all() -> Vec<(&'static Group, String)> {
     let mut v: Vec<(&'static Group, String)> = crate::lang::LANGUAGES.iter().map(|l| (&DATA, text_pack(l.code))).collect();
     v.push((&DATA, LOOKS.into()));
     v.push((&DATA, SOUNDS.into()));
+    v.push((&DATA, PERMISSIONS.into()));
     v.extend(crate::widgets::packed::NAMES.iter().map(|n| (&WIDGETS, n.to_string())));
     v
 }
@@ -86,4 +91,10 @@ pub fn sound(name: &str) -> Option<Arc<Vec<u8>>> {
 /// The looks pack's file (as assets/projord-look.json), when one is in use.
 pub fn looks() -> Option<Arc<String>> {
     with(|c| c.looks.get_or_insert_with(|| updates::pack_file(&DATA, LOOKS, "looks.json").and_then(|b| String::from_utf8(b).ok()).map(Arc::new)).clone())
+}
+
+/// The permissions file (as assets/data/permissions.json), when one is in use. Read by
+/// permissions.rs, which keeps what it read per generation.
+pub fn permissions() -> Option<String> {
+    updates::pack_file(&DATA, PERMISSIONS, "permissions.json").and_then(|b| String::from_utf8(b).ok())
 }

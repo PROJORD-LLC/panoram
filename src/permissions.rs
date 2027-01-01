@@ -1,14 +1,22 @@
 //! What a widget or connector may do, in plain words, and which items Projord approved for "Can
-//! interrupt" (owner, Dec 23, 2026). A copy, word for word, of the one source: the projord repo's
-//! `js/data/connectors.js` (`PERMISSIONS`, `PERMISSION_STATES`, `ITEM_PERMISSIONS`), which
-//! Connections on accounts.projord.com uses too. Change the words
-//! there first; projord's `npm run check:permissions` fails while this copy differs.
+//! interrupt" (owner, Dec 23, 2026). The words (`PERMISSIONS`, `STATES`) are a copy, word for word,
+//! of the projord repo's `js/data/connectors.js`, which Connections on accounts.projord.com uses
+//! too; projord's `npm run check:permissions` fails while they differ.
 //!
-//! - `can-interrupt` is the only one that needs a yes (interruptions.rs). An item not in
-//!   [`ITEM_PERMISSIONS`] can never have it: not one added by web address, not anything unreviewed,
+//! The reviewed list ([`items`]) is data that changes without a Panoram release: the signed
+//! `permissions` file in the data group (packs.rs), made from projord's `ITEM_PERMISSIONS` and
+//! signed in projord's publish (plan AG3). The copy built into the app
+//! (`assets/data/permissions.json`, refreshed from the live signed file by the release build,
+//! scripts/data-builtin.mjs) is the fallback: offline, first start, a file refused.
+//!
+//! - `can-interrupt` is the only one that needs a yes (interruptions.rs). An item not in the
+//!   reviewed list can never have it: not one added by web address, not anything unreviewed,
 //!   whatever the person says.
 //! - The other four come from a downloaded widget's signed manifest (its outputs `say`, `sound`,
 //!   `save`, its input `pointer`) and are part of installing it.
+
+use serde::Deserialize;
+use std::sync::{Arc, Mutex};
 
 /// One permission: its id, its name and what it means, as people read and hear them.
 pub struct Permission {
@@ -30,36 +38,92 @@ pub const STATES: &[(&str, &str)] = &[("not-asked", "Not asked yet"), ("allowed"
 
 /// One alert type an item may raise: its id, its name, and (for an item not made by Projord) its
 /// sound's file and SHA-256, reviewed with it.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Alert {
-    pub id: &'static str,
+    pub id: String,
     /// Its name as Connections and the guide show it.
     #[allow(dead_code)]
-    pub name: &'static str,
-    pub sound: &'static str,
-    pub sha256: &'static str,
+    pub name: String,
+    #[serde(default)]
+    pub sound: String,
+    #[serde(default)]
+    pub sha256: String,
 }
 
 /// An item Projord reviewed and approved, with what it may do.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct ItemPermission {
     /// Its id among the installed items (`connector:clock`, `widget:sketch`).
-    pub item: &'static str,
-    pub name: &'static str,
+    pub item: String,
+    pub name: String,
     /// Made by Projord.
+    #[serde(default)]
     pub own: bool,
     /// May send live events through Projord (needs a key).
+    #[serde(default)]
     pub live: bool,
-    pub permissions: &'static [&'static str],
-    pub alerts: &'static [Alert],
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub alerts: Vec<Alert>,
 }
 
-pub const ITEM_PERMISSIONS: &[ItemPermission] = &[ItemPermission {
-    item: "connector:clock",
-    name: "Clock",
-    own: true,
-    live: false,
-    permissions: &["can-interrupt"],
-    alerts: &[Alert { id: "alarm", name: "Alarm", sound: "", sha256: "" }, Alert { id: "timer", name: "Timer", sound: "", sha256: "" }],
-}];
+impl ItemPermission {
+    pub fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
+    }
+}
+
+#[derive(Deserialize)]
+struct List {
+    items: Vec<ItemPermission>,
+}
+
+/// The reviewed list built into the app.
+const BUILT_IN: &str = include_str!("../assets/data/permissions.json");
+
+/// The reviewed list in `text`, when it reads and every entry is well formed; else None, and the
+/// whole file is refused (never part of it).
+fn parse(text: &str) -> Option<Vec<ItemPermission>> {
+    let list: List = serde_json::from_str(text).ok()?;
+    list.items.iter().all(well_formed).then_some(list.items)
+}
+
+/// Known permissions, an item id of the allowed shape, alert ids in shape and at most eight, and an
+/// item not made by Projord carrying each alert's sound file and its SHA-256.
+fn well_formed(i: &ItemPermission) -> bool {
+    let id_ok = |s: &str| !s.is_empty() && s.split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+    let item_ok = i.item.strip_prefix("connector:").or_else(|| i.item.strip_prefix("widget:")).is_some_and(id_ok);
+    let sound_ok = |a: &Alert| !a.sound.is_empty() && !a.sound.contains(['/', '\\']) && !a.sound.starts_with('.') && a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+    item_ok
+        && !i.name.trim().is_empty()
+        && i.permissions.iter().all(|p| get(p).is_some())
+        && i.alerts.len() <= ALERTS_MAX
+        && i.alerts.iter().all(|a| alert_id_ok(&a.id))
+        && (i.own || i.alerts.iter().all(sound_ok))
+}
+
+/// The reviewed list as read, with the update path's generation it was read at.
+static READ: Mutex<Option<(u64, Arc<Vec<ItemPermission>>)>> = Mutex::new(None);
+
+/// The reviewed list in use: the signed file from the update path when one is here and reads, else
+/// the copy built into the app. Read again when the update path's generation moves.
+pub fn items() -> Arc<Vec<ItemPermission>> {
+    let generation = crate::updates::generation();
+    let mut g = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = g.as_ref() {
+        if *at == generation {
+            return list.clone();
+        }
+    }
+    let list = Arc::new(crate::packs::permissions().and_then(|t| parse(&t)).unwrap_or_else(built_in));
+    *g = Some((generation, list.clone()));
+    list
+}
+
+fn built_in() -> Vec<ItemPermission> {
+    parse(BUILT_IN).unwrap_or_default()
+}
 
 pub const CAN_INTERRUPT: &str = "can-interrupt";
 
@@ -74,8 +138,8 @@ pub fn state_words(id: &str) -> &'static str {
 }
 
 /// What Projord approved for this item, if anything.
-pub fn approved(item: &str) -> Option<&'static ItemPermission> {
-    ITEM_PERMISSIONS.iter().find(|i| i.item == item)
+pub fn approved(item: &str) -> Option<ItemPermission> {
+    items().iter().find(|i| i.item == item).cloned()
 }
 
 /// Whether an alert id has the allowed shape: a lowercase letter, then up to 31 lowercase
@@ -106,18 +170,32 @@ pub fn of_widget(inputs: &[String], outputs: &[String]) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
-    /// The reviewed list is well formed: known permissions, alert ids in shape, at most eight, and
-    /// an item not made by Projord carries each alert's sound and its SHA-256.
+    /// The built-in reviewed list reads and is well formed, and Clock is in it (Pano's alarms and
+    /// timers interrupt through it).
     #[test]
-    fn the_reviewed_list_is_well_formed() {
-        for i in ITEM_PERMISSIONS {
-            assert!(i.permissions.iter().all(|p| get(p).is_some()), "{}", i.item);
-            assert!(i.alerts.len() <= ALERTS_MAX && i.alerts.iter().all(|a| alert_id_ok(a.id)), "{}", i.item);
-            if !i.own {
-                assert!(i.alerts.iter().all(|a| !a.sound.is_empty() && a.sha256.len() == 64), "{}", i.item);
-            }
-        }
+    fn the_built_in_list_is_well_formed() {
+        let list = parse(BUILT_IN).expect("assets/data/permissions.json reads and is well formed");
+        assert!(list.iter().any(|i| i.item == "connector:clock" && i.own && i.has(CAN_INTERRUPT)));
         assert!(alert_id_ok("arrival") && alert_id_ok("gate-change") && !alert_id_ok("Arrival") && !alert_id_ok("1x") && !alert_id_ok(&"a".repeat(33)));
+    }
+
+    /// A signed file with one bad entry is refused whole, so the built-in list stays in use.
+    #[test]
+    fn a_file_with_a_bad_entry_is_refused_whole() {
+        let good = r#"{"item":"connector:clock","name":"Clock","own":true,"permissions":["can-interrupt"],"alerts":[{"id":"alarm","name":"Alarm"}]}"#;
+        assert_eq!(parse(&format!(r#"{{"items":[{good}]}}"#)).map(|l| l.len()), Some(1));
+        for bad in [
+            r#"{"item":"connector:x","name":"X","permissions":["can-do-anything"]}"#,
+            r#"{"item":"connector:x","name":"X","permissions":["can-interrupt"],"alerts":[{"id":"ring","name":"Ring"}]}"#,
+            r#"{"item":"connector:x","name":"X","permissions":["can-interrupt"],"alerts":[{"id":"ring","name":"Ring","sound":"../ring.flac","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
+            r#"{"item":"program:x","name":"X"}"#,
+            r#"{"item":"connector:x","name":"X","own":true,"alerts":[{"id":"A","name":"A"}]}"#,
+        ] {
+            assert_eq!(parse(&format!(r#"{{"items":[{good},{bad}]}}"#)), None, "{bad}");
+        }
+        assert_eq!(parse("not json"), None);
+        let reviewed = r#"{"item":"connector:flights","name":"Flights","live":true,"permissions":["can-interrupt"],"alerts":[{"id":"gate-change","name":"Gate change","sound":"gate.flac","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#;
+        assert!(parse(&format!(r#"{{"items":[{good},{reviewed}]}}"#)).is_some());
     }
 
     #[test]
