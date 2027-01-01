@@ -217,7 +217,7 @@ the files are there. The workflow signs the release list with the `UPDATE_SIGNIN
 
 ## License
 
-[MIT](LICENSE) © 2026 PROJORD LLC
+[MIT](LICENSE) © 2026-2027 PROJORD LLC
 
 Every copy of Panoram carries [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt): the copyright notice
 and licence of each model, dictionary, font and crate in it made by others, made by
