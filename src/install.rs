@@ -54,7 +54,7 @@ mod imp {
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
     fn dir() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("Panoram"))
+        Some(crate::user_dirs::data_local_dir()?.join("Programs").join("Panoram"))
     }
 
     fn same(a: &Path, b: &Path) -> bool {
@@ -66,7 +66,7 @@ mod imp {
 
     pub fn handover() -> Result<()> {
         let exe = std::env::current_exe()?;
-        let dir = dir().context("no LOCALAPPDATA folder")?;
+        let dir = dir().context("no local AppData folder")?;
         let target = dir.join("Panoram.exe");
         if same(&exe, &target) {
             // The installed copy: the Apps entry shows this version (after an update too).
@@ -116,7 +116,6 @@ mod imp {
             ("InstallLocation", &location),
             ("UninstallString", &uninstall),
             ("QuietUninstallString", &uninstall),
-            ("URLInfoAbout", "https://projord.com/panoram"),
         ] {
             write_text(APPS_KEY, name, value)?;
         }
