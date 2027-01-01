@@ -63,6 +63,16 @@ if [ -n "$release" ] && ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/
   exit 1
 fi
 
+# A release builds from main only: work made since the last release on a branch or in a worktree of
+# any Projord repo is landed on main or parked with a reason first (unlanded.mjs, private docs repo).
+if [ -n "$release" ] && [ -f "$main/docs/scripts/unlanded.mjs" ] && command -v node >/dev/null 2>&1; then
+  prev=$(git describe --tags --abbrev=0 --match 'v*' "$pushed^" 2>/dev/null || true)
+  if [ -n "$prev" ] && ! node "$main/docs/scripts/unlanded.mjs" --since "$prev"; then
+    echo "Release refused: work not on main since $prev (above)." >&2
+    exit 1
+  fi
+fi
+
 # Key names follow PROVIDER_PURPOSE_KIND and every secret the code reads is listed (projord-ops keys:check).
 ops="$(cd "$(git rev-parse --git-common-dir)/../.." && pwd)/projord-ops/bin/check.js"
 if [ -f "$ops" ] && command -v node >/dev/null 2>&1; then
