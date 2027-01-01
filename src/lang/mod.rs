@@ -78,9 +78,6 @@ pub struct Language {
     /// First words of an obvious command ("abre", "cierra"): sent straight to the AI, as English's
     /// list in router.rs `obvious_command` is. Japanese: the endings ("を開いて").
     pub verbs: &'static [&'static str],
-    /// How the English speech model writes a yes in this language ("sí" as "See"): the setup's
-    /// offer of the computer's language is heard before this language's model is downloaded.
-    pub offer_yes: &'static [&'static str],
     /// The verb comes last in a command (Hindi: "क्रोम खोलो").
     pub verbs_last: bool,
     /// Pano's lines: "English line\tline in this language", one a line.
@@ -473,21 +470,17 @@ pub fn asks_switch(text: &str) -> Option<&'static Language> {
     (asks || alone).then_some(lang)
 }
 
-/// A yes to "shall we carry on in Spanish?", heard by the English model: a yes in English, the
-/// language's own yes as the English model writes it, or the language's name.
-pub fn is_offer_yes(lang: &Language, heard: &str) -> bool {
-    let t = norm(heard, true);
-    let words: Vec<&str> = t.split(' ').collect();
-    if words.iter().any(|w| ["no", "nope", "english", "non", "nah"].contains(w)) {
-        return false;
+/// A wish to use English, said after Pano starts in the computer's language: asking to switch
+/// to English, or English's name in any of Pano's languages ("English, please", "inglés").
+pub fn wants_english(heard: &str) -> bool {
+    if asks_switch(heard).is_some_and(|l| l.code == "en") {
+        return true;
     }
-    let t = t.trim_start_matches("pano ").to_string();
-    let english_yes = ["yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please", "sure thing", "let's do it", "go ahead"];
-    english_yes.iter().any(|y| t == *y || t.starts_with(&format!("{y} ")))
-        || lang.offer_yes.iter().any(|y| t == *y || t.starts_with(&format!("{y} ")))
-        || lang.names.iter().any(|n| t.contains(n))
-        || asks_switch(heard).is_some_and(|l| l.code == lang.code)
-        || matches!(canonical_in(lang, heard), Some("yes" | "go ahead"))
+    let en = LANGUAGES[0];
+    LANGUAGES.iter().any(|l| {
+        let t = norm(heard, l.spaced);
+        en.names.iter().any(|n| if l.spaced { format!(" {t} ").contains(&format!(" {n} ")) } else { t.contains(n) })
+    })
 }
 
 /// A line in a given language, whichever Pano speaks now (the setup's offer).
@@ -529,10 +522,43 @@ pub fn tr(text: &str) -> Cow<'_, str> {
     if is_english() {
         return Cow::Borrowed(text);
     }
-    match table(current()).find(text) {
+    let lang = current();
+    match table(lang).find(text).or_else(|| by_sentence(table(lang), text, lang.spaced)) {
         Some(t) => Cow::Owned(t),
         None => Cow::Borrowed(text),
     }
+}
+
+/// A line made of several sentences that isn't in the table whole (a question put together from
+/// parts, like the door's): each sentence found on its own, the rest left as they are. None when
+/// no sentence is found.
+fn by_sentence(table: &Table, text: &str, spaced: bool) -> Option<String> {
+    let mut sentences = vec![];
+    let mut start = 0;
+    let b = text.as_bytes();
+    for (i, c) in text.char_indices() {
+        if matches!(c, '.' | '?' | '!') && b.get(i + 1) == Some(&b' ') {
+            sentences.push(&text[start..=i]);
+            start = i + 2;
+        }
+    }
+    sentences.push(&text[start..]);
+    if sentences.len() < 2 {
+        return None;
+    }
+    let mut found = false;
+    let out: Vec<String> = sentences
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| match table.find(s) {
+            Some(t) => {
+                found = true;
+                t
+            }
+            None => s.to_string(),
+        })
+        .collect();
+    found.then(|| out.join(if spaced { " " } else { "" }))
 }
 
 /// One language's lines, read once.
@@ -782,6 +808,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_each_sentence_of_a_line_put_together() {
+        let es = by_code("es").unwrap();
+        let t = table(es);
+        let q = "Emptying the Recycle Bin deletes 14 items (3.2 GB) for good. The biggest is setup.iso (2.1 GB). They can't be brought back. Should I empty it? Something not in the table.";
+        let out = t.find(q).or_else(|| by_sentence(t, q, es.spaced)).expect("translated");
+        assert!(out.contains("14") && out.contains("setup.iso") && out.ends_with("Something not in the table."), "{out}");
+        assert!(!out.starts_with("Emptying"), "{out}");
+        assert_eq!(by_sentence(t, "Not a line at all.", true), None);
+    }
+
+    #[test]
     fn finds_lines_with_values() {
         let t = Table::parse("Hello.\tHola.\nDownloading Pano's voice\u{2026} {n}%\tDescargando la voz de Pano\u{2026} {n} %\n{} is on.\t{} está activado.\nspoken replies\trespuestas habladas\nFrom {a} to {b}.\tA {b} desde {a}.");
         assert_eq!(t.find("Hello.").as_deref(), Some("Hola."));
@@ -811,13 +848,12 @@ mod tests {
     }
 
     #[test]
-    fn hears_a_yes_to_the_offer() {
-        let es = by_code("es").unwrap();
-        for t in ["See.", "Sí, por favor", "Yes", "Español", "Yeah, Spanish please"] {
-            assert!(is_offer_yes(es, t), "{t}");
+    fn hears_a_wish_for_english() {
+        for t in ["English, please", "Inglés", "En inglés, por favor", "speak English", "英語で", "अंग्रेज़ी में बोलो"] {
+            assert!(wants_english(t), "{t}");
         }
-        for t in ["No.", "English, please", "What?", "Open Chrome"] {
-            assert!(!is_offer_yes(es, t), "{t}");
+        for t in ["Sí", "Vale", "What?", "Open Chrome", "Español"] {
+            assert!(!wants_english(t), "{t}");
         }
     }
 

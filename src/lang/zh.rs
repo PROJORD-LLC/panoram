@@ -35,7 +35,6 @@ pub static LANG: Language = Language {
         ("边", ""), ("面", ""), ("角", ""), ("屏幕", ""), ("的", ""), ("移", ""),
     ],
     verbs: &["打开", "关闭", "关掉", "点击", "按", "输入", "搜索", "滚动", "播放", "暂停", "复制", "粘贴", "保存", "发送", "切换到", "最小化", "选择", "刷新"],
-    offer_yes: &["shi", "shir", "dui", "duh way", "hao", "hao de", "ke yi", "hang"],
     verbs_last: false,
     text: include_str!("text/zh.tsv"),
 };

@@ -35,7 +35,6 @@ pub static LANG: Language = Language {
         ("um pouco", "a little"), ("um pouquinho", "a little"), ("seu lugar", "back"),
     ],
     verbs: &["abre", "abra", "fecha", "feche", "clica", "clique", "aperta", "digita", "escreve", "procura", "pesquisa", "desce", "sobe", "coloca", "toca", "copia", "cola", "salva", "envia", "manda", "minimiza", "seleciona", "recarrega"],
-    offer_yes: &["sim", "seem", "sing", "seen", "si", "claro", "pode", "beleza"],
     verbs_last: false,
     text: include_str!("text/pt-BR.tsv"),
 };

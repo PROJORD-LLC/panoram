@@ -108,10 +108,8 @@ Okay, the checkout's closed.	ठीक है, चेकआउट बंद ह�
 That's the start of the chat.	चैट की शुरुआत यहीं से है।
 Only the Training Program's recording can be paused, and you haven't joined it.	सिर्फ़ ट्रेनिंग प्रोग्राम की रिकॉर्डिंग पॉज़ हो सकती है, और आप उसमें शामिल नहीं हुए हैं।
 Recording paused. Let me know when you'd like me to go on.	रिकॉर्डिंग पॉज़ है। जब चाहें कि मैं जारी रखूँ, तो बता दें।
-I can speak {} too. Shall we carry on in {}?	मैं {} भी बोल सकती हूँ। क्या हम {} में बात करें?
 Recording again.	फिर से रिकॉर्डिंग हो रही है।
 Now, what would you like?	अब बताइए, आप क्या चाहेंगे?
-Okay, I'll speak {} from now on.	ठीक है, अब से मैं {} बोलूँगी।
 Okay, English it is. You can ask me to speak another language anytime.	ठीक है, अंग्रेज़ी ही सही। आप जब चाहें मुझे कोई और भाषा बोलने को कह सकते हैं।
 The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	अब शर्तें आएँगी, अंग्रेज़ी में: वही वर्ज़न मान्य है। जब आप तैयार हों, अंग्रेज़ी में “I agree” कहकर सहमति दें।
 Stopped: you took over. I can pick up where I left off whenever you like.	रुक गई: आपने कंट्रोल ले लिया। आप जब चाहें, मैं वहीं से आगे बढ़ सकती हूँ जहाँ रुकी थी।
@@ -492,3 +490,45 @@ Pano's name model	Pano का नाम मॉडल
 Projord's game model	Projord का गेम मॉडल
 {}'s sounds	{} की आवाज़ें
 the {} widget	{} विजेट
+Your browser says this site is dangerous.	आपका ब्राउज़र कह रहा है कि यह साइट खतरनाक है।
+Should I go on anyway?	क्या फिर भी आगे बढ़ूँ?
+This looks like a common scam page.	यह एक आम धोखाधड़ी वाला पेज लग रहा है।
+Real companies don't ask you to call a number like this.	असली कंपनियाँ इस तरह किसी नंबर पर कॉल करने को नहीं कहतीं।
+Should I close the tab?	क्या मैं टैब बंद कर दूँ?
+Windows stopped an unrecognised program from starting.	Windows ने एक अनजान प्रोग्राम को शुरू होने से रोक दिया।
+Should I go on?	क्या आगे बढ़ूँ?
+Your Mac is warning about an app it can't check.	आपका Mac एक ऐसे ऐप के बारे में चेतावनी दे रहा है जिसे वह जाँच नहीं सकता।
+{what} is a program downloaded from the internet.	{what} इंटरनेट से डाउनलोड किया गया प्रोग्राम है।
+Should I open it?	क्या मैं इसे खोलूँ?
+The system is warning about running a downloaded program.	सिस्टम डाउनलोड किए गए प्रोग्राम को चलाने के बारे में चेतावनी दे रहा है।
+Windows is asking for administrator permission, and only you can answer it.	Windows व्यवस्थापक की अनुमति माँग रहा है, और इसका जवाब सिर्फ़ आप दे सकते हैं।
+Should I carry on after that?	क्या उसके बाद मैं आगे बढ़ूँ?
+Your Mac is asking for an administrator's password, and only you can answer it.	आपका Mac व्यवस्थापक का पासवर्ड माँग रहा है, और इसका जवाब सिर्फ़ आप दे सकते हैं।
+The system is asking for an administrator's password, and only you can answer it.	सिस्टम व्यवस्थापक का पासवर्ड माँग रहा है, और इसका जवाब सिर्फ़ आप दे सकते हैं।
+Your antivirus is warning about a threat.	आपका एंटीवायरस एक खतरे की चेतावनी दे रहा है।
+Should I open {av} so you can check it?	क्या मैं {av} खोलूँ ताकि आप इसे जाँच सकें?
+I'll stop here so you can check it.	मैं यहीं रुकता हूँ ताकि आप इसे जाँच सकें।
+This sign-in page is on {domain}, which isn't {brand}'s site.	यह साइन-इन पेज {domain} पर है, जो {brand} की साइट नहीं है।
+This sign-in page is on {domain}, not {brand}'s site.	यह साइन-इन पेज {domain} पर है, {brand} की साइट पर नहीं।
+Your browser warned that site is dangerous, so I went back.	आपके ब्राउज़र ने चेतावनी दी कि वह साइट खतरनाक है, इसलिए मैं वापस आ गया।
+I closed it.	मैंने उसे बंद कर दिया।
+Should I open {av} so you can run a scan?	क्या मैं {av} खोलूँ ताकि आप स्कैन चला सकें?
+The {bin} looks empty.	{bin} खाली लग रहा है।
+Should I empty it anyway?	क्या फिर भी इसे खाली कर दूँ?
+Emptying the {bin} deletes {name} ({size}) for good.	{bin} खाली करने से {name} ({size}) हमेशा के लिए मिट जाएगा।
+It can't be brought back.	इसे वापस नहीं लाया जा सकेगा।
+Should I empty it?	क्या मैं इसे खाली कर दूँ?
+Emptying the {bin} deletes {n} items ({size}) for good.	{bin} खाली करने से {n} आइटम ({size}) हमेशा के लिए मिट जाएँगे।
+The biggest is {name} ({size}).	सबसे बड़ा {name} ({size}) है।
+They can't be brought back.	इन्हें वापस नहीं लाया जा सकेगा।
+Emptying the {bin} deletes {n} items for good.	{bin} खाली करने से {n} आइटम हमेशा के लिए मिट जाएँगे।
+Emptying the {bin} deletes everything in it for good.	{bin} खाली करने से उसमें रखी हर चीज़ हमेशा के लिए मिट जाएगी।
+This deletes what's selected for good, skipping the {bin}.	इससे चुनी गई चीज़ें {bin} में गए बिना हमेशा के लिए मिट जाएँगी।
+Should I run it?	क्या मैं इसे चलाऊँ?
+This command deletes {targets} for good.	यह कमांड {targets} को हमेशा के लिए मिटा देगा।
+Recycle Bin	रीसायकल बिन
+Trash	ट्रैश
+The screen shows {n} selected.	स्क्रीन पर {n} चुने हुए दिख रहे हैं।
+I can't tell how many it would touch.	मैं नहीं बता सकता कि इससे कितनी चीज़ें प्रभावित होंगी।
+I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	मैं {} में बात करूँगा, जो इस कंप्यूटर की भाषा है। अगर आप अंग्रेज़ी चाहें, तो बता दीजिए।
+Okay, I'll speak {} from now on.	ठीक है, अब से मैं {} बोलूँगी।

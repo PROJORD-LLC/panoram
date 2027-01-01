@@ -96,48 +96,49 @@ fn sleep_by_voice(running: &AtomicBool) {
     crate::voice::SPEECH.notify();
 }
 
-/// At the first setup, on a computer set to one of Pano's other languages: Pano asks, in that
-/// language and its voice, whether to carry on in it. Heard by the English speech model (the
-/// other language's is downloaded only once it's picked), so a yes is taken in English, as the
-/// English model writes the language's own yes ("sí" comes out "See"), or as the language's name.
-/// Anything else, or nothing for 20 seconds, stays in English; the language can be changed
-/// anytime by asking.
-fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &voice::Speak, voice_meter: Arc<VoiceMeter>) {
+/// At the first setup, on a computer set to one of Pano's other languages: Pano starts in that
+/// language and its voice (owner, Dec 28, 2026: Pano starts in the person's language), says so,
+/// and listens a moment for a wish to use English instead; anything else, or nothing, stays in
+/// the computer's language. The language can be changed anytime by asking. Without that
+/// language's voice (the download fails), setup stays in English.
+fn start_in_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &voice::Speak, voice_meter: Arc<VoiceMeter>) {
     crate::profile::set_language_offered();
     if crate::voices::ensure_pack(l.code).is_err() {
         return;
     }
-    let ask = crate::lang::tr_in(l, &format!("I can speak {} too. Shall we carry on in {}?", l.own_name, l.own_name));
-    ui.message(ask.clone());
-    let _ = speak.send(voice::in_voices(&[(l.voices[0], ask)]));
+    crate::lang::set(l.code);
+    crate::settings::save_language(l.code);
+    let said = crate::lang::tr_in(l, &format!("I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.", l.own_name));
+    ui.message(said.clone());
+    let _ = speak.send(voice::in_voices(&[(l.voices[0], said)]));
     let listening = Arc::new(AtomicBool::new(true));
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(listening.clone(), echo.clone(), tx, ui.clone(), voice_meter);
     let started = Instant::now();
-    let mut yes = false;
-    while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(20) {
+    let mut english = false;
+    while running.load(Ordering::Relaxed) && started.elapsed() < START_LISTEN {
         let Ok(heard) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
         if heard.doubtful || heard.over_pano {
             continue;
         }
         ui.user(heard.text.clone());
-        yes = crate::lang::is_offer_yes(l, &heard.text);
+        english = crate::lang::wants_english(&heard.text);
         break;
     }
     listening.store(false, Ordering::Relaxed);
-    if yes {
-        crate::lang::set(l.code);
-        crate::settings::save_language(l.code);
-        let line = crate::lang::tr_in(l, &format!("Okay, I'll speak {} from now on.", l.own_name));
-        ui.message(line.clone());
+    if english {
+        crate::lang::set("en");
+        crate::settings::save_language("en");
+        let line = "Okay, English it is. You can ask me to speak another language anytime.";
+        ui.message(line);
         let _ = speak.send(format!("{}{}", voice::ALWAYS, line));
-    } else {
-        ui.message("Okay, English it is. You can ask me to speak another language anytime.");
-        let _ = speak.send(format!("{}{}", voice::ALWAYS, "Okay, English it is. You can ask me to speak another language anytime."));
     }
     // The answer's ears stop before the next ones start.
     std::thread::sleep(Duration::from_millis(400));
 }
+
+/// How long Pano listens for a wish to use English after starting in the computer's language.
+const START_LISTEN: Duration = Duration::from_secs(8);
 
 /// Said before the terms in another language (translated when shown and said, lang/mod.rs).
 const TERMS_IN_ENGLISH: &str = "The terms come next, in English: that's the version that counts. When you're ready, agree by saying \u{201c}I agree\u{201d} in English.";
@@ -153,10 +154,10 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
     crate::overlay::wait_for_intro();
     let echo = Arc::new(voice::Echo::default());
     let speak = voice::spawn(running.clone(), echo.clone());
-    // The computer's language, offered once before anything else (plan part I).
+    // The computer's language, started in once before anything else (plan part I).
     if !agreement::accepted() && crate::lang::is_english() && !crate::profile::language_offered() {
         if let Some(l) = crate::lang::computer() {
-            offer_language(l, ui, running, &echo, &speak, voice_meter.clone());
+            start_in_language(l, ui, running, &echo, &speak, voice_meter.clone());
         }
     }
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();

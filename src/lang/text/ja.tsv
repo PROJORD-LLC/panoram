@@ -108,10 +108,8 @@ Okay, the checkout's closed.	わかりました。購入画面を閉じました
 That's the start of the chat.	ここがチャットの最初です。
 Only the Training Program's recording can be paused, and you haven't joined it.	一時停止できるのはトレーニングプログラムの録画だけですが、まだ参加していません。
 Recording paused. Let me know when you'd like me to go on.	録画を一時停止しました。続けてほしいときは教えてください。
-I can speak {} too. Shall we carry on in {}?	{}も話せます。このまま{}で話しましょうか？
 Recording again.	録画を再開しました。
 Now, what would you like?	では、何をしましょうか？
-Okay, I'll speak {} from now on.	わかりました。これからは{}で話します。
 Okay, English it is. You can ask me to speak another language anytime.	わかりました、英語のままにします。ほかの言語で話してほしいときは、いつでも言ってください。
 The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	次は利用規約です。正式なのは英語版なので、英語でお伝えします。準備ができたら、英語で“I agree”と言って同意してください。
 Stopped: you took over. I can pick up where I left off whenever you like.	停止しました：あなたが操作を始めたので。言ってもらえれば、いつでも続きからやります。
@@ -492,3 +490,45 @@ Pano's name model	Panoの名前モデル
 Projord's game model	Projordのゲームモデル
 {}'s sounds	{}のサウンド
 the {} widget	{}ウィジェット
+Your browser says this site is dangerous.	ブラウザーがこのサイトは危険だと警告しています。
+Should I go on anyway?	それでも続けますか？
+This looks like a common scam page.	よくある詐欺ページのようです。
+Real companies don't ask you to call a number like this.	本物の会社がこのように電話番号へ電話させることはありません。
+Should I close the tab?	タブを閉じますか？
+Windows stopped an unrecognised program from starting.	Windows が認識できないプログラムの起動を止めました。
+Should I go on?	続けますか？
+Your Mac is warning about an app it can't check.	Mac が確認できないアプリについて警告しています。
+{what} is a program downloaded from the internet.	{what} はインターネットからダウンロードしたプログラムです。
+Should I open it?	開きますか？
+The system is warning about running a downloaded program.	ダウンロードしたプログラムの実行についてシステムが警告しています。
+Windows is asking for administrator permission, and only you can answer it.	Windows が管理者の許可を求めています。答えられるのはあなただけです。
+Should I carry on after that?	そのあと続けますか？
+Your Mac is asking for an administrator's password, and only you can answer it.	Mac が管理者のパスワードを求めています。答えられるのはあなただけです。
+The system is asking for an administrator's password, and only you can answer it.	システムが管理者のパスワードを求めています。答えられるのはあなただけです。
+Your antivirus is warning about a threat.	ウイルス対策ソフトが脅威を警告しています。
+Should I open {av} so you can check it?	確認できるように {av} を開きますか？
+I'll stop here so you can check it.	確認できるように、ここで止めます。
+This sign-in page is on {domain}, which isn't {brand}'s site.	このサインインページは {domain} にあり、{brand} のサイトではありません。
+This sign-in page is on {domain}, not {brand}'s site.	このサインインページは {brand} のサイトではなく {domain} にあります。
+Your browser warned that site is dangerous, so I went back.	ブラウザーがそのサイトは危険だと警告したので、前のページに戻りました。
+I closed it.	閉じました。
+Should I open {av} so you can run a scan?	スキャンできるように {av} を開きますか？
+The {bin} looks empty.	{bin}は空のようです。
+Should I empty it anyway?	それでも空にしますか？
+Emptying the {bin} deletes {name} ({size}) for good.	{bin}を空にすると、{name}（{size}）は完全に削除されます。
+It can't be brought back.	元に戻すことはできません。
+Should I empty it?	空にしますか？
+Emptying the {bin} deletes {n} items ({size}) for good.	{bin}を空にすると、{n} 個の項目（{size}）が完全に削除されます。
+The biggest is {name} ({size}).	いちばん大きいのは {name}（{size}）です。
+They can't be brought back.	元に戻すことはできません。
+Emptying the {bin} deletes {n} items for good.	{bin}を空にすると、{n} 個の項目が完全に削除されます。
+Emptying the {bin} deletes everything in it for good.	{bin}を空にすると、中のものがすべて完全に削除されます。
+This deletes what's selected for good, skipping the {bin}.	選択したものを{bin}に入れずに完全に削除します。
+Should I run it?	実行しますか？
+This command deletes {targets} for good.	このコマンドは {targets} を完全に削除します。
+Recycle Bin	ごみ箱
+Trash	ゴミ箱
+The screen shows {n} selected.	画面では {n} 個が選択されています。
+I can't tell how many it would touch.	いくつに影響するかはわかりません。
+I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	このコンピューターの言語、{}で進めます。英語がよければ、そう言ってください。
+Okay, I'll speak {} from now on.	わかりました。これからは{}で話します。
