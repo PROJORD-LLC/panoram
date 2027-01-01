@@ -148,7 +148,7 @@ pub fn search(query: &str) -> Result<Vec<Listing>> {
 fn from_projord(query: &str) -> Result<Vec<Listing>> {
     let url = format!("{}/api/connectors?q={}", crate::account::ACCOUNTS_URL, encode(query.trim()));
     crate::gate::check(&url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
+    let agent: ureq::Agent = crate::net::builder().timeout_global(Some(Duration::from_secs(8))).build().into();
     let mut res = agent.get(&url).call().map_err(|e| anyhow!("couldn't reach Projord connectors: {e}"))?;
     let body: Value = res.body_mut().with_config().limit(1 << 20).read_json()?;
     projord_listings(&body).ok_or_else(|| anyhow!("Projord connectors answered without results"))
