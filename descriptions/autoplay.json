@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool launches a game for the system to play automatically, either until a specific time or until a user intervenes, then captures the screen to show the result.",
+  "description": "This tool starts a game when available, checks for user permission if the game is watched, plays the game for a set time or until stopped, and then captures the updated game screen.",
   "use": false,
   "sources": [
     {
@@ -35,9 +35,29 @@
   "code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "behaviour_sha256": "596e06bf74d4d1526cc1869d96da8dac7158254857267e9e7e985f4f4943c761",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "3f07d43f9e0a7f52e13a19388911f825c11f91251ce5a88fdd587c2085cf8cfe",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
   "model": "open-model-28c38ce3",
-  "score": null,
+  "score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "s-play-game"
+    ],
+    "runs": 3,
+    "out_of": 3,
+    "current": 3,
+    "versions": [
+      3
+    ],
+    "names_only": 3,
+    "chosen": 0,
+    "failed": {},
+    "told_apart": true,
+    "checks": "Panoram's task set",
+    "placeholder": false
+  },
   "made": "2027-01-01",
   "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
   "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
