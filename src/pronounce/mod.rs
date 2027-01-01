@@ -53,12 +53,28 @@ impl Pronouncer {
         let said = normalize::normalize(text);
         self.g2p.g2p(&said).map(|(ps, _)| ps).unwrap_or_default()
     }
+
+    /// Whether the guide has to guess `word`: no dictionary or rule has it, so the unknown-word
+    /// model says it (names and foreign words, where the guide goes wrong).
+    pub fn guesses(&self, word: &str) -> bool {
+        g2p::GUESSED.with(|g| g.set(0));
+        let _ = self.phonemes(word);
+        g2p::GUESSED.with(|g| g.get()) > 0
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn tells_a_guessed_word_from_a_known_one() {
+        let Ok(p) = Pronouncer::load(Language::EnglishUS) else { return };
+        assert!(!p.guesses("water") && !p.guesses("mother"), "in the dictionaries");
+        assert!(p.guesses("Thivyanka"), "a name no dictionary has");
+        assert!(!p.guesses("water"), "counted per word, not left over");
+    }
 
     #[test]
     fn says_projords_names_as_the_owner_does() {
