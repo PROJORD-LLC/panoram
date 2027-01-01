@@ -459,6 +459,7 @@ Is {} the one you'd like to pair?	क्या {} वही है जिसे 
 Starting {}.	{} शुरू कर रहा हूँ।
 Just so you know, {} only reads text, so I won't be able to see your screen with it.	बता दूँ, {} सिर्फ़ टेक्स्ट पढ़ता है, इसलिए इसके साथ मैं आपकी स्क्रीन नहीं देख पाऊँगा।
 {} is on this computer, but it doesn't have any models yet.	{} इस कंप्यूटर पर है, लेकिन इसमें अभी कोई मॉडल नहीं है।
+I couldn't find {m} in {p}.	मुझे {p} में {m} नहीं मिला।
 I couldn't start {}.	मैं {} शुरू नहीं कर पाया।
 Pairing {}	{} जोड़ रहा हूँ
 Checking the key with {}	{} के साथ key जाँच रहा हूँ

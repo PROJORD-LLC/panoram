@@ -459,6 +459,7 @@ Is {} the one you'd like to pair?	你想配对的是 {} 吗？
 Starting {}.	正在启动 {}。
 Just so you know, {} only reads text, so I won't be able to see your screen with it.	提醒一下，{} 只能读文字，所以用它我看不到你的屏幕。
 {} is on this computer, but it doesn't have any models yet.	{} 在这台电脑上，但还没有任何模型。
+I couldn't find {m} in {p}.	我在 {p} 里找不到 {m}。
 I couldn't start {}.	我无法启动 {}。
 Pairing {}	正在配对 {}
 Checking the key with {}	正在用 {} 检查密钥

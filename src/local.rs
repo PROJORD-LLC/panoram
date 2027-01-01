@@ -463,6 +463,8 @@ pub enum Problem {
     NoModels(&'static str),
     /// It didn't start, or didn't answer in time.
     WontStart,
+    /// The program started but doesn't have the model that was chosen.
+    NotThere(&'static str),
 }
 
 impl std::fmt::Display for Problem {
@@ -470,6 +472,7 @@ impl std::fmt::Display for Problem {
         match self {
             Problem::NoModels(p) => write!(f, "{p} has no models"),
             Problem::WontStart => write!(f, "it didn't start"),
+            Problem::NotThere(p) => write!(f, "{p} doesn't have the model that was chosen"),
         }
     }
 }
@@ -498,18 +501,23 @@ pub fn pair(c: &Candidate) -> anyhow::Result<Paired> {
         Reach::LmStudio { lms } => {
             let ours = start_lm_studio(lms)?;
             // LM Studio names its models its own way: the one whose id matches the file.
-            let file = letters(c.model.as_deref().unwrap_or(&c.name).trim_end_matches(".gguf").trim_end_matches(".GGUF"));
             let ids: Vec<String> = server_models("LM Studio", LM_STUDIO_URL).unwrap_or_default().into_iter().filter(|m| !m.empty).filter_map(|m| m.model).collect();
-            let id = ids.iter().find(|id| file.contains(&letters(id.rsplit('/').next().unwrap_or(id))) || letters(id).contains(&file)).or(ids.first()).cloned();
-            let Some(id) = id else {
+            let Some(id) = lm_studio_id(c.model.as_deref().unwrap_or(&c.name), &ids) else {
                 stop_lm_studio();
-                return Err(Problem::NoModels("LM Studio").into());
+                return Err(if ids.is_empty() { Problem::NoModels("LM Studio") } else { Problem::NotThere("LM Studio") }.into());
             };
             Paired { url: LM_STUDIO_URL.into(), model: id, name: c.name.clone(), start: Some(Start::LmStudio { lms: lms.clone() }).filter(|_| ours), sees: c.sees }
         }
     };
     crate::logs::append("local", &format!("paired {} at {}", paired.name, paired.url));
     Ok(paired)
+}
+
+/// LM Studio's id for the model file that was chosen, or None when it doesn't have it. Never another
+/// model: the person said yes to this one.
+fn lm_studio_id(file: &str, ids: &[String]) -> Option<String> {
+    let file = letters(file.trim_end_matches(".gguf").trim_end_matches(".GGUF"));
+    ids.iter().find(|id| file.contains(&letters(id.rsplit('/').next().unwrap_or(id))) || letters(id).contains(&file)).cloned()
 }
 
 /// Starts the program the paired model runs in, if Panoram started it before and it isn't
@@ -647,12 +655,23 @@ pub fn text_only_line(name: &str) -> String {
 pub fn problem_line(c: &Candidate, e: &anyhow::Error) -> String {
     match e.downcast_ref::<Problem>() {
         Some(Problem::NoModels(p)) => format!("{p} is on this computer, but it doesn't have any models yet."),
+        Some(Problem::NotThere(p)) => format!("I couldn't find {m} in {p}.", m = c.name),
         _ => format!("I couldn't start {}.", c.program()),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// The chosen file is matched to LM Studio's own id, and a file it doesn't have matches none,
+    /// never its first model.
+    #[test]
+    fn lm_studio_pairs_only_the_chosen_model() {
+        let ids = vec!["brook-7b-instruct".to_string(), "acme/ember-4b".to_string()];
+        assert_eq!(super::lm_studio_id("ember-4b-it-Q4_K_M.gguf", &ids).as_deref(), Some("acme/ember-4b"));
+        assert_eq!(super::lm_studio_id("Brook-7B-Instruct-Q4_K_M.gguf", &ids).as_deref(), Some("brook-7b-instruct"));
+        assert_eq!(super::lm_studio_id("Cinder-3B-Instruct-Q4_K_M.gguf", &ids), None);
+    }
+
     use super::*;
 
     #[test]

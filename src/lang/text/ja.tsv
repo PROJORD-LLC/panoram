@@ -459,6 +459,7 @@ Is {} the one you'd like to pair?	ペアリングしたいのは{}ですか？
 Starting {}.	{}を起動しています。
 Just so you know, {} only reads text, so I won't be able to see your screen with it.	なお、{}はテキストしか読めないので、これでは画面を見ることができません。
 {} is on this computer, but it doesn't have any models yet.	{}はこのコンピューターにありますが、まだモデルがありません。
+I couldn't find {m} in {p}.	{p}に{m}が見つかりませんでした。
 I couldn't start {}.	{}を起動できませんでした。
 Pairing {}	{}をペアリングしています
 Checking the key with {}	{}でキーを確認しています

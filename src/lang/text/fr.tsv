@@ -459,6 +459,7 @@ Is {} the one you'd like to pair?	Est-ce {} que tu veux associer ?
 Starting {}.	Démarrage de {}.
 Just so you know, {} only reads text, so I won't be able to see your screen with it.	Pour info, {} ne lit que du texte, donc je ne pourrai pas voir ton écran avec.
 {} is on this computer, but it doesn't have any models yet.	{} est sur cet ordinateur, mais il n'a encore aucun modèle.
+I couldn't find {m} in {p}.	Je n'ai pas trouvé {m} dans {p}.
 I couldn't start {}.	Je n'ai pas pu démarrer {}.
 Pairing {}	Association de {}
 Checking the key with {}	Vérification de la clé avec {}
