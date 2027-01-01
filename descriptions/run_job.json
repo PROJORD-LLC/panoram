@@ -27,10 +27,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-30",
-  "fact": "This tool extracts the file name from a workbook path to create an Excel task identifier and updates the interface icon to show a connection key.",
+  "fact": "This tool processes a request to execute a job by extracting the file name from the input, formatting it as an Excel identifier, and updating the interface icon to reflect the active connection.",
   "fact_code_sha256": "1b6ffad199e36bdc2e8c8c0d15705e59c543500e9012f2bf2f46c2c73de630e4",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
 }
