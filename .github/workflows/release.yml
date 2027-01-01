@@ -63,7 +63,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    # id-token: GitHub's sign-in to Azure for signing (no stored password).
+    # id-token: GitHub's sign-in to Azure for signing (no stored password). Azure trusts this job's
+    # environment, "release", whichever tag or manual run started it.
+    environment: release
     permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v5
