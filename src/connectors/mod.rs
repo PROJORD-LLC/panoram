@@ -1196,6 +1196,16 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     // A result may hand Panoram one of the connector's declared alerts at a time ahead; kept only
     // while it's allowed to interrupt (interruptions.rs). Nothing else in a result does anything.
     crate::interruptions::schedule_from_result(&format!("connector:{}", s.id), &out.structured);
+    // People it named (a name with an address or number) are known for this session only
+    // (people/), so "call Sara" finds the Sara a service just showed.
+    match &out.structured {
+        Some(v) => crate::people::note_from(&s.name, v),
+        None => {
+            if let Ok(v) = serde_json::from_str::<Value>(out.text.trim()) {
+                crate::people::note_from(&s.name, &v);
+            }
+        }
+    }
     // Pictures go on a card beside the reply, with the service's name.
     let pictures: Vec<crate::widgets::list::Item> = out
         .images

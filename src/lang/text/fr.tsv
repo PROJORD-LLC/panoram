@@ -492,3 +492,6 @@ Pano's name model	le modèle du nom de Pano
 Projord's game model	le modèle de jeu de Projord
 {}'s sounds	les sons de {}
 the {} widget	le widget {}
+Should I call {} at {}?	J'appelle {} au {} ?
+Should I call {}?	J'appelle le {} ?
+Should I text {} saying {}?	J'envoie un texto à {} pour dire {} ?

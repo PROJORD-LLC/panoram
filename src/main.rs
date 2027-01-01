@@ -66,6 +66,8 @@ mod clock;
 mod closed_tasks;
 mod exact;
 mod flights;
+mod calling;
+mod people;
 mod weather;
 mod found_sounds;
 mod game;
