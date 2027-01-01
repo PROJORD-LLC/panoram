@@ -41,7 +41,7 @@ jobs:
         with: { node-version: 22 }
       - env:
           PROJORD_WIDGETS_SIGNING_KEY: "${{ secrets.PROJORD_WIDGETS_SIGNING_KEY }}"
-          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_R2_RELEASES_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}"
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_R2_RELEASES_API_TOKEN }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}"
           FOLDER: "${{ inputs.folder }}"
           WITHDRAW: "${{ inputs.withdraw }}"

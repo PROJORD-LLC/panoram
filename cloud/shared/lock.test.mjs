@@ -8,7 +8,7 @@ import { isSealed, openBytes, openStream, openedSize, sealBytes, sealStream, sea
 // half by Panoram's own code (src/lock.rs, write_js_sample) under the id "t9".
 const TEST_PRIVATE = "6IGh2giBMr0/b421qTuTacPYu5NbeCfWSG6CiIAkVHc=";
 const TEST_PUBLIC = "vP8CYwcv454uP6yHwuNbb5BZ3U1RrghhxbYK92/ZdiI=";
-const env = { LOCK_KEY_T9: TEST_PRIVATE };
+const env = { PROJORD_LOCK_KEY_T9: TEST_PRIVATE };
 const CHUNK = 64 * 1024;
 
 /** The same pattern Panoram's lock.rs tests seal. */
@@ -63,8 +63,6 @@ async function readAll(stream) {
 const fromRust = new Uint8Array(readFileSync(new URL("./lock.sample.bin", import.meta.url)));
 assert.ok(isSealed(fromRust));
 assert.deepEqual(await openBytes(env, fromRust), sample(CHUNK + 100));
-// The key under its new name opens it too, and wins over a wrong one under the old name.
-assert.deepEqual(await openBytes({ PROJORD_LOCK_KEY_T9: TEST_PRIVATE, LOCK_KEY_T9: TEST_PUBLIC }, fromRust), sample(CHUNK + 100));
 const streamed = await openStream(env, streamOf(fromRust), fromRust.length);
 assert.equal(streamed.size, CHUNK + 100);
 assert.deepEqual(await readAll(streamed.body), sample(CHUNK + 100));

@@ -15,7 +15,6 @@
 // budget saves where it got to (state/panoram/purge.json, with the copy it was reading) and the
 // next run carries on from there.
 
-import { envFirst } from "../../shared/env.js";
 import { openBytes } from "../../shared/lock.js";
 import { CONSENTS, KEEP_MS, LOCK_SECONDS, STATE as STATE_DIR, keptAt } from "./rule.js";
 
@@ -114,9 +113,9 @@ export async function purgeManifests(env, { now = Date.now() } = {}) {
 }
 
 /** Reports a run to Panoram's database (panoram_job_report). Needs SUPABASE_URL,
- * SUPABASE_PUBLISHABLE_KEY and the PROJORD_AGREEMENT_REPORT_KEY secret (old name: REPORT_KEY); does nothing without the key. */
+ * SUPABASE_PUBLISHABLE_KEY and the PROJORD_AGREEMENT_REPORT_KEY secret; does nothing without the key. */
 export async function report(env, job, ok, detail, overdue = 0) {
-  const key = envFirst(env, "PROJORD_AGREEMENT_REPORT_KEY", "REPORT_KEY");
+  const key = env.PROJORD_AGREEMENT_REPORT_KEY;
   if (!key || !env.SUPABASE_URL) return;
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_job_report`, {
     method: "POST",

@@ -12,7 +12,6 @@
 // projord-ops keys.json `projord-health`); anyone else gets { ok } alone, so details never go
 // public. Compared in constant time. The check's own failure answers not ok, with its error class.
 
-import { envFirst } from "./env.js";
 
 export const REASONS = ["budget", "provider", "key", "limit", "error", "deploy", "attack", "maintenance"];
 const enc = new TextEncoder();
@@ -31,13 +30,11 @@ const IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b|(?=[0-9a-f:]*(?:[a-f]|::))(?<![0-9a-f:])
 const clean = (s, n) => String(s ?? "").replace(IP, "[address]").replace(/\s+/g, " ").trim().slice(0, n);
 
 /**
- * The first key in `names` the Worker doesn't have, as a not-ok answer naming it, or null. Each
- * entry is a name, or [new name, old name] while a key is renamed (env.js envFirst).
+ * The first key in `names` the Worker doesn't have, as a not-ok answer naming it, or null.
  */
 export function missingKey(env, names) {
-  for (const n of names) {
-    const [name, old] = Array.isArray(n) ? n : [n];
-    const v = old ? envFirst(env, name, old) : env?.[name];
+  for (const name of names) {
+    const v = env?.[name];
     if (v === undefined || v === null || v === "") return { ok: false, reason: "key", detail: `${name} is missing` };
   }
   return null;
