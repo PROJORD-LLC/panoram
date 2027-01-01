@@ -46,7 +46,7 @@
     "ACCOUNTS_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_zkcZ9BrhtlgDJrKi3hVtcA_Cj-yIg77",
     "CALLSIES_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_yAqrctfCQ0Gs8GPprtGJ5Q_d3vRwUu7",
     // Raise with config::TERMS_VERSION in the same release.
-    "TERMS_VERSION": "8",
+    "TERMS_VERSION": "9",
     // The oldest terms version agreement records still get a receipt for, while copies of
     // Panoram asking for it are in use (version 4: copies released before version 5).
     "TERMS_ACCEPTED_FROM": "4",
@@ -56,7 +56,7 @@
     "RECEIPT_KEY_ID": "r2",
     // The day TERMS_VERSION was published (the pages' "Updated" date, agreement.rs TERMS_DATE):
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
-    "TERMS_PUBLISHED": "2026-12-31",
+    "TERMS_PUBLISHED": "2027-01-01",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
     "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577,1421162f4b2014196a9e241669f40cb261589ed3310e1550faf9e3075317c607,5725d7c0b64459b42f7a40e3f29667391c963bdd37d36eb32e23c9c3105b6a56",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
