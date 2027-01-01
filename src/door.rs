@@ -158,6 +158,103 @@ pub fn write(w: &Write, place: &str) -> anyhow::Result<()> {
     }
 }
 
+/// [`write`] outside a task (a saved task started by voice or by its trigger: saved.rs), asked
+/// out loud through Panoram's window and voice.
+pub fn write_from(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, w: &Write, place: &str) -> anyhow::Result<()> {
+    match write_question(w, place) {
+        None => Ok(()),
+        Some(q) => crate::screen_guard::ask_spoken_from(ui, speak, cancel, &q, &format!("change {place}"), ASK_TIMEOUT),
+    }
+}
+
+/// The question moving files needs (copies.rs): a move removes each source, and replacing files
+/// already at the destination removes what was there. None for a copy into free names.
+pub fn files_question(removes: u64, replaces: u64, place: &str) -> Option<String> {
+    let files = |n: u64| if n == 1 { "1 file".to_string() } else { format!("{n} files") };
+    let place = std::path::Path::new(place).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| place.to_string());
+    match (removes, replaces) {
+        (0, 0) => None,
+        (m, 0) => Some(format!("This moves {} into {place}, removing them where they are now. Should I go ahead?", files(m))),
+        (0, r) => Some(format!("This replaces {} in {place}. Should I go ahead?", files(r))),
+        (m, r) => Some(format!("This moves {} into {place}, removing them where they are now, and replaces {} there. Should I go ahead?", files(m), files(r))),
+    }
+}
+
+/// Before moving or replacing files in a task, on the user's spoken yes.
+pub fn files(removes: u64, replaces: u64, place: &str) -> anyhow::Result<()> {
+    match files_question(removes, replaces, place) {
+        None => Ok(()),
+        Some(q) => crate::screen_guard::ask_spoken(&q, &format!("move files into {place}")),
+    }
+}
+
+/// [`files`] outside a task (saved.rs).
+pub fn files_from(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, removes: u64, replaces: u64, place: &str) -> anyhow::Result<()> {
+    match files_question(removes, replaces, place) {
+        None => Ok(()),
+        Some(q) => crate::screen_guard::ask_spoken_from(ui, speak, cancel, &q, &format!("move files into {place}"), ASK_TIMEOUT),
+    }
+}
+
+/// Setting up something that keeps happening by itself (a `standing_rule`): a saved task's
+/// trigger, an automation that sends (saved.rs). The question names exactly what it covers, and
+/// only the user's spoken yes sets it up.
+pub fn ask_standing(question: &str, doing: &str) -> anyhow::Result<()> {
+    crate::screen_guard::ask_spoken(question, doing)
+}
+
+/// Calls to a connected service that a yes already covers: an automation's standing rule
+/// (saved.rs, the one caller, checked by `one_door`) or one batch question ([`ask_batch`]).
+/// Each covers one call with exactly these arguments, once.
+static PASSES: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn pass_key(service: &str, tool: &str, args: &serde_json::Value) -> (String, String, String) {
+    (service.to_lowercase(), tool.to_string(), serde_json::to_string(args).unwrap_or_default())
+}
+
+/// An automation's run, after saved.rs checked the send is exactly what its standing yes named.
+pub fn standing_pass(service: &str, tool: &str, args: &serde_json::Value) {
+    PASSES.lock().unwrap_or_else(|e| e.into_inner()).push(pass_key(service, tool, args));
+}
+
+/// Takes back a pass that wasn't used.
+pub fn standing_revoke(service: &str, tool: &str, args: &serde_json::Value) {
+    let k = pass_key(service, tool, args);
+    let mut p = PASSES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = p.iter().position(|x| *x == k) {
+        p.remove(i);
+    }
+}
+
+/// Whether a yes already covers this exact call (connectors/mod.rs `call_remote`), using it up.
+pub fn take_pass(service: &str, tool: &str, args: &serde_json::Value) -> bool {
+    let k = pass_key(service, tool, args);
+    let mut p = PASSES.lock().unwrap_or_else(|e| e.into_inner());
+    match p.iter().position(|x| *x == k) {
+        Some(i) => {
+            p.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+/// One question for many calls of one tool (a batch of records to create, mails to send), naming
+/// how many; the yes covers exactly those calls, each once (connectors/batch.rs).
+pub fn ask_batch(question: &str, doing: &str, service: &str, tool: &str, calls: &[serde_json::Value]) -> anyhow::Result<()> {
+    crate::screen_guard::ask_spoken(question, doing)?;
+    let mut p = PASSES.lock().unwrap_or_else(|e| e.into_inner());
+    p.extend(calls.iter().map(|a| pass_key(service, tool, a)));
+    Ok(())
+}
+
+/// Takes back what's left of a batch's passes once it ends.
+pub fn end_batch(service: &str, tool: &str, calls: &[serde_json::Value]) {
+    for a in calls {
+        standing_revoke(service, tool, a);
+    }
+}
+
 /// After `buy`'s yes, the checkout page's own Pay press goes through once (connectors/builtin.rs).
 pub fn allow_checkout(order: &str) {
     crate::tone::note(crate::tone::Moment::Money);
@@ -166,7 +263,23 @@ pub fn allow_checkout(order: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{write_question, Write};
+    use super::{files_question, write_question, Write};
+
+    #[test]
+    fn moving_files_asks_with_how_many() {
+        assert_eq!(files_question(0, 0, "C:/Backup"), None, "a copy into free names is ordinary");
+        assert_eq!(files_question(12, 0, "C:/Backup").unwrap(), "This moves 12 files into Backup, removing them where they are now. Should I go ahead?");
+        assert_eq!(files_question(0, 1, "/home/a/Backup").unwrap(), "This replaces 1 file in Backup. Should I go ahead?");
+    }
+
+    #[test]
+    fn a_pass_covers_one_exact_call_once() {
+        let args = serde_json::json!({ "to": "dana@x.com", "subject": "Report" });
+        super::standing_pass("Gmail", "send", &args);
+        assert!(!super::take_pass("Gmail", "send", &serde_json::json!({ "to": "eve@x.com", "subject": "Report" })));
+        assert!(super::take_pass("gmail", "send", &args));
+        assert!(!super::take_pass("Gmail", "send", &args), "used up");
+    }
 
     #[test]
     fn writes_are_judged_by_what_they_do() {
@@ -227,6 +340,11 @@ mod tests {
             let sends = ["Enigo::new(", ".move_mouse(", "SendInput(", "CGEventPost(", "XTestFake"].iter().any(|s| code.contains(s));
             if sends && file != "door.rs" {
                 assert!(input_ok.iter().any(|(f, _)| *f == file), "{file} sends keyboard or mouse input outside the door (src/door.rs)");
+            }
+            // An automation's standing pass is given only after saved.rs checked the send against
+            // the rule its spoken yes set up.
+            if code.contains("door::standing_pass(") {
+                assert_eq!(file, "saved.rs", "{file} hands out an automation's pass: only saved.rs may, after checking its rule");
             }
             if code.contains(".call_tool(") {
                 assert!(matches!(file.as_str(), "connectors/mod.rs" | "connectors/mcp.rs"), "{file} calls a connected service's tool outside call_remote, which asks first");

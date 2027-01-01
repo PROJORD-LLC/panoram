@@ -22,6 +22,7 @@
 //!   own spoken yes (screen_guard.rs). For a service Projord hasn't checked, it asks before every
 //!   tool that doesn't say it only reads.
 
+pub mod batch;
 pub mod builtin;
 pub mod in_account;
 pub mod mcp;
@@ -1180,7 +1181,9 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     if t.is_none() {
         bail!("{} has no tool called {tool}. Its tools: {}", s.name, tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "));
     }
-    if let Some(why) = needs_yes(s, t, tool, &args) {
+    // A yes that already covers this exact call (an automation's standing rule, a batch's one
+    // question: door.rs) is used once instead of asking again.
+    if let Some(why) = needs_yes(s, t, tool, &args).filter(|_| !crate::door::take_pass(&s.name, tool, &args)) {
         // Item 11: a call on many items says how many, from the call's own list.
         let many = items_in(&args).filter(|n| *n > 1).map(|n| format!(" That's {n} items.")).unwrap_or_default();
         crate::door::ask_for_call(&format!("Should I {why} in {}?{many}", s.name), &format!("{why} in {}", s.name))?;

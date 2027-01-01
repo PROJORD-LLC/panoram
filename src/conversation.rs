@@ -89,6 +89,14 @@ pub fn shown_as(text: &str, caption: u64) {
     }
 }
 
+/// Something Panoram did on its own (a saved task's run, saved.rs), put in the conversation as
+/// Pano's, so what's said next can follow on from it.
+pub fn note_pano(text: &str) {
+    if let Some(r) = CURRENT.lock().ok().and_then(|c| c.clone()) {
+        r.pano(text);
+    }
+}
+
 /// How much of one of Pano's lines the person heard, as the voice reports it (spoken.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heard {

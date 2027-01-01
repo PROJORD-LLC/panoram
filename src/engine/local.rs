@@ -97,6 +97,7 @@ const HANDLERS: &[Handler] = &[
     training,
     connectors,
     media,
+    saved_task,
     plans,
     care,
     chat,
@@ -503,6 +504,23 @@ fn connectors(l: &mut Local, s: &Said) -> Option<Flow> {
         l.reply(said);
     }
     l.decided(s.raw, "connectors", None);
+    l.keep(s.raw);
+    DONE
+}
+
+/// "Do the weekly report": a request that is only running a saved task by its name starts it
+/// with no AI call (saved.rs). Anything more goes on to the router.
+fn saved_task(l: &mut Local, s: &Said) -> Option<Flow> {
+    if s.replayed || !s.sure {
+        return None;
+    }
+    let name = crate::saved::asked_by_voice(s.raw)?;
+    if !crate::saved::start_by_voice(&name) {
+        return None;
+    }
+    crate::actor::rule_step(s.raw, "saved_task");
+    l.ui.user(s.raw.to_string());
+    l.decided(s.raw, "saved_task", Some(&name));
     l.keep(s.raw);
     DONE
 }
