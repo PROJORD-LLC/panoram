@@ -437,11 +437,11 @@ console.log("ok");
     assert.equal(acceptedFrom({ kind: "training" }, tenv), 4);
     assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "" }), 10, "unset: only the current");
     assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "11" }), 10, "above the current: only the current");
-    // Panoram's terms: copies asking for versions 4 to 7 all get receipts.
+    // Panoram's terms: copies asking for versions 4 to 8 all get receipts.
     const penv = { TERMS_VERSION: deployed("TERMS_VERSION"), TERMS_ACCEPTED_FROM: deployed("TERMS_ACCEPTED_FROM") };
-    assert.equal(penv.TERMS_VERSION, "7");
+    assert.equal(penv.TERMS_VERSION, "8");
     assert.equal(acceptedFrom({}, penv), 4, "Panoram's terms: from TERMS_ACCEPTED_FROM");
-    assert.equal(acceptedFrom({}, { ...penv, TERMS_ACCEPTED_FROM: "" }), 7, "unset: only the current");
+    assert.equal(acceptedFrom({}, { ...penv, TERMS_ACCEPTED_FROM: "" }), 8, "unset: only the current");
     let live = page(4);
     globalThis.fetch = async () => new Response(live);
     let n = 0;
