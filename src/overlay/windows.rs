@@ -14,20 +14,23 @@ use windows_sys::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, LOGPIXELSX,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, IsWindow, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    PostQuitMessage, RegisterClassExW, SetCursor, SetWindowLongPtrW, SetWindowPos,
     GetForegroundWindow, ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
     GWL_EXSTYLE, HTCLIENT, OBJID_WINDOW,
     HTTRANSPARENT, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG, PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN,
     SM_CYSCREEN, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WINEVENT_OUTOFCONTEXT,
+    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_NCHITTEST, WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WM_MOUSEACTIVATE, WM_NCHITTEST, WM_QUIT, WM_SETCURSOR, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -138,6 +141,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             RELEASED.store(true, Ordering::Relaxed);
             0
         }
+        WM_WTSSESSION_CHANGE => {
+            crate::screen::left_out::session_changed();
+            0
+        }
         WM_CLOSE => {
             DestroyWindow(hwnd);
             0
@@ -207,8 +214,11 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         ReleaseDC(std::ptr::null_mut(), screen_dc);
         return;
     }
-    // Visible to the user, invisible to screen capture (Windows 10 2004 and later).
-    SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    // Visible to the user, invisible to screen capture (Windows 10 2004 and later), except in a
+    // Remote Desktop session, where that would hide it from the user too (screen.rs `left_out`).
+    crate::screen::left_out::add(hwnd as isize);
+    // Hears the session being connected locally or remotely, to change that.
+    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
     // 32-bit top-down DIB with premultiplied BGRA, as UpdateLayeredWindow expects.
     let mem_dc = CreateCompatibleDC(screen_dc);
@@ -232,9 +242,10 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
     }
     let old = SelectObject(mem_dc, dib);
     let dib_buf = std::slice::from_raw_parts_mut(bits as *mut u8, max_w * max_h * 4);
-    // Where the screen behind the bar is read for its frosted background. The bar itself is
-    // left out of screen reads (WDA_EXCLUDEFROMCAPTURE), so it never blurs itself. The
-    // picture stays in this buffer: it's never saved or sent anywhere.
+    // Where the screen behind the bar is read for its frosted background. A plain copy of the
+    // screen leaves layered windows such as the bar out (no CAPTUREBLT), so it never blurs itself.
+    // The picture stays in memory: it's never saved or sent anywhere. In a Remote Desktop session
+    // it's also kept for Panoram's own screen pictures to show instead of the bar.
     let (grab_w, grab_h) = Bar::max_backdrop(dpi, area);
     let grab_dc = CreateCompatibleDC(screen_dc);
     let mut gbmi = bmi;
@@ -247,6 +258,7 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         if gbits.is_null() { &[] } else { std::slice::from_raw_parts(gbits as *const u8, grab_w * grab_h * 4) };
     let mut next_grab = Instant::now();
     let mut grabs_logged = 0;
+    let mut behind: Vec<u8> = Vec::new();
     let mut frame: Vec<u8> = Vec::new();
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
@@ -353,6 +365,13 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
                     grabs_logged += 1;
                     crate::logs::append("overlay", &format!("read {gw}x{gh} behind the bar in {:.2} ms", read_at.elapsed().as_secs_f64() * 1000.0));
                 }
+                if read && !crate::screen::left_out::by_windows() {
+                    behind.clear();
+                    for row in grab_buf.chunks(grab_w * 4).take(gh) {
+                        behind.extend_from_slice(&row[..gw * 4]);
+                    }
+                    crate::screen::cover::set_behind(gx, gy, gw, gh, &behind);
+                }
                 if read
                     && bar.set_backdrop(grab_buf, grab_w * 4, gx, gy, gw, gh)
                 {
@@ -387,6 +406,7 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
                     let sz = SIZE { cx: fw as i32, cy: fh as i32 };
                     let src = POINT { x: 0, y: 0 };
                     UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
+                    crate::screen::cover::set_shown(Some((fx, fy, fw as i32, fh as i32)));
                     if crate::taskbar_thumb::active() {
                         crate::taskbar_thumb::bar_drawn(Some((&frame, fw, fh)));
                     }
@@ -402,6 +422,7 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
                         crate::taskbar_thumb::bar_drawn(None);
                     }
                     ShowWindow(hwnd, SW_HIDE);
+                    crate::screen::cover::set_shown(None);
                     if let Some(g) = &ingame {
                         g.write(&[], 0, 0, 0, 0, screen, false);
                     }
@@ -420,6 +441,8 @@ unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
     }
 
     WAKE.store(0, Ordering::Relaxed);
+    WTSUnRegisterSessionNotification(hwnd);
+    crate::screen::cover::set_shown(None);
     if !hook.is_null() {
         UnhookWinEvent(hook);
     }

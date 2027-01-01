@@ -118,7 +118,7 @@ mod linux {
 /// Where a shown bar window is, if one is.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn shown_now() -> Option<String> {
-    x11::shown_now().or_else(|| COVER.lock().ok()?.shown.map(|(x, y, w, h)| format!("{x},{y} {w}x{h}")))
+    x11::shown_now().or_else(|| crate::screen::cover::shown().map(|(x, y, w, h)| format!("{x},{y} {w}x{h}")))
 }
 
 /// The desktop's "reduce animation" setting (GNOME's, which Ubuntu and most desktops follow),
@@ -170,49 +170,6 @@ pub fn distance(frame: &[u8], w: usize, h: usize, shot: &[u8], stride: usize) ->
     (n > 0.0).then(|| (sum / n) as f32)
 }
 
-/// Linux: where the bar is on screen and what was behind it when it opened, so Panoram's own
-/// screen pictures can show what's behind instead (X11 can't leave a window out of them).
+/// Where the bar is and what's behind it, for Panoram's own screen pictures (screen.rs `cover`).
 #[cfg(all(unix, not(target_os = "macos")))]
-#[derive(Default)]
-struct Cover {
-    shown: Option<(i32, i32, i32, i32)>,
-    /// (x, y, w, h, BGRA pixels w * 4 a row).
-    behind: Option<(i32, i32, usize, usize, Vec<u8>)>,
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-static COVER: std::sync::Mutex<Cover> = std::sync::Mutex::new(Cover { shown: None, behind: None });
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn set_shown(rect: Option<(i32, i32, i32, i32)>) {
-    if let Ok(mut c) = COVER.lock() {
-        c.shown = rect;
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn set_behind(x: i32, y: i32, w: usize, h: usize, bgra: &[u8]) {
-    if let Ok(mut c) = COVER.lock() {
-        c.behind = Some((x, y, w, h, bgra[..w * h * 4].to_vec()));
-    }
-}
-
-/// Puts what was behind the bar back over it in a screen picture whose top left is at
-/// (`ox`, `oy`), so the AI and the screen-change check see the screen without the bar, as on
-/// Windows and macOS. Linux only; elsewhere the bar is never in the picture.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn leave_out(img: &mut image::RgbaImage, ox: i32, oy: i32) {
-    let Ok(c) = COVER.lock() else { return };
-    let (Some((sx, sy, sw, sh)), Some((bx, by, bw, bh, px))) = (c.shown, c.behind.as_ref()) else { return };
-    let (iw, ih) = (img.width() as i32, img.height() as i32);
-    for y in sy.max(*by)..(sy + sh).min(by + *bh as i32) {
-        for x in sx.max(*bx)..(sx + sw).min(bx + *bw as i32) {
-            let (ix, iy) = (x - ox, y - oy);
-            if ix < 0 || iy < 0 || ix >= iw || iy >= ih {
-                continue;
-            }
-            let k = ((y - by) as usize * bw + (x - bx) as usize) * 4;
-            img.put_pixel(ix as u32, iy as u32, image::Rgba([px[k + 2], px[k + 1], px[k], 255]));
-        }
-    }
-}
+use crate::screen::cover::{set_behind, set_shown};

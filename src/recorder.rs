@@ -655,7 +655,9 @@ mod imp {
                 }
                 self.fresh = newest.is_some();
                 if let Some(f) = newest {
-                    if let Some(img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
+                    if let Some(mut img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
+                        // In a Remote Desktop session the bar is in the stream: what was behind it is put back.
+                        crate::screen::leave_out_bar(&mut img, mx + x as i32, my + y as i32);
                         s.last = Some((super::shrink(&img, w, h), (w, h)));
                         let img = std::sync::Arc::new(img);
                         super::latest::publish(img.clone(), (mx + x as i32, my + y as i32));
@@ -675,10 +677,9 @@ mod imp {
                     }
                 }
             }
-            #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_mut))]
             let mut img = m.capture_region(x, y, cw, ch).ok()?;
-            // X11 can't leave the bar out of a copy: what was behind it is put back (screen.rs).
-            #[cfg(all(unix, not(target_os = "macos")))]
+            // Where the bar can be in a copy (X11, Windows' Remote Desktop), what was behind it is
+            // put back (screen.rs).
             crate::screen::leave_out_bar(&mut img, mx + x as i32, my + y as i32);
             self.fresh = true;
             let out = super::shrink(&img, w, h);

@@ -108,7 +108,8 @@ fn nudge() {
     imp::nudge();
 }
 
-fn rect() -> Option<(i32, i32, i32, i32)> {
+/// Where the checkout is on screen: x, y, width and height in screen pixels.
+pub(crate) fn rect() -> Option<(i32, i32, i32, i32)> {
     OPEN.lock().ok()?.as_ref()?.rect
 }
 
@@ -236,7 +237,8 @@ mod imp {
                 return Err(anyhow!("couldn't make the checkout's window"));
             }
             // Out of screenshots, like the bar: the AI never sees the card form.
-            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            // In a Remote Desktop session it stays in them and redact.rs blanks it instead.
+            crate::screen::left_out::add(hwnd as isize);
             let win = Win(hwnd);
             let outcome: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
             let seen = outcome.clone();

@@ -144,6 +144,13 @@ pub fn secret_boxes() -> Vec<Box4> {
         return b;
     }
     let mut out = crate::tester::password_manager_boxes();
+    // The checkout's card form, where Windows can't leave it out of the picture (Remote Desktop).
+    #[cfg(windows)]
+    if !crate::screen::left_out::by_windows() {
+        if let Some((x, y, w, h)) = crate::widgets::checkout::rect() {
+            out.push([x, y, x + w, y + h]);
+        }
+    }
     if let Some(e) = crate::screen_guard::read::focused() {
         if secret_field(&e.name, false) || card_number(&e.name) || crate::screen_guard::read::focus_is_password() {
             out.extend(e.rect);

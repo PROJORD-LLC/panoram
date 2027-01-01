@@ -103,7 +103,10 @@ pub fn capture_full() -> Result<RgbaImage> {
 fn capture_now() -> Result<(RgbaImage, &'static str, std::time::Duration)> {
     let began = std::time::Instant::now();
     #[cfg(windows)]
-    if let Some(img) = stream_frame() {
+    if let Some(mut img) = stream_frame() {
+        if let Ok(m) = primary_monitor() {
+            leave_out_bar(&mut img, m.x().unwrap_or(0), m.y().unwrap_or(0));
+        }
         return Ok((img, "graphics card", began.elapsed()));
     }
     #[cfg_attr(not(windows), allow(unused_mut))]
@@ -163,9 +166,124 @@ fn note_shot(small: &RgbaImage, from: &str, took: std::time::Duration) {
 /// was behind it is put back. Windows and macOS leave it out of the picture themselves.
 pub fn leave_out_bar(img: &mut RgbaImage, ox: i32, oy: i32) {
     #[cfg(all(unix, not(target_os = "macos")))]
-    crate::bar_window::leave_out(img, ox, oy);
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    cover::leave_out(img, ox, oy);
+    #[cfg(windows)]
+    if !left_out::by_windows() {
+        cover::leave_out(img, ox, oy);
+    }
+    #[cfg(target_os = "macos")]
     let _ = (img, ox, oy);
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+pub mod cover {
+    /// Linux, and Windows in a Remote Desktop session: where the bar is on screen and what was behind
+    /// it, so Panoram's own screen pictures can show what's behind instead (X11 can't leave a window
+    /// out of them, and Windows doesn't draw a window it leaves out for a remote user at all).
+    #[derive(Default)]
+    struct Cover {
+        shown: Option<(i32, i32, i32, i32)>,
+        /// (x, y, w, h, BGRA pixels w * 4 a row).
+        behind: Option<(i32, i32, usize, usize, Vec<u8>)>,
+    }
+
+    static COVER: std::sync::Mutex<Cover> = std::sync::Mutex::new(Cover { shown: None, behind: None });
+
+    pub fn set_shown(rect: Option<(i32, i32, i32, i32)>) {
+        if let Ok(mut c) = COVER.lock() {
+            c.shown = rect;
+        }
+    }
+
+    pub fn set_behind(x: i32, y: i32, w: usize, h: usize, bgra: &[u8]) {
+        if let Ok(mut c) = COVER.lock() {
+            c.behind = Some((x, y, w, h, bgra[..w * h * 4].to_vec()));
+        }
+    }
+
+    /// Puts what was behind the bar back over it in a screen picture whose top left is at
+    /// (`ox`, `oy`), so the AI and the screen-change check see the screen without the bar. Linux, and
+    /// Windows in a Remote Desktop session; elsewhere the bar is never in the picture.
+    pub fn leave_out(img: &mut image::RgbaImage, ox: i32, oy: i32) {
+        let Ok(c) = COVER.lock() else { return };
+        let (Some((sx, sy, sw, sh)), Some((bx, by, bw, bh, px))) = (c.shown, c.behind.as_ref()) else { return };
+        let (iw, ih) = (img.width() as i32, img.height() as i32);
+        for y in sy.max(*by)..(sy + sh).min(by + *bh as i32) {
+            for x in sx.max(*bx)..(sx + sw).min(bx + *bw as i32) {
+                let (ix, iy) = (x - ox, y - oy);
+                if ix < 0 || iy < 0 || ix >= iw || iy >= ih {
+                    continue;
+                }
+                let k = ((y - by) as usize * bw + (x - bx) as usize) * 4;
+                img.put_pixel(ix as u32, iy as u32, image::Rgba([px[k + 2], px[k + 1], px[k], 255]));
+            }
+        }
+    }
+
+    /// Where the bar is shown now: x, y, width and height.
+    pub fn shown() -> Option<(i32, i32, i32, i32)> {
+        COVER.lock().ok()?.shown
+    }
+}
+
+/// Windows: leaves Panoram's own windows (the bar, the pointer, the checkout) out of screen
+/// pictures with `WDA_EXCLUDEFROMCAPTURE`, except in a Remote Desktop session. There Windows doesn't
+/// draw such a window for the person at all, so the bar would be invisible; instead the windows
+/// stay in the picture, and Panoram's own pictures leave the bar out themselves
+/// ([`leave_out_bar`]) and blank the checkout (redact.rs). Applied again whenever the session is
+/// connected locally or remotely (the bar's window hears it, overlay/windows.rs).
+#[cfg(windows)]
+pub mod left_out {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, IsWindow, SetWindowDisplayAffinity, SM_REMOTESESSION, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+
+    static WINDOWS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    static REMOTE: AtomicBool = AtomicBool::new(false);
+
+    /// Whether Windows leaves Panoram's windows out of screen pictures now.
+    pub fn by_windows() -> bool {
+        !REMOTE.load(Ordering::Relaxed)
+    }
+
+    fn remote_now() -> bool {
+        unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+    }
+
+    fn apply(hwnd: isize, remote: bool) {
+        let affinity = if remote { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
+        unsafe { SetWindowDisplayAffinity(hwnd as _, affinity) };
+    }
+
+    /// Leaves `hwnd` out of screen pictures, as the session allows, from now on.
+    pub fn add(hwnd: isize) {
+        let remote = remote_now();
+        REMOTE.store(remote, Ordering::Relaxed);
+        if let Ok(mut w) = WINDOWS.lock() {
+            w.retain(|h| *h != hwnd && unsafe { IsWindow(*h as _) } != 0);
+            w.push(hwnd);
+        }
+        apply(hwnd, remote);
+    }
+
+    /// The session was connected or disconnected, locally or remotely.
+    pub fn session_changed() {
+        let remote = remote_now();
+        if REMOTE.swap(remote, Ordering::Relaxed) != remote {
+            crate::logs::append(
+                "overlay",
+                if remote { "Remote Desktop: Panoram's windows stay in screen pictures, so the person sees them" } else { "local screen: Panoram's windows are left out of screen pictures again" },
+            );
+        }
+        if let Ok(mut w) = WINDOWS.lock() {
+            w.retain(|h| unsafe { IsWindow(*h as _) } != 0);
+            for h in w.iter() {
+                apply(*h, remote);
+            }
+        }
+    }
 }
 
 /// The pixels of a small square around physical point (x, y) on the primary monitor, to tell

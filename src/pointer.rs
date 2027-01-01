@@ -415,9 +415,9 @@ mod imp {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IsWindow, MsgWaitForMultipleObjectsEx,
-        PeekMessageW, PostMessageW, PostQuitMessage, MWMO_INPUTAVAILABLE, QS_ALLINPUT, WM_NULL, RegisterClassExW, SetWindowDisplayAffinity, ShowWindow,
+        PeekMessageW, PostMessageW, PostQuitMessage, MWMO_INPUTAVAILABLE, QS_ALLINPUT, WM_NULL, RegisterClassExW, ShowWindow,
         UpdateLayeredWindow, HTTRANSPARENT, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-        WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_EX_LAYERED,
+        WM_CLOSE, WM_DESTROY, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_EX_LAYERED,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
@@ -492,7 +492,7 @@ mod imp {
             ReleaseDC(std::ptr::null_mut(), screen_dc);
             return;
         }
-        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        crate::screen::left_out::add(hwnd as isize);
 
         let mem_dc = CreateCompatibleDC(screen_dc);
         let mut bmi: BITMAPINFO = std::mem::zeroed();
