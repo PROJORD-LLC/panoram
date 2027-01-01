@@ -59,10 +59,59 @@
     "placeholder": false
   },
   "made": "2027-01-01",
-  "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
+  "fact": "The tool initiates an automatic game session by verifying the model and target, executing the gameplay with optional time limits, and capturing the resulting screen image.",
   "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
-  "fact_instruction_sha256": "662f9eb6a2222695f0baca2d5c0c923befebaafcf5e87deaf293b33560800193",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-autoplay-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-autoplay-0": [
+        "I'm not sure what happens in that specific situation. Please check projord.com/panoram for details.",
+        "I'm not sure exactly what happens in that situation, but you can find more details on the Projord website.",
+        "I'm not sure exactly what happens if the game model isn't available, so check projord.com/panoram for details."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What happens if the game model is not available on the computer?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure what happens in that specific situation. Please check projord.com/panoram for details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly what happens in that situation, but you can find more details on the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly what happens if the game model isn't available, so check projord.com/panoram for details."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What happens if the game model is not available on the computer?",
+        "answer_has": [
+          "downloading",
+          "use play or keep_going"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
