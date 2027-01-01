@@ -539,16 +539,14 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     assert.deepEqual((await sealStored(ob, to)), { sealed: 0, bytes: 0, left: false }, "nothing twice");
   }
 
-  // Skills carry Projord's offline signature when there is one.
+  // Skills aren't served here (Panoram's update path carries them): the old address is a member route.
   store.set("skills/paint/model.bin", { body: "MODEL" });
-  const sig = `s1:${"A".repeat(86)}==`;
-  store.set("skills/paint/model.sig", { body: sig });
-  BUCKET.get = ((get) => async (key) => {
-    const o = await get(key);
-    return o && key.endsWith("model.bin") ? { ...o, body: "MODEL", size: 5, httpEtag: '"e"' } : o;
-  })(BUCKET.get);
   r = await req("/v1/skills/paint", "GET");
-  assert.equal(r.headers.get("x-panoram-skill-signature"), sig);
+  assert.equal(r.headers.get("x-panoram-skill-signature"), null);
+  assert.notEqual(r.status, 200);
+  // Every Panoram this service answers today passes its version check (../shared/version.js).
+  const aged = await worker.fetch(Object.assign(new Request("https://x/v1/me", { headers: { "user-agent": "Panoram/0.0.1" } }), { cf: { country: "US" } }), env);
+  assert.notEqual(aged.status, 426);
 
   // The trainer's two tokens: reading takes one, writing the other. (timingSafeEqual is
   // Cloudflare's; Node's stands in.)

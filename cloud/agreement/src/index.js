@@ -100,6 +100,7 @@ import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
 import { healthAnswer } from "../../shared/health.js";
+import { tooOld } from "../../shared/version.js";
 import { agreementCheck } from "../../shared/health-checks.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
@@ -850,6 +851,10 @@ async function daily(env) {
   }
 }
 
+// The oldest Panoram this service answers correctly; older copies get 426 and update
+// (../shared/version.js). Raise it in the deploy that drops what older copies need.
+export const MIN_PANORAM = "0.0.0";
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(daily(env));
@@ -860,6 +865,8 @@ export default {
     try {
       // Whether it's working; why only for Gate (PROJORD_HEALTH_SECRET).
       if (url.pathname === "/health" && request.method === "GET") return await healthAnswer(request, env, agreementCheck(env));
+      const old = tooOld(request, MIN_PANORAM);
+      if (old) return old;
       if (url.pathname === "/v1/agreement" && request.method === "POST") return await agree(request, env);
       if (url.pathname === "/v1/lesson" && request.method === "POST") return await lesson(request, env);
       if (url.pathname.startsWith("/v1/admin/")) {
