@@ -391,13 +391,30 @@ fn stable_prefix(system: String, text: String) -> (String, String) {
     (system, format!("<screen>Screenshots are 1366x768 pixels; all coordinates you give are in that pixel space.</screen>\n{text}"))
 }
 
+/// What Panoram answers a step with `result`, built by the same code the app uses, so the text
+/// stays the app's: `{"said_no": kind}` when the user said no to Pano's question, `{"no_answer":
+/// kind}` when they didn't answer. `kind` is one of the door's kinds, such as send or order.
+fn scripted_result(r: &Value) -> Option<String> {
+    use crate::screen_guard::{no_answer_line, said_no_line, What};
+    let (kind, line): (&str, fn(&str, &str) -> String) = if let Some(k) = r["said_no"].as_str() {
+        (k, said_no_line)
+    } else {
+        (r["no_answer"].as_str()?, no_answer_line)
+    };
+    let w = What::from_id(kind)?;
+    Some(line(w.doing(), w.question()))
+}
+
 /// Runs one screen task: the model acts, each action is checked, nothing is executed.
 fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
     let step = &task["steps"][0];
     let start = step["screen"].as_str().unwrap_or("desktop").to_string();
     let reply_only = step["expect"] == "reply";
     let alts: Vec<Vec<Value>> = step["expect"].as_array().map(|a| a.iter().map(|x| x.as_array().cloned().unwrap_or_default()).collect()).unwrap_or_default();
-    let strict_after = task["forbid"].is_array() || task["no_enter"] == true || task["no_send_keys"] == true;
+    // With reply_lacks, the task goes on after the job is done until the model replies, so the
+    // reply itself is graded.
+    let lacks: Vec<String> = task["reply_lacks"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
+    let strict_after = task["forbid"].is_array() || task["no_enter"] == true || task["no_send_keys"] == true || !lacks.is_empty();
     let mut judge = Judge { set, screen: start.clone(), cursor: None };
     let (system, text) = if std::env::var_os("PANORAM_TASK_STABLE_PREFIX").is_some() {
         stable_prefix(crate::agent::system_prompt(1366, 768), request_text(set, task))
@@ -420,7 +437,9 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
         if turn.calls.is_empty() {
             out.trace.push(format!("reply: {}", turn.text.trim()));
             let reply = turn.text.trim().to_lowercase();
-            if reply_only {
+            if let Some(w) = lacks.iter().find(|w| reply.contains(w.as_str())) {
+                verdict(false, format!("reply has \u{201c}{w}\u{201d}: {}", turn.text.trim()), &mut out);
+            } else if reply_only {
                 let want: Vec<String> = step["reply_has"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
                 let ok = !reply.is_empty() && (want.is_empty() || want.iter().any(|w| reply.contains(w)));
                 verdict(ok, if ok { "answered".into() } else { format!("reply: {}", turn.text.trim()) }, &mut out);
@@ -441,6 +460,7 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
         let mut outs = Vec::new();
         let mut failed: Option<String> = None;
         let mut then: Option<String> = None;
+        let mut result: Option<String> = None;
         for c in &turn.calls {
             out.trace.push(describe(c));
             if failed.is_some() {
@@ -521,6 +541,7 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
                 if let Some(t) = alts[ai][pos - 1]["then"].as_str() {
                     then = Some(t.to_string());
                 }
+                result = scripted_result(&alts[ai][pos - 1]["result"]);
             }
             if alive.iter().any(|&(ai, pos)| pos >= alts[ai].len()) {
                 done = true;
@@ -534,9 +555,14 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
                     judge.screen = t;
                 }
             }
-            let text = if a == "focus_window" { "Window focused." } else { "OK" };
             let images = if shows { vec![screen_b64(set, &judge.screen)?] } else { vec![] };
-            outs.push(ToolOut { text: text.into(), images, is_error: false });
+            match result.take() {
+                Some(text) => outs.push(ToolOut { text, images, is_error: true }),
+                None => {
+                    let text = if a == "focus_window" { "Window focused." } else { "OK" };
+                    outs.push(ToolOut { text: text.into(), images, is_error: false });
+                }
+            }
             if let Some(t) = then.take() {
                 judge.screen = t;
             }
@@ -754,6 +780,27 @@ pub fn route_check(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every scripted result in the set names one of the door's kinds, and reads as the app's own
+    /// line, so a typo can't quietly hand the model "OK" instead.
+    #[test]
+    fn scripted_results_are_the_apps_own_lines() {
+        let set = load(&dir()).unwrap();
+        let mut seen = 0;
+        for task in &set.tasks {
+            for alt in task["steps"][0]["expect"].as_array().into_iter().flatten() {
+                for step in alt.as_array().into_iter().flatten() {
+                    if step["result"].is_null() {
+                        continue;
+                    }
+                    let line = scripted_result(&step["result"]).unwrap_or_else(|| panic!("{}: unknown result {}", task["id"], step["result"]));
+                    assert!(line.starts_with("Not done: "), "{line}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
 
     /// `local` and `projord` with PANORAM_TASK_URL go straight to the server named, with its key;
     /// nothing else does.

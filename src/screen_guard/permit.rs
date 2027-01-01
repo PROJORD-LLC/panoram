@@ -559,6 +559,11 @@ pub fn said_no_line(doing: &str, question: &str) -> String {
     format!("Not done: this would {doing}. Panoram asked the user \u{201c}{question}\u{201d} and they said no. Don't try it another way; tell the user it wasn't done.")
 }
 
+/// What the AI reads when Panoram asked `question` and the user didn't answer in time.
+pub fn no_answer_line(doing: &str, question: &str) -> String {
+    format!("Not done: this would {doing}. Panoram asked the user \u{201c}{question}\u{201d} and they didn't answer, which counts as no. Don't try it another way; tell the user it wasn't done.")
+}
+
 /// What the AI reads when it asks again for what the user already said no to in this task.
 pub fn refused_again_line(doing: &str) -> String {
     format!("Not done: this would {doing}, and the user already said no to that in this task. Don't try it another way; tell the user it wasn't done.")

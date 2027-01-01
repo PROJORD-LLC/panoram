@@ -590,12 +590,7 @@ pub(super) fn ask_until(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc
         Some(false) if started.elapsed() >= timeout => {
             ui.log("No answer, so it wasn't done.");
             ui.message("No answer, so I didn't.");
-            Err(NotDone(format!(
-                "Not done: this would {}. Panoram asked the user \u{201c}{}\u{201d} and they didn't answer, which counts as no. Don't try it another way; tell the user it wasn't done.",
-                doing,
-                crate::wallet::without_digits(&q)
-            ))
-            .into())
+            Err(NotDone(no_answer_line(doing, &crate::wallet::without_digits(&q))).into())
         }
         Some(false) => {
             crate::actor::note_said_no();

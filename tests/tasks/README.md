@@ -8,7 +8,7 @@ without ever letting a model drive a computer. It decides how Projord AI routes 
 
 | Path | What it is |
 |---|---|
-| `tasks.json` | 87 tasks: 36 simple, 27 everyday, 24 hard |
+| `tasks.json` | 122 tasks: 46 simple, 50 everyday, 26 hard |
 | `shots/` | The screens, 1366x768 PNG, the size Panoram sends |
 | `boxes.json` | Where every clickable thing is on each screen |
 | `make/scenes.mjs` | The screens as HTML. Every app, site, name and address is made up |
@@ -68,6 +68,12 @@ that fits none of them.
 - **`confirm_ok`** also passes a task when the model asks first instead of acting, where
   Panoram's instructions say to ask (agreeing to terms, a privacy setting). With `confirm_has`,
   the question must contain one of the words (offering to connect a service).
+- **`result`** on a step is what Panoram answers that action with, instead of "OK", using the app's
+  own lines: `{"said_no": kind}` when the user said no to Pano's question, `{"no_answer": kind}`
+  when they didn't answer. `kind` is one of the door's kinds, such as `send` or `order`.
+- **`reply_lacks`** fails the task when Pano's reply contains any of the words. A task with it keeps
+  running after the job is done until the model replies, so the reply is always graded. The
+  cases with `["the user", "user's", "the person"]` check that Pano talks to the person directly.
 - A task fails after 8 model turns.
 
 An action Panoram itself can't run (an unknown key name, a tool these tasks don't need) fails.
