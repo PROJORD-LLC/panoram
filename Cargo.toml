@@ -57,6 +57,10 @@ unicode-normalization = "0.1"
 thiserror = "2"
 dirs = "6"
 sha2 = "0.10"
+# Signs a lookup for ACRCloud's identify API (song_find/services.rs, the bench). Already in the
+# build through other crates.
+hmac = "0.12"
+sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 # Checks Projord's signature on the terms receipt (agreement.rs). Already built in for HTTPS.
 ring = "0.17"

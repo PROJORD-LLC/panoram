@@ -116,6 +116,7 @@ mod redact;
 mod router;
 mod router_model;
 mod safe_listening;
+mod song_find;
 mod screen;
 mod search;
 mod screen_guard;
@@ -581,6 +582,18 @@ fn main() -> eframe::Result {
         match sleep::wake_bench() {
             Ok(s) => println!("{s}"),
             Err(e) => println!("wake bench failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--song-bench") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        match a.split_first().map(|(folder, only)| song_find::bench::run(folder, only)) {
+            Some(Ok(s)) => println!("{s}"),
+            Some(Err(e)) => {
+                println!("song bench failed: {e:#}");
+                std::process::exit(1);
+            }
+            None => println!("usage: Panoram --song-bench <folder> [service ...]"),
         }
         return Ok(());
     }

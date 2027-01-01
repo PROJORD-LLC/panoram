@@ -876,6 +876,14 @@ pub(crate) fn vad_loop(
             (in_speech, held, early_sent, voiced_run, silent_run) = (false, false, false, 0, 0);
             continue;
         }
+        // A song lookup is listening (song_find/listen.rs): the sound is the tune, not words.
+        if crate::song_find::listen::take_mic(&chunk) {
+            pending.clear();
+            preroll.clear();
+            speech.clear();
+            (in_speech, held, early_sent, voiced_run, silent_run) = (false, false, false, 0, 0);
+            continue;
+        }
         pending.extend_from_slice(&chunk);
         while pending.len() >= frame_len {
             let frame: Vec<f32> = pending.drain(..frame_len).collect();
