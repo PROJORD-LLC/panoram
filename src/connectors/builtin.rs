@@ -76,8 +76,8 @@ pub fn plan_items(p: &Plans) -> Vec<Item> {
                 (Some(0), _) => "Costs nothing".to_string(),
                 (Some(m), Some(y)) if y > 0 => format!("{} a month, or {} a year", projord::dollars(m), projord::dollars(y)),
                 (Some(m), _) => format!("{} a month", projord::dollars(m)),
-                (None, _) => match x.seat {
-                    Some((m, y)) => format!("Seats from {}", projord::price(m, y)),
+                (None, _) => match x.from {
+                    Some((_, m, y)) => format!("From {}", projord::price(m, y)),
                     None => "Priced for your team".to_string(),
                 },
             };
@@ -85,6 +85,7 @@ pub fn plan_items(p: &Plans) -> Vec<Item> {
             let usage = match (x.month, x.multiple) {
                 (Some(0), _) => Some("Monthly usage for everyday questions".to_string()),
                 (_, Some(m)) => Some(format!("{}\u{d7} Free's monthly usage", projord::number(m))),
+                (None, _) if x.from.is_some() => Some("Usage your whole company shares".to_string()),
                 _ => None,
             };
             if let Some(u) = usage {

@@ -15,9 +15,9 @@ pub struct Plan {
     pub year: Option<u64>,
     /// Usage as a multiple of Free's.
     pub multiple: Option<f64>,
-    /// Enterprise: the lowest price of a seat in cents, a month and a year (`seat_price_cents`),
-    /// once Projord's list gives it.
-    pub seat: Option<(u64, Option<u64>)>,
+    /// Enterprise: its smallest plan, once Projord's list gives it (`from`): the credits a month
+    /// everyone at the company shares, and its price in cents a month and a year.
+    pub from: Option<(u64, u64, Option<u64>)>,
     /// Enterprise: Projord's page that works out the price for a team and sells it (`url`, on
     /// accounts.projord.com), once Projord's list gives it.
     pub page: Option<String>,
@@ -52,7 +52,9 @@ pub fn parse_plans(v: &Value) -> Option<Plans> {
                 month: p["price_cents"]["month"].as_u64(),
                 year: p["price_cents"]["year"].as_u64(),
                 multiple: p["free_multiple"].as_f64(),
-                seat: p["seat_price_cents"]["month"].as_u64().map(|m| (m, p["seat_price_cents"]["year"].as_u64())),
+                from: p["from"]["credits_per_month"].as_u64().filter(|&c| c > 0).and_then(|c| {
+                    p["from"]["price_cents"]["month"].as_u64().map(|m| (c, m, p["from"]["price_cents"]["year"].as_u64()))
+                }),
                 page: p["url"].as_str().filter(|u| u.starts_with(ACCOUNTS_PAGES)).map(str::to_string), // gate: compares an address
                 name,
             })
@@ -75,17 +77,17 @@ pub fn fetch_plans() -> Result<Plans> {
     parse_plans(&v).ok_or_else(|| anyhow!("Projord sent a plan list Panoram doesn't understand"))
 }
 
-/// "$10", or "$9.50".
+/// "$10", "$9.50", or "$1,250".
 pub fn dollars(cents: u64) -> String {
     if cents % 100 == 0 {
-        format!("${}", cents / 100)
+        format!("${}", grouped(cents / 100))
     } else {
-        format!("${}.{:02}", cents / 100, cents % 100)
+        format!("${}.{:02}", grouped(cents / 100), cents % 100)
     }
 }
 
-/// "5,000 credits", or "1 credit".
-pub fn credits(n: u64) -> String {
+/// "1,750,000": a whole number with its thousands marked.
+fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -94,7 +96,12 @@ pub fn credits(n: u64) -> String {
         }
         out.push(c);
     }
-    format!("{out} credit{}", if n == 1 { "" } else { "s" })
+    out
+}
+
+/// "5,000 credits", or "1 credit".
+pub fn credits(n: u64) -> String {
+    format!("{} credit{}", grouped(n), if n == 1 { "" } else { "s" })
 }
 
 /// "4", or "2.5".
@@ -145,10 +152,10 @@ pub fn price(month: u64, year: Option<u64>) -> String {
     }
 }
 
-/// Enterprise's price, said: from its seat price once Projord's list has one.
+/// Enterprise's price, said: from its smallest plan once Projord's list has one.
 fn team_line(x: &Plan) -> String {
-    match x.seat {
-        Some((m, y)) => format!("{} seats start at {}.", x.name, price(m, y)),
+    match x.from {
+        Some((c, m, y)) => format!("{} starts at {} a month, shared by everyone at the company, for {}.", x.name, credits(c), price(m, y)),
         None => format!("{} is priced for your team.", x.name),
     }
 }

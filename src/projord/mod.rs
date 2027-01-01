@@ -94,11 +94,11 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
             "Pro is $20 a month, or $200 a year, with 7 times Free's usage. I can open the plans page if you'd like to see them."
         );
         assert!(plan_price_line(&p, "enterprise").starts_with("Enterprise is priced for your team."));
-        // Once Projord's list gives Enterprise's seat price and page, Pano says the price.
-        let mut v = json!({ "plans": [{ "id": "enterprise", "name": "Enterprise", "seat_price_cents": { "month": 1250, "year": 12500 }, "url": "https://accounts.projord.com/enterprise" }] });
+        // Once Projord's list gives Enterprise's smallest plan and page, Pano says the price.
+        let mut v = json!({ "plans": [{ "id": "enterprise", "name": "Enterprise", "from": { "credits_per_month": 175000, "price_cents": { "month": 12500, "year": 125000 } }, "seat_price_cents": { "month": 2500, "year": 25000 }, "url": "https://accounts.projord.com/enterprise" }] });
         let e = parse_plans(&v).unwrap();
         assert_eq!(e.plans[0].page.as_deref(), Some("https://accounts.projord.com/enterprise"));
-        assert!(plans_line(&e).starts_with("Enterprise seats start at $12.50 a month, or $125 a year."));
+        assert!(plans_line(&e).starts_with("Enterprise starts at 175,000 credits a month, shared by everyone at the company, for $125 a month, or $1,250 a year."));
         v["plans"][0]["url"] = json!("https://elsewhere.example/enterprise");
         assert_eq!(parse_plans(&v).unwrap().plans[0].page, None, "only Projord's own pages");
         // Buying is for Pano's main model (the checkout in the bubble), not the plans page.
