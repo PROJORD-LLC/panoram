@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "This tool automatically starts a game if one is active, optionally limiting play time, or schedules a learned AI model to take over when the current user finishes their turn.",
+  "description": "This tool launches a game for the system to play automatically, either until a specific time or until a user intervenes, then captures the screen to show the result.",
   "use": false,
   "sources": [
     {
@@ -35,36 +35,10 @@
   "code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "behaviour_sha256": "596e06bf74d4d1526cc1869d96da8dac7158254857267e9e7e985f4f4943c761",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
+  "own_instruction_sha256": "3f07d43f9e0a7f52e13a19388911f825c11f91251ce5a88fdd587c2085cf8cfe",
   "model": "open-model-28c38ce3",
-  "score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "s-play-game"
-    ],
-    "runs": 3,
-    "out_of": 3,
-    "current": 3,
-    "versions": [
-      3
-    ],
-    "names_only": 2,
-    "chosen": 0,
-    "failed": {
-      "names only": {
-        "s-play-game": [
-          "finished early: The game is already running and focused. It's ready to play — just press any key or move around to start interacting."
-        ]
-      }
-    },
-    "told_apart": true,
-    "checks": "Panoram's task set",
-    "placeholder": false
-  },
-  "made": "2026-12-31",
+  "score": null,
+  "made": "2027-01-01",
   "fact": "This tool initiates automatic gameplay by launching a game model, capturing the resulting screen state, and providing feedback if the game is unavailable or blocked.",
   "fact_code_sha256": "c0265a1f9586f243e6d301589cc9e02b0e5762c67f2e5d7ffe3150ba819d606c",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
