@@ -60,6 +60,34 @@ pub fn site() -> Option<String> {
     crate::stop_signs::front_site()
 }
 
+/// How many items a file manager in front has selected, asked of the file manager itself
+/// (Windows' File Explorer); None elsewhere or when it can't say.
+pub fn selected_in_file_manager(window: &str) -> Option<u64> {
+    if fake().is_some() {
+        return None;
+    }
+    let app = window.split_once(" — ").map(|(a, _)| a.trim().to_lowercase()).unwrap_or_default();
+    #[cfg(windows)]
+    if app == "explorer" {
+        return win::explorer_selected();
+    }
+    let _ = app;
+    None
+}
+
+/// The window's words with the file manager's own count of what's selected added when the words
+/// show none ("12 items selected", which sight.rs reads as the count).
+pub fn with_selection_count(window: &str, seen: Option<String>) -> Option<String> {
+    let shows = seen.as_deref().is_some_and(|s| super::sight::count_on_screen(s).is_some());
+    if shows {
+        return seen;
+    }
+    match selected_in_file_manager(window) {
+        Some(n) if n > 0 => Some(format!("{}\n{n} items selected", seen.unwrap_or_default())),
+        _ => seen,
+    }
+}
+
 /// Where the window in front is (input coordinates).
 pub fn front_rect() -> Option<[i32; 4]> {
     #[cfg(test)]
@@ -607,6 +635,25 @@ mod win {
             let u = u.as_ref()?;
             let e = u.get_focused_element().ok()?;
             describe(u, e)
+        })
+    }
+
+    /// How many items are selected in the File Explorer window in front: its items view's own
+    /// selection, read by UI Automation, so it holds with the status bar hidden.
+    pub fn explorer_selected() -> Option<u64> {
+        use uiautomation::patterns::UISelectionPattern;
+        use uiautomation::types::{TreeScope, UIProperty};
+        let hwnd = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        UIA.with(|u| {
+            let u = u.as_ref()?;
+            let window = u.element_from_handle((hwnd as isize).into()).ok()?;
+            let view = u.create_property_condition(UIProperty::ClassName, "UIItemsView".into(), None).ok()?;
+            let items = window.find_first(TreeScope::Descendants, &view).ok()?;
+            let n = items.get_pattern::<UISelectionPattern>().ok()?.get_selection().ok()?.len();
+            Some(n as u64)
         })
     }
 

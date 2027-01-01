@@ -1153,6 +1153,13 @@ fn execute_batch(
                 stats.done.push(crate::truth::Done::Tool(crate::training_voice::STATUS_TOOL.into()));
                 Ok(note(&crate::training_voice::status()))
             }
+            crate::recycle_bin::TOOL => match crate::recycle_bin::call(&call.input) {
+                Ok(out) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::recycle_bin::TOOL.into()));
+                    Ok(note(&out))
+                }
+                Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
+            },
             crate::safe_listening::TOOL => match crate::safe_listening::call(&call.input) {
                 Ok(line) => {
                     stats.done.push(crate::truth::Done::Tool(crate::safe_listening::TOOL.into()));

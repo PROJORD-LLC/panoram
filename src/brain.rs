@@ -293,6 +293,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         (crate::maths_reader::TOOL, crate::maths_reader::UNWRITTEN.into(), crate::maths_reader::schema()),
         // Safe listening on or off (safe_listening/): its description is the open model's.
         (crate::safe_listening::TOOL, crate::safe_listening::UNWRITTEN.into(), crate::safe_listening::schema()),
+        // What's in the Recycle Bin or Trash, and putting items back (recycle_bin.rs): its
+        // description is the open model's.
+        (crate::recycle_bin::TOOL, crate::recycle_bin::UNWRITTEN.into(), crate::recycle_bin::schema()),
         // Asking the user before one action that needs their yes (screen_guard.rs): a press like
         // that is refused without it.
         (crate::door::REQUEST_TOOL, crate::door::REQUEST_DESC.into(), crate::door::request_schema()),
