@@ -256,6 +256,10 @@ pub struct Signals {
     /// talking to Pano ([`said_over_pano`]). Kept in the local log like the ring, not in the
     /// Training Program's recordings.
     pub talked_over: bool,
+    /// Higher or lower than the person's own voice usually is: -1, 0 or 1 ([`pitch`]). Kept in the
+    /// local log only ([`Signals::describe`]), so labels from use carry it; not yet read by either
+    /// router, and not in the Training Program's recordings, whose Terms list the signals above.
+    pub pitch: Option<i8>,
 }
 
 /// What was ringing, as the router reads it: "timer", "alarm" or "ring", and for how long.
@@ -273,8 +277,14 @@ impl Ring {
 
 impl Signals {
     /// One line for the log, so labels from real use (projord-ai `gate/mined.py`) can carry them.
+    /// The pitch is logged only: no router file reads it yet, and a feature a file wasn't trained on
+    /// would change every answer (the features are averaged), so it waits for labels to train on.
     pub fn describe(&self) -> String {
-        signal_features(self).join(" ")
+        let mut out = signal_features(self);
+        if let Some(p) = self.pitch {
+            out.push(format!("s:pitch:{}", loud_step(p)));
+        }
+        out.join(" ")
     }
 }
 
@@ -352,6 +362,60 @@ pub fn loudness(audio: &[f32], usual: Option<f32>) -> (Option<i8>, Option<f32>) 
     let db = 20.0 * rms.log10();
     let step = usual.map(|u| if db < u - 6.0 { -1 } else if db > u + 6.0 { 1 } else { 0 });
     (step, Some(db))
+}
+
+/// The person's usual pitch: the running mean and spread of their utterances' middle pitch, in
+/// semitones, from their own voice only.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UsualPitch {
+    mean: f32,
+    var: f32,
+    n: u32,
+}
+
+/// Utterances heard before the usual pitch is known well enough to compare against.
+const PITCH_KNOWN_AFTER: u32 = 5;
+/// How much each new utterance moves the usual pitch (about the last 20).
+const PITCH_WEIGHT: f32 = 0.05;
+
+impl UsualPitch {
+    /// Adds one utterance's middle pitch (semitones, from [`pitch`]).
+    pub fn add(&mut self, st: f32) {
+        if self.n == 0 {
+            self.mean = st;
+        } else {
+            let w = if self.n < PITCH_KNOWN_AFTER { 1.0 / (self.n + 1) as f32 } else { PITCH_WEIGHT };
+            let d = st - self.mean;
+            self.mean += w * d;
+            self.var = (1.0 - w) * (self.var + w * d * d);
+        }
+        self.n += 1;
+    }
+}
+
+/// -1, 0 or 1: whether `audio` (16 kHz mono) was said higher or lower than the person usually
+/// speaks, more than their own spread either way; and its middle pitch in semitones (above 1 Hz)
+/// to keep `usual` up to date. None where too little of it was voiced to tell.
+pub fn pitch(audio: &[f32], usual: &UsualPitch) -> (Option<i8>, Option<f32>) {
+    const FRAME: usize = 480; // 30 ms, as the voice meter reads it
+    let mut hz: Vec<f32> = audio.chunks_exact(FRAME).filter_map(|f| crate::meter::estimate_pitch(f, 16_000)).collect();
+    // A few voiced frames say little: about a quarter of a second at least.
+    if hz.len() < 8 {
+        return (None, None);
+    }
+    hz.sort_by(f32::total_cmp);
+    let st = 12.0 * hz[hz.len() / 2].log2();
+    let step = (usual.n >= PITCH_KNOWN_AFTER).then(|| {
+        let sd = usual.var.sqrt();
+        if st > usual.mean + sd {
+            1
+        } else if st < usual.mean - sd {
+            -1
+        } else {
+            0
+        }
+    });
+    (step, Some(st))
 }
 
 fn features(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool, signals: &Signals) -> Vec<String> {
@@ -617,7 +681,7 @@ mod tests {
     #[test]
     fn signal_features_match_train_py() {
         assert!(signal_features(&Signals::default()).is_empty());
-        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1), ring: None, talked_over: false };
+        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1), ring: None, talked_over: false, pitch: None };
         assert_eq!(signal_features(&s), ["s:voice:yes", "s:other_recent", "s:computer_sound:no", "s:since_pano:30", "s:loud:low"]);
         let s = Signals { computer_sound: Some(true), since_pano_s: Some(2.0), talked_over: true, ..Default::default() };
         assert_eq!(signal_features(&s), ["s:computer_sound:yes", "s:since_pano:5", "s:talked_over"]);
@@ -667,6 +731,23 @@ mod tests {
         // While Pano works on something, the router's word stands.
         let j = judge("Hey.", &[], &[], true, false, &Signals::default()).expect("model");
         assert_eq!(after_ignore(Some(&j), 1, &Signals::default()), Step::Ignore);
+    }
+
+    #[test]
+    fn pitch_against_the_persons_own_spread() {
+        let tone = |hz: f32| -> Vec<f32> { (0..16_000).map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / 16_000.0).sin() * 0.3).collect() };
+        let mut usual = UsualPitch::default();
+        assert_eq!(pitch(&tone(150.0), &usual).0, None, "the usual isn't known yet");
+        for hz in [140.0, 150.0, 160.0, 145.0, 155.0, 150.0] {
+            usual.add(pitch(&tone(hz), &usual).1.unwrap());
+        }
+        assert_eq!(pitch(&tone(150.0), &usual).0, Some(0));
+        assert_eq!(pitch(&tone(220.0), &usual).0, Some(1));
+        assert_eq!(pitch(&tone(100.0), &usual).0, Some(-1));
+        assert_eq!(pitch(&vec![0.0; 16_000], &usual), (None, None), "nothing voiced");
+        let s = Signals { pitch: Some(1), talked_over: true, ..Default::default() };
+        assert_eq!(s.describe(), "s:talked_over s:pitch:high", "logged, last");
+        assert_eq!(signal_features(&s), ["s:talked_over"], "not read by today's files");
     }
 
     #[test]

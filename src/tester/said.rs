@@ -1035,7 +1035,7 @@ mod tests {
     /// a level in decibels or the time to the second.
     #[test]
     fn signals_in_the_routers_steps() {
-        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1), ring: None, talked_over: false };
+        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1), ring: None, talked_over: false, pitch: None };
         let mut s = make("open my mail", None, "command", None, &Front::Panoram, false, 1);
         assert_eq!(serde_json::to_value(&s).unwrap().get("signals"), None);
         s.signals = Some(Signals::of(&sig));
