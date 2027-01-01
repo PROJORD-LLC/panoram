@@ -9,6 +9,8 @@
 
 #![allow(dead_code, unused_imports)]
 
+#[path = "../../../src/ease.rs"]
+mod ease;
 #[path = "../../../src/orb.rs"]
 mod orb;
 
