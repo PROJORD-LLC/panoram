@@ -63,6 +63,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    # id-token: GitHub's sign-in to Azure for signing (no stored password).
+    permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -105,6 +107,42 @@ jobs:
           ./Panoram-update.exe --pack-models models Panoram.exe
           mkdir check && cp Panoram.exe check/ && (cd check && ./Panoram.exe --bundle-check out)
           ls -l Panoram.exe Panoram-update.exe
+      # Signed as PROJORD LLC with Azure Artifact Signing, so Windows names the publisher instead of
+      # warning about an unknown one. Runs once the repository's AZURE_SIGNING_* variables are set;
+      # until then the builds stay unsigned. GitHub signs in to Azure with its own token (OIDC).
+      - name: Sign in to Azure
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      # The signature goes after the models: the signed full build must still hand them out.
+      - name: Signed builds check
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          foreach ($f in 'Panoram.exe', 'Panoram-update.exe') {
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne 'Valid') { throw "$f isn't signed: $($s.StatusMessage)" }
+            "$f signed by $($s.SignerCertificate.Subject)"
+          }
+          Remove-Item -Recurse -Force check
+          New-Item -ItemType Directory check | Out-Null
+          Copy-Item Panoram.exe check/
+          Push-Location check; ./Panoram.exe --bundle-check out; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Pop-Location
       # Build files are kept only if projord.com shows the versions of the legal pages this code
       # asks people to agree to (scripts/check-legal-pages.mjs). The tests above have run either way.
       - name: Legal pages are live

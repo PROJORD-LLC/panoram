@@ -4,8 +4,9 @@
 //!
 //! Where the full build keeps them:
 //! - **Windows**: added to the end of Panoram.exe, so it stays one file. Windows runs the program
-//!   part as usual and ignores what follows it; Panoram reads it from its own file. At the very
-//!   end: [`MAGIC`], then where the list of files starts and how long it is.
+//!   part as usual and ignores what follows it; Panoram reads it from its own file. At the end:
+//!   [`MAGIC`], then where the list of files starts and how long it is. Signing the exe adds its
+//!   signature after that, so a signed exe's files end where its signature starts ([`files_end`]).
 //! - **macOS**: Panoram.app/Contents/Resources/models (inside the app, so it stays signed).
 //! - **Linux**: Panoram/models beside the program in the tar.gz (install.sh copies them to
 //!   Panoram's data folder).
@@ -70,19 +71,63 @@ fn folder(exe: &Path) -> Option<PathBuf> {
     dirs.into_iter().find(|d| d.join("index.json").is_file())
 }
 
+/// Where the files carried by an exe end: the end of the file, or where its signature starts when
+/// it's signed (the signature's place is in the program's header, and signing first pads the file
+/// with up to 7 zeros).
+fn files_end(f: &mut std::fs::File, len: u64) -> Result<Vec<u64>> {
+    let mut read = |at: u64, n: usize| -> Result<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        f.seek(SeekFrom::Start(at))?;
+        f.read_exact(&mut b)?;
+        Ok(b)
+    };
+    let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap_or_default()) as u64;
+    let signed = (|| -> Result<Option<u64>> {
+        if len < 0x40 || read(0, 2)? != b"MZ" {
+            return Ok(None);
+        }
+        let pe = u32_at(&read(0x3c, 4)?, 0);
+        if pe + 24 + 2 > len || read(pe, 4)? != b"PE\0\0" {
+            return Ok(None);
+        }
+        // The data directories follow the optional header's fixed part, 96 bytes for 32-bit
+        // programs and 112 for 64-bit; the signature's is the fifth.
+        let dirs = match read(pe + 24, 2)?.as_slice() {
+            [0x0b, 0x01] => pe + 24 + 96,
+            [0x0b, 0x02] => pe + 24 + 112,
+            _ => return Ok(None),
+        };
+        if dirs + 5 * 8 > len {
+            return Ok(None);
+        }
+        let d = read(dirs + 4 * 8, 8)?;
+        let (at, size) = (u32_at(&d, 0), u32_at(&d, 4));
+        Ok((size > 0 && at + size == len).then_some(at))
+    })()?;
+    Ok(match signed {
+        Some(at) => (at.saturating_sub(7)..=at).rev().collect(),
+        None => vec![len],
+    })
+}
+
 /// The list at the end of an exe that carries files, or None if it carries none.
 fn read_appended(exe: &Path) -> Result<Option<Index>> {
     let mut f = std::fs::File::open(exe)?;
     let len = f.metadata()?.len();
-    if len < TRAILER {
-        return Ok(None);
-    }
-    f.seek(SeekFrom::Start(len - TRAILER))?;
     let mut t = [0u8; TRAILER as usize];
-    f.read_exact(&mut t)?;
-    if &t[..16] != MAGIC {
-        return Ok(None);
+    let mut found = None;
+    for end in files_end(&mut f, len)? {
+        if end < TRAILER {
+            continue;
+        }
+        f.seek(SeekFrom::Start(end - TRAILER))?;
+        f.read_exact(&mut t)?;
+        if &t[..16] == MAGIC {
+            found = Some(end);
+            break;
+        }
     }
+    let Some(len) = found else { return Ok(None) };
     let at = u64::from_le_bytes(t[16..24].try_into()?);
     let n = u64::from_le_bytes(t[24..32].try_into()?);
     if at + n + TRAILER != len || n > 1 << 20 {
@@ -280,6 +325,49 @@ mod tests {
         }
         // Packing twice is refused.
         assert!(pack(&out, &models, &dir.join("twice.exe")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Signing adds zeros up to a multiple of 8 bytes and then the signature, and records where
+    /// the signature starts in the program's header: the files are still found.
+    #[test]
+    fn signed_exe_still_carries_its_files() {
+        let dir = crate::fetch::tests::temp();
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let a = b"a model".to_vec();
+        let index = Index { files: vec![Item { path: "a.bin".into(), offset: 0, size: a.len() as u64, sha256: crate::fetch::tests::sha(&a) }] };
+        std::fs::write(models.join("a.bin"), &a).unwrap();
+        std::fs::write(models.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        // A 64-bit program's header: "MZ", where the PE header is, "PE\0\0", the COFF header, then
+        // the optional header (0x20b) up to past its data directories.
+        let mut prog = vec![0u8; 0x200];
+        prog[..2].copy_from_slice(b"MZ");
+        prog[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        prog[0x80..0x84].copy_from_slice(b"PE\0\0");
+        prog[0x98..0x9a].copy_from_slice(&[0x0b, 0x02]);
+        let exe = dir.join("Panoram.exe");
+        std::fs::write(&exe, &prog).unwrap();
+        let out = dir.join("full.exe");
+        pack(&exe, &models, &out).unwrap();
+        for sig_len in [0usize, 24] {
+            let mut raw = std::fs::read(&out).unwrap();
+            if sig_len > 0 {
+                while raw.len() % 8 != 0 {
+                    raw.push(0);
+                }
+                let at = raw.len() as u32;
+                raw.extend(std::iter::repeat_n(0xAB, sig_len));
+                let dirs = 0x98 + 112 + 4 * 8;
+                raw[dirs..dirs + 4].copy_from_slice(&at.to_le_bytes());
+                raw[dirs + 4..dirs + 8].copy_from_slice(&(sig_len as u32).to_le_bytes());
+            }
+            let signed = dir.join("signed.exe");
+            std::fs::write(&signed, &raw).unwrap();
+            let back = read_appended(&signed).unwrap().expect("files found");
+            let item = &back.files[0];
+            assert_eq!(&raw[item.offset as usize..(item.offset + item.size) as usize], &a[..]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
