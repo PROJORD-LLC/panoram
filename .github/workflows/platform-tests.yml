@@ -64,7 +64,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    env: { MODELS_KEY: "${{ secrets.GITHUB_PANORAM_MODELS_KEY != '' }}" }
+    env: { MODELS_KEY: "${{ secrets.PROJORD_MODELS_DEPLOY_KEY != '' }}" }
     steps:
       - uses: actions/checkout@v5
       # Projord's own trained models (assets/README.md), so the tests that read them run too. Where
@@ -73,7 +73,7 @@ jobs:
         if: env.MODELS_KEY == 'true'
         with:
           repository: PROJORD-LLC/panoram-server
-          ssh-key: ${{ secrets.GITHUB_PANORAM_MODELS_KEY }}
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
           path: own-models
           sparse-checkout: models
           persist-credentials: false

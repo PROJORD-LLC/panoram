@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: PROJORD-LLC/panoram-server
-          ssh-key: ${{ secrets.GITHUB_PANORAM_MODELS_KEY }}
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
           path: own-models
           sparse-checkout: models
           persist-credentials: false
@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: PROJORD-LLC/panoram-server
-          ssh-key: ${{ secrets.GITHUB_PANORAM_MODELS_KEY }}
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
           path: own-models
           sparse-checkout: models
           persist-credentials: false
@@ -367,7 +367,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: PROJORD-LLC/panoram-server
-          ssh-key: ${{ secrets.GITHUB_PANORAM_MODELS_KEY }}
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
           path: own-models
           sparse-checkout: models
           persist-credentials: false
