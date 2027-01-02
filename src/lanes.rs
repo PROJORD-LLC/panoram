@@ -130,8 +130,8 @@ pub fn here() -> Option<u64> {
     Some(HERE.with(|h| h.get())).filter(|i| *i != 0)
 }
 
-/// Runs `f` as lane `id` on this thread (tests: a lane's thread without ending the lane).
-#[cfg(test)]
+/// Runs `f` as lane `id` on this thread, without ending the lane: work a lane hands to helper
+/// threads (copies.rs, saved.rs), and tests.
 pub fn as_lane<T>(id: Option<u64>, f: impl FnOnce() -> T) -> T {
     let before = HERE.with(|h| h.replace(id.unwrap_or(0)));
     let out = f();
