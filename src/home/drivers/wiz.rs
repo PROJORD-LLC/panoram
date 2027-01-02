@@ -13,7 +13,7 @@ fn ask(d: &Device, msg: &Value) -> Result<Value> {
     sock.set_read_timeout(Some(Duration::from_millis(300)))?;
     let mut buf = [0u8; 2048];
     for _ in 0..3 {
-        sock.send_to(msg.to_string().as_bytes(), (d.host.as_str(), 38899))?;
+        sock.send_to(msg.to_string().as_bytes(), (d.host.as_str(), if d.port == 0 { 38899 } else { d.port }))?;
         let end = Instant::now() + Duration::from_millis(700);
         while Instant::now() < end {
             if let Ok((n, _)) = sock.recv_from(&mut buf) {

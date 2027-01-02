@@ -245,11 +245,13 @@ fn a_device_that_went_away_counts_as_moved() {
 fn lifx_and_wiz_answer_over_udp() {
     LOOPBACK.with(|l| l.set(true));
     // LIFX on its port: a light that's off at half brightness.
-    let lifx = UdpSocket::bind("127.0.0.1:56700").expect("port 56700 free for the fake LIFX light");
+    // Any free port: the light's own (56700) can be reserved, as on GitHub's Windows machines.
+    let lifx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let lifx_port = lifx.local_addr().unwrap().port();
     let lifx_seen: Seen = Arc::default();
     let ls = lifx_seen.clone();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _lifx_fake = Fake { stop: stop.clone(), port: 56700, udp: true };
+    let _lifx_fake = Fake { stop: stop.clone(), port: lifx_port, udp: true };
     std::thread::spawn(move || {
         let mut buf = [0u8; 512];
         while let Ok((n, from)) = lifx.recv_from(&mut buf) {
@@ -274,7 +276,7 @@ fn lifx_and_wiz_answer_over_udp() {
             let _ = lifx.send_to(&reply, from);
         }
     });
-    let d = device(Brand::Lifx, 0, "d073d5000001");
+    let d = device(Brand::Lifx, lifx_port, "d073d5000001");
     assert_eq!(drivers::state(&d).unwrap(), "off");
     assert_eq!(drivers::own_name(&d).unwrap().as_deref(), Some("Reading light"));
     drivers::act(&d, "", &Action::Brightness(25)).unwrap();
@@ -284,11 +286,12 @@ fn lifx_and_wiz_answer_over_udp() {
     assert!(seen[seen.len() - 2].starts_with("102 0000000000ff3fac0d"), "hue and saturation 0, brightness 0x3fff (25%), the light's own 3500 K kept: {}", seen[seen.len() - 2]);
 
     // WiZ on its port.
-    let wiz = UdpSocket::bind("127.0.0.1:38899").expect("port 38899 free for the fake WiZ light");
+    let wiz = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let wiz_port = wiz.local_addr().unwrap().port();
     let wiz_seen: Seen = Arc::default();
     let ws = wiz_seen.clone();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _wiz_fake = Fake { stop: stop.clone(), port: 38899, udp: true };
+    let _wiz_fake = Fake { stop: stop.clone(), port: wiz_port, udp: true };
     std::thread::spawn(move || {
         let mut buf = [0u8; 1024];
         while let Ok((n, from)) = wiz.recv_from(&mut buf) {
@@ -301,7 +304,7 @@ fn lifx_and_wiz_answer_over_udp() {
             let _ = wiz.send_to(reply.to_string().as_bytes(), from);
         }
     });
-    let w = device(Brand::Wiz, 38899, "");
+    let w = device(Brand::Wiz, wiz_port, "");
     assert_eq!(drivers::state(&w).unwrap(), "on, brightness 70%");
     drivers::act(&w, "", &Action::Temperature(2700)).unwrap();
     assert_eq!(wiz_seen.lock().unwrap().last().unwrap(), r#"{"method":"setPilot","params":{"state":true,"temp":2700}}"#);

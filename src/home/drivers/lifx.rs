@@ -68,7 +68,7 @@ fn ask(d: &Device, kind: u16, payload: &[u8], want: u16) -> Result<Vec<u8>> {
     let msg = packet(kind, Some(target(d)?), payload, true);
     let mut buf = [0u8; 512];
     for _ in 0..3 {
-        sock.send_to(&msg, (d.host.as_str(), 56700))?;
+        sock.send_to(&msg, (d.host.as_str(), if d.port == 0 { 56700 } else { d.port }))?;
         let end = Instant::now() + Duration::from_millis(600);
         while Instant::now() < end {
             if let Ok((n, _)) = sock.recv_from(&mut buf) {
