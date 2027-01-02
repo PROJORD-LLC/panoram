@@ -102,7 +102,7 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
             let garage = kept::garage()?;
             let said = opt(args, "vehicle").unwrap_or_default();
             let Some(v) = kept::pick_vehicle(&garage, &said) else {
-                return data(json!({ "found": false, "reason": if garage.is_empty() { "garage_empty" } else { "which_vehicle" }, "garage": garage.iter().map(kept::Vehicle::said).collect::<Vec<_>>(), "garage_page": GARAGE_PAGE }));
+                return data(json!({ "found": false, "reason": if garage.is_empty() { "garage_empty" } else { "which_vehicle" }, "garage": garage.iter().map(kept::Vehicle::said).collect::<Vec<_>>(), "garage_page": GARAGE_PAGE })); // gate: links the user opens
             };
             let mut body = json!({ "kind": "fits", "query": part, "vehicle": v.data() });
             place_into(&mut body);
@@ -113,7 +113,7 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
         STOCK => {
             let mut body = json!({ "kind": "stock", "query": text(args, "query")? });
             if !place_into(&mut body) {
-                return data(json!({ "found": false, "reason": "no_address", "addresses_page": ADDRESSES_PAGE }));
+                return data(json!({ "found": false, "reason": "no_address", "addresses_page": ADDRESSES_PAGE })); // gate: a link the user opens
             }
             found(search(&body)?, &Wish { never: never(), ..Default::default() })
         }
@@ -133,7 +133,7 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
         PLACED => pay::order_placed(args)?,
         ORDERS => {
             let orders = kept::orders()?;
-            json!({ "orders": orders.iter().take(10).collect::<Vec<_>>(), "orders_page": ORDERS_PAGE })
+            json!({ "orders": orders.iter().take(10).collect::<Vec<_>>(), "orders_page": ORDERS_PAGE }) // gate: a link the user opens
         }
         _ => bail!("Shopping has no tool called {tool}"),
     };
