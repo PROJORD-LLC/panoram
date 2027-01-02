@@ -272,6 +272,12 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
         // Flight status through Projord (flights.rs): its description is the open model's.
         (crate::flights::TOOL, crate::flights::UNWRITTEN.into(), crate::flights::schema()),
+        // People from the contact book and connected services (people/), and calls and texts
+        // through the user's own phone (calling.rs). Their descriptions are the open model's.
+        (crate::people::TOOL, crate::people::UNWRITTEN.into(), crate::people::schema()),
+        (crate::calling::CALL_TOOL, crate::calling::UNWRITTEN.into(), crate::calling::call_schema()),
+        (crate::calling::TEXT_TOOL, crate::calling::UNWRITTEN.into(), crate::calling::text_schema()),
+        (crate::texts_in::TOOL, crate::texts_in::UNWRITTEN.into(), crate::texts_in::schema()),
         // Weather through Projord (weather.rs): its description is the open model's.
         (crate::weather::TOOL, crate::weather::UNWRITTEN.into(), crate::weather::schema()),
         // Clock's timers and alarms (clock/tool.rs), kept as direct tools for speed; Clock is also

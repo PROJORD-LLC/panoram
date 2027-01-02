@@ -532,3 +532,8 @@ The screen shows {n} selected.	L'écran en montre {n} sélectionnés.
 I can't tell how many it would touch.	Je ne peux pas savoir combien ça toucherait.
 I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	Je continue en {}, la langue de cet ordinateur. Si tu préfères l'anglais, dis-le-moi.
 Okay, I'll speak {} from now on.	D'accord, je parle {} à partir de maintenant.
+Should I call {} at {}?	J'appelle {} au {} ?
+Should I call {}?	J'appelle le {} ?
+Should I text {} saying {}?	J'envoie un texto à {} pour dire {} ?
+{} with {}	{} avec {}
+{} with {} and {} more	{} avec {} et {} autres

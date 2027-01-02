@@ -1205,6 +1205,21 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
                 }
             }
+            crate::people::TOOL | crate::calling::CALL_TOOL | crate::calling::TEXT_TOOL | crate::texts_in::TOOL => {
+                let r = match call.action.as_str() {
+                    crate::people::TOOL => crate::people::run(&call.input),
+                    crate::texts_in::TOOL => crate::texts_in::run(&call.input),
+                    crate::calling::CALL_TOOL => crate::calling::place_call(&call.input),
+                    _ => crate::calling::send_text(&call.input),
+                };
+                match r {
+                    Ok(out) => {
+                        stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                        Ok(note(&out))
+                    }
+                    Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+                }
+            }
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

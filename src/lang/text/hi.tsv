@@ -532,3 +532,8 @@ The screen shows {n} selected.	स्क्रीन पर {n} चुने ह
 I can't tell how many it would touch.	मैं नहीं बता सकता कि इससे कितनी चीज़ें प्रभावित होंगी।
 I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	मैं {} में बात करूँगा, जो इस कंप्यूटर की भाषा है। अगर आप अंग्रेज़ी चाहें, तो बता दीजिए।
 Okay, I'll speak {} from now on.	ठीक है, अब से मैं {} बोलूँगी।
+Should I call {} at {}?	क्या मैं {} को {} पर कॉल करूँ?
+Should I call {}?	क्या मैं {} पर कॉल करूँ?
+Should I text {} saying {}?	क्या मैं {} को मैसेज करूँ कि {}?
+{} with {}	{}, {} के साथ
+{} with {} and {} more	{}, {} और {} अन्य के साथ
