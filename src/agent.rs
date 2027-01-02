@@ -1160,6 +1160,13 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
             },
+            crate::song_find::TOOL => match crate::song_find::call(&call.input, &|| ctx.ui.caption("Listening")) {
+                Ok(line) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::song_find::TOOL.into()));
+                    Ok(note(&line))
+                }
+                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+            },
             crate::safe_listening::TOOL => match crate::safe_listening::call(&call.input) {
                 Ok(line) => {
                     stats.done.push(crate::truth::Done::Tool(crate::safe_listening::TOOL.into()));

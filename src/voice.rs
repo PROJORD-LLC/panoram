@@ -362,13 +362,13 @@ enum Said {
     Old(Vec<f32>),
 }
 
-/// `contour` is the end's pitch for this piece: the sentence's on its last piece, level before.
-fn make(model: &crate::voices::Model, voice: &str, sentence: &str, contour: crate::intonation::Contour) -> Result<Said, String> {
+/// `shape` is how this piece sounds: the sentence's end pitch on its last piece, level before.
+fn make(model: &crate::voices::Model, voice: &str, sentence: &str, shape: &crate::intonation::Shape) -> Result<Said, String> {
     if old_computer() {
         let ps = model.phonemes("af_heart", sentence).map_err(|e| format!("{e:#}"))?;
-        return Ok(Said::Old(crate::daisy::speak(&ps, contour)));
+        return Ok(Said::Old(crate::daisy::speak(&ps, shape.end)));
     }
-    model.say_with(voice, sentence, 1.0, contour).map(Said::Voice).map_err(|e| format!("{e:#}"))
+    model.say_shaped(voice, sentence, 1.0, shape).map(Said::Voice).map_err(|e| format!("{e:#}"))
 }
 
 /// Put first in a message that's a piece of a reply still being written (a stream of the AI's
@@ -386,6 +386,27 @@ pub fn in_voices(lines: &[(&str, String)]) -> String {
 
 /// The end of a streamed reply: whatever's left is spoken.
 pub const END: char = '\u{3}';
+
+/// Put before a line's words (after [`ALWAYS`]), then the tone's letter: the tone Panoram
+/// knows the line has ([`toned`]).
+pub const TONE: char = '\u{10}';
+
+/// A line of Panoram's own in the tone its kind calls for (intonation.rs `Tone`): a warning, a
+/// question before something that can't be undone, a success, an error.
+pub fn toned(tone: crate::intonation::Tone, text: &str) -> String {
+    format!("{TONE}{}{text}", tone.letter())
+}
+
+/// A message's words without its tone mark, and the tone.
+fn untone(text: &str) -> (&str, crate::intonation::Tone) {
+    let mut chars = text.chars();
+    if chars.next() == Some(TONE) {
+        if let Some(t) = chars.next().and_then(crate::intonation::Tone::from_letter) {
+            return (chars.as_str(), t);
+        }
+    }
+    (text, crate::intonation::Tone::Plain)
+}
 
 /// Put first in the answer to something just asked ([`reply`]): whatever Pano is still saying,
 /// or has waiting to say, from before is dropped, so only the newest answer is heard.
@@ -535,7 +556,7 @@ fn will_speak(text: &str) -> bool {
 
 /// The words of a message, without its markers (and, for lines in voices, without the voices).
 fn said_words(text: &str) -> String {
-    let t = text.trim_start_matches([REPLY, PART, ALWAYS]);
+    let t = untone(text.trim_start_matches([REPLY, PART, ALWAYS])).0;
     match t.strip_prefix(IN_VOICE) {
         Some(body) => body.lines().filter_map(|l| l.split_once('\u{1f}')).map(|(_, l)| l).collect::<Vec<_>>().join(" "),
         None => t.to_string(),
@@ -800,6 +821,11 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                     Some(t) => (t.to_string(), true),
                     None => (msg, false),
                 };
+                // The tone the line's kind calls for, if the code that sent it knows one.
+                let (first_text, tone) = {
+                    let (t, tone) = untone(&first_text);
+                    (t.to_string(), tone)
+                };
                 // Its turn was talked over, stopped or replaced, however late it comes: never
                 // heard, and the conversation keeps it as not said (owner's log, Dec 26, 2026).
                 // A question waiting for a spoken yes, or the terms, still comes.
@@ -904,6 +930,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                             ctl.stop();
                             break;
                         }
+                        // Words the text marks with `*` are said with emphasis, without the marks.
+                        let (sentence, stressed) = crate::intonation::emphasis(&sentence);
                         said_all.push_str(&sentence);
                         said_all.push(' ');
                         echo.record(&said_all);
@@ -916,14 +944,19 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                             None => vec![sentence.clone()],
                         };
                         let last = pieces.len() - 1;
-                        // The sentence's end pitch (a yes/no question rises) goes on its last piece.
-                        let contour = crate::intonation::contour(crate::intonation::lang_of_voice(&voice), &sentence);
+                        // How the sentence sounds (intonation.rs): its tone, emphasis and list
+                        // rises on every piece, its end pitch on the last.
+                        let mut whole = crate::intonation::shape(crate::intonation::lang_of_voice(&voice), &sentence, tone);
+                        whole.emphasis = stressed;
+                        let mut before = String::new();
                         for (n, piece) in pieces.iter().enumerate() {
                             if n > 0 && (stopping() || (!from_lane && newer_waiting(&rx, &mut queue))) {
                                 break;
                             }
-                            let shape = if n == last { contour } else { crate::intonation::Contour::Level };
-                            let made_now = if pause { model.say_with(&voice, piece, 1.0, shape).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece, shape) };
+                            let shape = whole.piece(&before, piece, n == last);
+                            before.push_str(piece);
+                            before.push(' ');
+                            let made_now = if pause { model.say_shaped(&voice, piece, 1.0, &shape).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece, &shape) };
                             match made_now {
                                 Ok(Said::Voice(mut s)) => {
                                     // Pieces of one sentence join where the sound does, as the

@@ -296,6 +296,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         // What's in the Recycle Bin or Trash, and putting items back (recycle_bin.rs): its
         // description is the open model's.
         (crate::recycle_bin::TOOL, crate::recycle_bin::UNWRITTEN.into(), crate::recycle_bin::schema()),
+        // What song is playing, sung, hummed or whistled (song_find/): its description is the open
+        // model's. Offered only while a recognition service is on (`offered_tools`).
+        (crate::song_find::TOOL, crate::song_find::UNWRITTEN.into(), crate::song_find::schema()),
         // Asking the user before one action that needs their yes (screen_guard.rs): a press like
         // that is refused without it.
         (crate::door::REQUEST_TOOL, crate::door::REQUEST_DESC.into(), crate::door::request_schema()),
@@ -547,9 +550,15 @@ pub(crate) fn chat_tools() -> Vec<Value> {
 /// The tools one request offers: every tool, except `play` while projord-game can play (on this
 /// computer, or Panoram can fetch it). Then a game is played by `autoplay` alone, so asked to
 /// play, the model doesn't pick between two players (owner, Dec 27, 2026: Pano kept choosing
-/// play). `play` is offered when projord-game can't play.
+/// play). `play` is offered when projord-game can't play. `song_find` is offered only while a
+/// song recognition service is on (song_find `available`).
 pub(crate) fn offered_tools(game_can_play: bool) -> Vec<Value> {
-    chat_tools().into_iter().filter(|t| !(game_can_play && t["function"]["name"] == "play")).collect()
+    let songs = crate::song_find::available();
+    chat_tools()
+        .into_iter()
+        .filter(|t| !(game_can_play && t["function"]["name"] == "play"))
+        .filter(|t| songs || t["function"]["name"] != crate::song_find::TOOL)
+        .collect()
 }
 
 /// The request Panoram sends a Chat Completions model, as templates (`Panoram --dump-request`):
@@ -944,7 +953,8 @@ mod tests {
         assert!(can.contains(&"autoplay".to_string()) && !can.contains(&"play".to_string()));
         let cant = names(offered_tools(false));
         assert!(cant.contains(&"autoplay".to_string()) && cant.contains(&"play".to_string()));
-        assert_eq!(cant.len(), chat_tools().len());
+        assert_eq!(cant.len(), chat_tools().len() - usize::from(!crate::song_find::available()));
+        assert_eq!(cant.contains(&crate::song_find::TOOL.to_string()), crate::song_find::available(), "song_find only while a service is on");
     }
 
     /// No tool goes out without a description.

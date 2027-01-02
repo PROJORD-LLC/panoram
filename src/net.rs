@@ -85,6 +85,7 @@ mod tests {
         ("updater.rs", "ureq::get(", "a test, run by hand, against GitHub"),
         ("widgets/addon/mod.rs", "ureq::Agent::config_builder()", "static files on builds.projord.com: nothing there checks a version"),
         ("widgets/picture.rs", "ureq::Agent::config_builder()", "a picture from another company's site"),
+        ("song_find/services.rs", "ureq::Agent::config_builder()", "ACRCloud's identify API, for the bench on the owner's computer: another company's service"),
     ];
     const CALLS: &[&str] = &["ureq::Agent::config_builder()", "ureq::get(", "ureq::post(", "ureq::agent()", "ureq::Agent::new_with_defaults("];
 

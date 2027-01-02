@@ -1419,7 +1419,7 @@ pub(super) fn sign_in_by_voice(
     use crate::connect;
     let tell = |(shown, said): (String, String), tone: Tone| {
         ui.notice(shown, tone, &[]);
-        say(&said);
+        say(&crate::voice::toned(crate::intonation::Tone::of_notice(tone), &said));
     };
     let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
     let started = {
@@ -1588,7 +1588,7 @@ pub(super) fn ai_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn F
     let _hear = crate::whisper::hint_english(own::HEAR);
     let tell = |line: &str, tone: Tone| {
         ui.notice(line.to_string(), tone, &[]);
-        say(line);
+        say(&crate::voice::toned(crate::intonation::Tone::of_notice(tone), line));
     };
     let listen = Listen { rx, ui, running, setup, talked_over: true, doubtful: false };
     // The next thing said that isn't one of Pano's controls; None ends the flow (Panoram stopped,

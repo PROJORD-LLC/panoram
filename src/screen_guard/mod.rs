@@ -556,7 +556,7 @@ pub(super) fn ask_until(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc
     ui.confirm(q.clone());
     ui.status("Waiting for your answer");
     // Said even with spoken replies off: the action waits on it.
-    let _ = speak.send(format!("{}{}", crate::voice::ALWAYS, q));
+    let _ = speak.send(format!("{}{}", crate::voice::ALWAYS, crate::voice::toned(crate::intonation::Tone::Careful, &q)));
     // Then the "your turn" chime: Pano is waiting for a yes.
     crate::chime::after_speech(crate::chime::Sound::Waiting, true);
 
@@ -968,7 +968,7 @@ mod tests {
         let asking = std::thread::spawn(|| request("order", "place the order for the blue mug", None));
         let q = "Should I place the order? Place the order for the blue mug, in Example Store.";
         assert_eq!(question_asked(), q);
-        assert_eq!(said.recv_timeout(Duration::from_secs(1)).unwrap(), format!("{}{q}", crate::voice::ALWAYS));
+        assert_eq!(said.recv_timeout(Duration::from_secs(1)).unwrap(), format!("{}{}", crate::voice::ALWAYS, crate::voice::toned(crate::intonation::Tone::Careful, &q)));
         set_described("The user said yes. Approved, go ahead.");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!asking.is_finished(), "granted without the user's yes");

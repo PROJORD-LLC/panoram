@@ -73,7 +73,7 @@ pub fn offer_sign_in(service: &str, address: &str, over: &Arc<AtomicBool>) -> an
 pub fn ask_to_pair(ui: &UiHandle, say: &dyn Fn(&str), question: &str, listen: &mut dyn FnMut() -> Option<String>) -> Option<bool> {
     for _ in 0..2 {
         ui.notice(question.to_string(), crate::ui_state::Tone::Confirm, &[]);
-        say(question);
+        say(&crate::voice::toned(crate::intonation::Tone::Careful, question));
         let heard = listen()?;
         ui.user(heard.clone());
         if let Some(yes) = crate::screen_guard::answer(&heard) {
