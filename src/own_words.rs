@@ -7,6 +7,11 @@
 //! Kept on this computer only, never sent anywhere: own_words.json, locked with a key kept in the
 //! system's credential store (lock.rs, vault.rs). Without the credential store it's kept in memory
 //! until Panoram closes. "Forget my name" removes the name's entry; a new name replaces it.
+//!
+//! Beyond the name it learns from every sentence the person says to Pano (plan Y, step 1): a word
+//! they say unlike the guide, heard the same way [`LEARN_AFTER`] times and most times it's heard,
+//! gets their sounds ([`heard`]). What was heard meanwhile is kept in the same locked file, at most
+//! [`HEARD_WORDS`] words.
 
 use crate::lock;
 use base64::Engine as _;
@@ -28,10 +33,30 @@ pub struct Word {
     pub name: bool,
 }
 
+/// How one word was heard said unlike the guide, before it's learned.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+struct Heard {
+    word: String,
+    /// Each way it was heard (the voice's phonemes, no stress), with how many times.
+    ways: Vec<(String, u32)>,
+    /// Times it was heard said like the guide.
+    #[serde(default)]
+    as_guide: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 struct List {
     words: Vec<Word>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    heard: Vec<Heard>,
 }
+
+/// Times a word must be heard the same way before Pano says it that way.
+pub const LEARN_AFTER: u32 = 3;
+/// The share of the times it's heard that way must reach, so one odd hearing never decides.
+const LEARN_SHARE: f32 = 0.6;
+/// Words kept while they're being heard; the longest unheard goes first.
+pub const HEARD_WORDS: usize = 500;
 
 #[derive(Serialize, Deserialize)]
 struct OnDisk {
@@ -75,7 +100,7 @@ fn read(at: &Path) -> List {
 }
 
 fn write(at: &Path, list: &List) {
-    if list.words.is_empty() {
+    if list.words.is_empty() && list.heard.is_empty() {
         forget_file(at);
         return;
     }
@@ -143,6 +168,57 @@ pub fn set(word: &str, sounds: &str, name: bool) {
         },
         true,
     );
+}
+
+/// One word of a sentence the person said, as heard: `sounds` the voice's phonemes without stress
+/// (None: said like the guide), `guide` the guide's phonemes for it. Once it's been heard the same
+/// way [`LEARN_AFTER`] times, and that way is most of the times it was heard, Pano says it so.
+/// Returns the sounds when this hearing taught them.
+pub fn heard(word: &str, sounds: Option<&str>, guide: &str) -> Option<String> {
+    let word = word.to_lowercase();
+    with(
+        |l| {
+            // The name is learned when it's corrected, and never changed from here.
+            if l.words.iter().any(|w| w.name && w.word.eq_ignore_ascii_case(&word)) {
+                return None;
+            }
+            let at = match l.heard.iter().position(|h| h.word == word) {
+                Some(i) => i,
+                None if sounds.is_none() => return None,
+                None => {
+                    if l.heard.len() >= HEARD_WORDS {
+                        l.heard.remove(0);
+                    }
+                    l.heard.push(Heard { word: word.clone(), ..Default::default() });
+                    l.heard.len() - 1
+                }
+            };
+            // The most recently heard goes last, so the longest unheard goes first.
+            let mut h = l.heard.remove(at);
+            match sounds {
+                None => h.as_guide += 1,
+                Some(s) => match h.ways.iter_mut().find(|(w, _)| w == s) {
+                    Some((_, n)) => *n += 1,
+                    None => h.ways.push((s.to_string(), 1)),
+                },
+            }
+            let all = h.as_guide + h.ways.iter().map(|(_, n)| n).sum::<u32>();
+            let top = h.ways.iter().max_by_key(|(_, n)| *n).cloned();
+            l.heard.push(h);
+            let (s, n) = top?;
+            if n < LEARN_AFTER || (n as f32) < LEARN_SHARE * all as f32 || Some(s.as_str()) != sounds {
+                return None;
+            }
+            let said = crate::phones::map::with_stress(&s, guide);
+            if l.words.iter().any(|w| w.word.eq_ignore_ascii_case(&word) && w.sounds == said) {
+                return None;
+            }
+            l.words.retain(|w| !w.word.eq_ignore_ascii_case(&word));
+            l.words.push(Word { word: word.clone(), sounds: said.clone(), name: false });
+            Some(said)
+        },
+        true,
+    )
 }
 
 /// Forgets the name's sounds ("forget my name").
@@ -314,10 +390,41 @@ mod tests {
     }
 
     #[test]
+    fn a_word_said_the_same_way_often_is_learned() {
+        TEST_LIST.with(|l| *l.borrow_mut() = List::default());
+        let guide = "tˈəmAɾO";
+        assert_eq!(heard("tomato", Some("təmɑtO"), guide), None);
+        assert_eq!(heard("Tomato", Some("təmɑtO"), guide), None);
+        assert_eq!(heard("tomato", Some("təmɑtO"), guide).as_deref(), Some("tˈəmɑtO"), "the third time");
+        assert_eq!(sounds_of("tomato").as_deref(), Some("tˈəmɑtO"));
+        // Heard like the guide more often than not: not learned.
+        heard("water", Some("wɔtə"), "wˈɔɾəɹ");
+        for _ in 0..3 {
+            heard("water", None, "wˈɔɾəɹ");
+        }
+        heard("water", Some("wɔtə"), "wˈɔɾəɹ");
+        assert_eq!(heard("water", Some("wɔtə"), "wˈɔɾəɹ"), None, "3 of 6 times is not most");
+        // The name stays as it was corrected.
+        set("Priya", "pɹˈija", true);
+        for _ in 0..4 {
+            assert_eq!(heard("priya", Some("pɹaɪə"), "pɹˈija"), None);
+        }
+        assert_eq!(sounds_of("priya").as_deref(), Some("pɹˈija"));
+        // At most HEARD_WORDS words wait; the longest unheard goes first.
+        for i in 0..HEARD_WORDS {
+            heard(&format!("w{i}"), Some("x"), "y");
+        }
+        assert_eq!(TEST_LIST.with(|l| l.borrow().heard.len()), HEARD_WORDS);
+        assert!(TEST_LIST.with(|l| !l.borrow().heard.iter().any(|h| h.word == "water")));
+        forget_all();
+        assert!(TEST_LIST.with(|l| l.borrow().heard.is_empty()));
+    }
+
+    #[test]
     fn kept_locked_on_disk() {
         let dir = std::env::temp_dir().join(format!("own-words-{}", std::process::id()));
         let at = dir.join("own_words.json");
-        let list = List { words: vec![Word { word: "Muhammad".into(), sounds: "muhˈammad".into(), name: true }] };
+        let list = List { words: vec![Word { word: "Muhammad".into(), sounds: "muhˈammad".into(), name: true }], heard: vec![] };
         write(&at, &list);
         let text = std::fs::read_to_string(&at).unwrap();
         assert!(!text.contains("Muhammad") && !text.contains("muh"), "{text}");

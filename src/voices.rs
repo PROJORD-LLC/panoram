@@ -533,6 +533,11 @@ impl Model {
         Ok(self.pronouncer(false)?.phonemes(text))
     }
 
+    /// Whether the American English guide has to guess `word` (pronounce/mod.rs `guesses`).
+    pub fn guide_guesses(&self, word: &str) -> Result<bool> {
+        Ok(self.pronouncer(false)?.guesses(word))
+    }
+
     /// Every line Pano says comes through here: words the user says their own way (their name,
     /// own_words.rs) are said with the sounds learned from them, before the guide.
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {

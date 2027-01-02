@@ -469,6 +469,8 @@ fn controller(
     // was last heard, and how loud the person usually speaks to Pano (dB, a running average).
     let mut other_voice_at: Option<Instant> = None;
     let mut usual_db: Option<f32> = None;
+    // The person's usual pitch, from their own voice (plan Z): the pitch signal compares against it.
+    let mut usual_pitch = crate::local_router::UsualPitch::default();
     // From here each sentence is answered in the language it was said in (lang/mod.rs).
     crate::lang::follow(true);
     while running.load(Ordering::Relaxed) {
@@ -525,8 +527,14 @@ fn controller(
                 // What the router on this computer reads beside the words (plan Z), from this
                 // computer only. Only the person's own voice keeps the usual loudness up to date.
                 let (loudness, db) = crate::local_router::loudness(&h.audio, usual_db);
-                if let (Some(db), true) = (db, h.mine != Some(false) && !h.over_pano) {
-                    usual_db = Some(usual_db.map_or(db, |u| u * 0.9 + db * 0.1));
+                let (pitch, st) = crate::local_router::pitch(&h.audio, &usual_pitch);
+                if h.mine != Some(false) && !h.over_pano {
+                    if let Some(db) = db {
+                        usual_db = Some(usual_db.map_or(db, |u| u * 0.9 + db * 0.1));
+                    }
+                    if let Some(st) = st {
+                        usual_pitch.add(st);
+                    }
                 }
                 let since_pano = [echo.quiet_for(), last_command_at.map(|t| t.elapsed())].into_iter().flatten().min();
                 // One of Pano's timers or alarms ringing as this was said: both routers read it,
@@ -540,7 +548,14 @@ fn controller(
                     loudness,
                     ring: rang.as_ref().map(crate::local_router::Ring::of),
                     talked_over: h.talked_over,
+                    pitch,
                 };
+                // How the person says their words, from their own clear voice (plan Y, step 1; phones/):
+                // never over Pano, the computer's own sound or another voice. English, as the guide is.
+                let english = h.lang.map_or(crate::lang::is_english(), |l| l.code == "en");
+                if sure && h.mine != Some(false) && h.computer_sound != Some(true) && english && h.audio.len() <= crate::phones::MAX_SAMPLES {
+                    crate::phones::learn_from(h.audio.clone(), h.text.clone());
+                }
                 last_audio = h.audio;
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
                 crate::tester::said::signals(&sig);

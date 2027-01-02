@@ -1,11 +1,13 @@
 //! Projord's router model on this computer, run in-process on the processor ([`layers`]).
-//! It routes: Panoram scores each label a request allows and takes the most likely, with its
-//! probability ([`Runner::best_label`]). Setup no longer asks it; its name reader
-//! ([`Runner::read_name`]) stays for evaluation. It never writes what Pano says.
+//! During setup it reads what was said at the name step (plan X): Panoram scores each label the step
+//! allows and takes the most likely, with its probability, and a name is read only from words that
+//! were heard ([`Runner::read_name`]). It routes the same way ([`Runner::best_label`]). It never
+//! writes what Pano says.
 //!
-//! It's used only when a released version's SHA-256 is [`RELEASE`]'s, or when
-//! `PANORAM_ROUTER_MODEL` names a file for evaluation. The file comes from Projord's server with
-//! the first download and in the full build (bundle.rs).
+//! Setup uses it only when a released version's SHA-256 is [`RELEASE`]'s, or when
+//! `PANORAM_ROUTER_MODEL` names a file for evaluation ([`for_setup`]); otherwise setup runs as
+//! before (setup_model.rs). The file comes from Projord's server with the first download and in the
+//! full build (bundle.rs), so setup works offline.
 
 pub mod layers;
 #[cfg(test)]
@@ -145,6 +147,15 @@ fn released() -> Option<std::path::PathBuf> {
 /// Whether setup reads speech with the router model.
 pub fn in_use() -> bool {
     path().is_some()
+}
+
+/// The model for setup's name step: only once a version is released ([`RELEASE`]), or for
+/// evaluation (`PANORAM_ROUTER_MODEL`). None otherwise, so setup runs as before and nothing loads.
+pub fn for_setup() -> Option<&'static Runner> {
+    if RELEASE.is_none() && std::env::var_os("PANORAM_ROUTER_MODEL").is_none() {
+        return None;
+    }
+    model()
 }
 
 /// The model, loaded once. None without a file, or when it doesn't load (logged).
@@ -499,6 +510,14 @@ mod tests {
         }
         let json: serde_json::Map<String, serde_json::Value> = per.into_iter().map(|(set, (n, right))| (set, serde_json::json!({ "n": n, "right": right }))).collect();
         println!("grade json: {}", serde_json::Value::Object(json));
+    }
+
+    /// Setup reads the router model only once a version is released (plan X, add then remove).
+    #[test]
+    fn setup_reads_it_only_with_a_release() {
+        if RELEASE.is_none() && std::env::var_os("PANORAM_ROUTER_MODEL").is_none() {
+            assert!(for_setup().is_none());
+        }
     }
 
     /// Nothing is fetched or used without a release.

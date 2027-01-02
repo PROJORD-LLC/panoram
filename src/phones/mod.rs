@@ -137,6 +137,138 @@ pub fn sounds_from(heard: &[&str], text: &str, name: &str, guide: &dyn Fn(&str) 
     Some(map::with_stress(&sounds, &guide(name)))
 }
 
+/// Sounds the guide and the recognizer write differently for the same speech, made one before
+/// comparing (as Gate's pronunciation card does, projord-ai `gate/pronunciation.py` SAME): the
+/// flap is heard as t or d, and weak vowels as any of several.
+fn plain(sound: &str) -> &str {
+    match sound {
+        "ɾ" | "d" => "t",
+        "ɪ" | "ə" | "ʌ" | "ɐ" | "ᵻ" | "ɨ" | "ɜ" | "ᵊ" => "ə",
+        "ɹ" | "r" | "˞" => "ɹ",
+        "ɡ" => "g",
+        s => s,
+    }
+}
+
+/// Sounds apart, on plain sounds ([`plain`]).
+fn apart(a: &[&str], b: &[String]) -> usize {
+    let a: Vec<&str> = a.iter().map(|s| plain(s)).collect();
+    let b: Vec<&str> = b.iter().map(|s| plain(s)).collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let cur = row[j];
+            row[j] = (prev + usize::from(a[i - 1] != b[j - 1])).min(row[j] + 1).min(row[j - 1] + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// How far a word's heard sounds must be from the guide's to count as said another way: one sound
+/// apart is the recognizer's noise as often as the person's (Gate's pronunciation card, MIN_APART).
+const MIN_APART: usize = 2;
+
+/// Each word of `text` as heard in `heard`: (word, the voice's phonemes without stress, or None when
+/// it was said like the guide, the guide's phonemes). Words nothing was heard for, and words that
+/// aren't letters, are left out.
+pub fn words_heard(heard: &[&str], text: &str, guide: &dyn Fn(&str) -> String) -> Vec<(String, Option<String>, String)> {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let found = align::word_sounds(heard, &words, guide);
+    words
+        .into_iter()
+        .zip(found)
+        .filter(|(w, _)| w.chars().all(|c| c.is_alphabetic() || c == '\''))
+        .filter_map(|(w, f)| {
+            let f = f?;
+            let g = guide(&w);
+            let expected = align::to_heard(&g);
+            if expected.is_empty() {
+                return None;
+            }
+            let sounds = (apart(&f, &expected) >= MIN_APART).then(|| map::to_voice(&f)).filter(|s| s.chars().any(crate::voices::is_vowel));
+            Some((w, sounds, g))
+        })
+        .collect()
+}
+
+/// Learns from one sentence the person said (plan Y, step 1), when the guide has to guess a word in
+/// it (a name, a foreign word: where it goes wrong; owner, Jan 1, 2027): hears it with the
+/// recognizer on a thread of its own and gives each guessed word to own_words.rs. A sentence of
+/// words the dictionaries know is never heard. One sentence at a time: one said while another is
+/// being heard is let go. The recognizer stays loaded while sentences keep coming and is let go
+/// when none waits. English only, as the guide is.
+pub fn learn_from(pcm16: Vec<f32>, text: String) {
+    use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+    use std::sync::OnceLock;
+    static TO: OnceLock<Option<SyncSender<(Vec<f32>, String)>>> = OnceLock::new();
+    let to = TO.get_or_init(|| {
+        let (tx, rx) = sync_channel::<(Vec<f32>, String)>(1);
+        std::thread::Builder::new()
+            .name("own-words".into())
+            .spawn(move || {
+                let mut rec: Option<Recognizer> = None;
+                while let Ok((pcm, text)) = rx.recv() {
+                    let mut next = Some((pcm, text));
+                    while let Some((pcm, text)) = next.take() {
+                        hear_sentence(&mut rec, &pcm, &text);
+                        next = rx.try_recv().ok();
+                    }
+                    // None waits: let the recognizer go until the next sentence.
+                    rec = None;
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    if let Some(tx) = to {
+        if let Err(TrySendError::Disconnected(_)) = tx.try_send((pcm16, text)) {
+            crate::logs::append("words", "the listener stopped");
+        }
+    }
+}
+
+/// Whether the recognizer is already on this computer.
+fn on_this_computer() -> bool {
+    crate::updates::file(&crate::updates::NAME_SOUNDS, FILE).is_some() || dir().join(FILE).exists()
+}
+
+/// The words of `text` the guide has to guess, lower-case.
+fn guessed_words(text: &str, guesses: &dyn Fn(&str) -> bool) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_alphabetic() || c == '\'') && guesses(w))
+        .collect()
+}
+
+/// Hears one sentence, loading the recognizer only when a word in it is guessed.
+fn hear_sentence(rec: &mut Option<Recognizer>, pcm16: &[f32], text: &str) {
+    let Ok(model) = crate::voice::model() else { return };
+    let guessed = guessed_words(text, &|w| model.guide_guesses(w).unwrap_or(false));
+    if guessed.is_empty() {
+        return;
+    }
+    // Never downloaded for this: only a copy already here (the full build's, or one fetched for
+    // the name) is used.
+    if rec.is_none() && on_this_computer() {
+        *rec = recognizer().map_err(|e| crate::logs::append("words", &format!("the recognizer didn't load ({e:#})"))).ok();
+    }
+    let Some(rec) = rec.as_ref() else { return };
+    let Ok(heard) = rec.phones(pcm16) else { return };
+    let guide = |w: &str| model.guide_phonemes(w).unwrap_or_default();
+    for (word, sounds, g) in words_heard(&heard, text, &guide).into_iter().filter(|(w, _, _)| guessed.contains(w)) {
+        if let Some(said) = crate::own_words::heard(&word, sounds.as_deref(), &g) {
+            crate::logs::append("words", &format!("learned how you say a word ({} sounds)", said.chars().count()));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Kaldi filterbank features as lhotse computes them for ZIPA (FbankConfig(num_filters=80,
 // dither=0.0, snip_edges=False)): 25 ms Povey windows every 10 ms, the ends mirrored, 80 mel bands
@@ -264,6 +396,37 @@ mod tests {
             println!("{said} -> heard {} in {ms} ms ({} s of audio); name: {got}", heard.join(" "), pcm.len() as f32 / 16000.0);
             assert!(align::distance(&map::bare(&got), want) <= 2, "{got} isn't close to {want}");
         }
+    }
+
+    #[test]
+    fn only_words_the_guide_guesses_are_heard() {
+        let guesses = |w: &str| w == "nguyen";
+        assert_eq!(guessed_words("Call Nguyen, please.", &guesses), ["nguyen"]);
+        assert!(guessed_words("Call my mother, please.", &guesses).is_empty(), "known words: never heard");
+        assert!(guessed_words("Room 12", &|_| true).iter().all(|w| w == "room"));
+    }
+
+    #[test]
+    fn words_said_unlike_the_guide_are_found() {
+        let guide = |w: &str| match w {
+            "i" => "I".to_string(),
+            "like" => "lˈIk".to_string(),
+            "tomatoes" => "təmˈAɾOz".to_string(),
+            _ => String::new(),
+        };
+        // "I like tomatoes" with a British "tomatoes": the a is heard as ɑ and the t as t.
+        let heard = ["a", "ɪ", "l", "a", "ɪ", "k", "t", "ə", "m", "ɑ", "t", "o", "ʊ", "z"];
+        let got = words_heard(&heard, "I like tomatoes.", &guide);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0].1, None, "said as the guide says it");
+        assert_eq!(got[1].1, None);
+        assert_eq!(got[2].0, "tomatoes");
+        assert_eq!(got[2].1.as_deref(), Some("təmɑtOz"), "{got:?}");
+        // A flap heard as a t, one sound: the recognizer's noise, not another way of saying it.
+        let heard = ["t", "ə", "m", "e", "ɪ", "t", "o", "ʊ", "z"];
+        assert_eq!(words_heard(&heard, "tomatoes", &guide)[0].1, None);
+        // Numbers and words the guide has nothing for are left out.
+        assert!(words_heard(&["w", "ʌ", "n"], "1", &guide).is_empty());
     }
 
     /// "It's pronounced [Jordan](/.../)." as the words Whisper would give.

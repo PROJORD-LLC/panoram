@@ -1,4 +1,10 @@
 use crate::pronounce::fallback::{Fallback, FallbackError};
+
+thread_local! {
+    /// Words this thread's guide sent to the unknown-word model, so a caller can tell a guess from
+    /// the dictionaries (Pronouncer::guesses).
+    pub static GUESSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 use crate::pronounce::language::Language;
 use crate::pronounce::languages::{LanguageRules, english::English};
 use crate::pronounce::lexicon::Lexicon;
@@ -928,7 +934,10 @@ impl G2P {
                         match fallback.phonemize(&raw) {
                             // `Ok("")` is successful silence (Python HYPH `-` →
                             // `('', 2)`). Soft-fail is `Err(NoPhonemes)`.
-                            Ok(ps) => tokens[i].phonemes = Some(ps),
+                            Ok(ps) => {
+                                tokens[i].phonemes = Some(ps);
+                                GUESSED.with(|g| g.set(g.get() + 1));
+                            }
                             Err(crate::pronounce::fallback::FallbackError::NoPhonemes { .. }) => {}
                         }
                     }
