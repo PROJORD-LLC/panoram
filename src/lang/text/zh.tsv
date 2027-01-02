@@ -540,3 +540,14 @@ Should I text {} saying {}?	要我给{}发短信说{}吗？
 Running {}.	正在运行{}。
 Finished {}.	{}已完成。
 {} stopped partway.	{}中途停止了。
+{total}, delivered by {date}	{total}，{date}前送达
+Fits your vehicle	适合你的车
+Doesn't fit your vehicle	不适合你的车
+In stock at {store}	{store}有货
+Should I check out at {store}?	要在{store}结账吗？
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	要花{total}买{store}的{item}吗？{date}前送达，用你的{card}付款。
+Buy {item} from {store} for {total}, delivered by {date}?	要花{total}买{store}的{item}吗？{date}前送达。
+Buy {item} from {store} for {total}, on your {card}?	要花{total}买{store}的{item}吗？用你的{card}付款。
+Buy {item} from {store} for {total}?	要花{total}买{store}的{item}吗？
+{price} plus delivery, delivered by {date}	{price}加运费，{date}前送达
+{price} plus delivery	{price}加运费

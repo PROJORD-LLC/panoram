@@ -540,3 +540,14 @@ Should I text {} saying {}?	{}さんに「{}」とメッセージを送ります
 Running {}.	{}を実行します。
 Finished {}.	{}が終わりました。
 {} stopped partway.	{}が途中で止まりました。
+{total}, delivered by {date}	{total}、{date}までにお届け
+Fits your vehicle	お使いの車に合います
+Doesn't fit your vehicle	お使いの車に合いません
+In stock at {store}	{store}に在庫あり
+Should I check out at {store}?	{store}でチェックアウトしますか？
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	{store}の{item}を{total}で買いますか？{date}までにお届け、{card}で。
+Buy {item} from {store} for {total}, delivered by {date}?	{store}の{item}を{total}で買いますか？{date}までにお届け。
+Buy {item} from {store} for {total}, on your {card}?	{store}の{item}を{total}で買いますか？{card}で。
+Buy {item} from {store} for {total}?	{store}の{item}を{total}で買いますか？
+{price} plus delivery, delivered by {date}	{price}＋送料、{date}までにお届け
+{price} plus delivery	{price}＋送料

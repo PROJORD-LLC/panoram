@@ -133,6 +133,7 @@ mod sheets;
 mod saved;
 mod read_ahead;
 mod reports;
+mod shop;
 mod skill;
 mod skip_ads;
 mod stop_signs;

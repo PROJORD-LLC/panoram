@@ -46,15 +46,41 @@ pub(super) enum Place {
     /// Projord's checkout page, opened by `buy` after the user's yes (connectors/builtin.rs): in
     /// the browser where the bubble has no web view (macOS, Linux, or no WebView2).
     Checkout,
+
+    /// A store's site, after the user's yes to checking out or buying there (shop/pay.rs): its pages and
+    /// the payment pages stores hand checkout to ([`PAYS_FOR_STORES`]), by the site the browser
+    /// in front is on.
+    Store(String),
 }
 
 impl Place {
     pub(super) fn into_window(self) -> Option<String> {
         match self {
             Place::Window(w) => Some(w),
-            Place::Checkout => None,
+            Place::Checkout | Place::Store(_) => None,
         }
     }
+}
+
+/// Sites stores hand their checkout to: a yes to buying at a store covers these too.
+pub(super) const PAYS_FOR_STORES: &[&str] = &["stripe.com", "shopify.com", "shop.app"];
+
+/// Whether the browser in front is on `store`'s site or a payment page it hands checkout to.
+pub(super) fn on_store(store: &str) -> bool {
+    probe::site().is_some_and(|s| s == store || PAYS_FOR_STORES.contains(&s.as_str()))
+}
+
+/// The presses a yes to checking out covers at a store: moving through its checkout (continue,
+/// confirm, submit) and the password manager's fill. Never placing the order or paying.
+pub(crate) const CHECKOUT_KINDS: &[What] = &[What::Checkout, What::Confirm, What::Submit, What::Autofill];
+
+/// The presses a yes to buying covers at a store, for the final total it named: the checkout's
+/// and placing the order or paying, which uses it up ([`ends_purchase`]).
+pub(crate) const ORDER_KINDS: &[What] = &[What::Checkout, What::Confirm, What::Submit, What::Autofill, What::Order, What::Buy, What::Pay];
+
+/// The press that places the order: the yes to the purchase is used up by it.
+pub(super) fn ends_purchase(what: What) -> bool {
+    matches!(what, What::Order | What::Buy | What::Pay)
 }
 
 /// Projord's checkout page in a browser window's title: the page calls itself Projord Wallet.
@@ -99,8 +125,14 @@ impl Permit {
         let here = match &self.place {
             Place::Window(w) => w == window,
             Place::Checkout => re(CHECKOUT_PAGE).is_match(window),
+            Place::Store(store) => on_store(store),
         };
         if !here || !self.kinds.iter().any(|k| k.covers(what)) {
+            return false;
+        }
+        // A yes to checking out never places the order, though "checkout" and "order" are one
+        // family of presses elsewhere.
+        if matches!(self.place, Place::Store(_)) && ends_purchase(what) && !self.kinds.contains(&What::Order) {
             return false;
         }
         if self.follow_up {
@@ -614,6 +646,88 @@ pub(crate) fn allow_checkout(order: &str) {
         }
     }
 }
+
+/// After the user's yes to checking out at `store` (its site, "partsgeek.com"), `kinds` =
+/// [`CHECKOUT_KINDS`], or to buying there, [`ORDER_KINDS`]: those presses on that store's pages go
+/// through until the order is placed or the task ends. A new yes replaces the last one there.
+pub(crate) fn allow_store(store: &str, about: &str, kinds: &[What]) {
+    if let Ok(mut t) = TASK.lock() {
+        if let Some(t) = t.as_mut() {
+            t.permits.retain(|p| !matches!(p.place, Place::Store(_)));
+            t.permits.push(Permit {
+                kinds: kinds.to_vec(),
+                place: Place::Store(store.to_string()),
+                line: None,
+                for_good: false,
+                turn: None,
+                about: about.to_string(),
+                follow_up: false,
+                at: None,
+                sight: None,
+            });
+        }
+    }
+}
+
+/// The store a live yes to checking out or buying is for, when the browser in front is on its site.
+fn store_permit_here() -> Option<String> {
+    let t = TASK.lock().ok()?;
+    let t = t.as_ref().filter(|t| !t.repeating && !t.cancel.load(Ordering::Relaxed))?;
+    t.permits.iter().find_map(|p| match &p.place {
+        Place::Store(s) if on_store(s) => Some(s.clone()),
+        _ => None,
+    })
+}
+
+/// The payment form's fill after the yes to checking out or buying (shop/pay.rs `fill_payment`): the password
+/// manager named in `manager` fills the saved card. Refused off the store's site or with no yes.
+pub(crate) fn fill_saved_card(manager: &str) -> anyhow::Result<()> {
+    let Some(store) = store_permit_here() else { return Err(NotDone("Not done: no yes to checking out covers this page.".into()).into()) };
+    let keys = fill_keys(manager, cfg!(target_os = "macos")).ok_or_else(|| anyhow::anyhow!("autofill: name the password manager: {}", MANAGERS.join(", ")))?;
+    press_fill(&keys);
+    log_line(format!("Asked your password manager to fill the card on {store}. Panoram doesn't see what it fills."));
+    Ok(())
+}
+
+/// The payment form's fill from a single-use card token, after the yes to buying (shop/pay.rs): Panoram types each value
+/// into the field with the keyboard and moves on with Tab, starting at the field in front (the
+/// card number). Nothing typed is logged or kept, and capture blanks these fields (redact.rs).
+/// Refused off the store's site or with no yes.
+pub(crate) fn fill_card_fields(values: &[&str]) -> anyhow::Result<()> {
+    let Some(store) = store_permit_here() else { return Err(NotDone("Not done: no yes to checking out covers this page.".into()).into()) };
+    type_fields(values);
+    log_line(format!("Filled the payment form on {store} from a single-use card token. Panoram keeps nothing of it."));
+    Ok(())
+}
+
+/// Types each value, with Tab after each but the last.
+fn type_fields(values: &[&str]) {
+    #[cfg(test)]
+    {
+        if let Ok(mut f) = TYPED_FIELDS.lock() {
+            *f = values.len();
+        }
+    }
+    #[cfg(not(test))]
+    {
+        use enigo::{Direction, Keyboard};
+        if !crate::input_gate::allowed() {
+            return;
+        }
+        let Ok(mut k) = enigo::Enigo::new(&crate::actor::enigo_settings()) else { return };
+        let _sending = crate::actor::sending();
+        for (i, v) in values.iter().enumerate() {
+            let _ = k.text(v);
+            if i + 1 < values.len() {
+                let _ = k.key(Key::Tab, Direction::Click);
+            }
+        }
+    }
+}
+
+/// How many fields the last fill typed (tests only: never the values).
+#[cfg(test)]
+pub(super) static TYPED_FIELDS: Mutex<usize> = Mutex::new(0);
 
 /// An action held for the user's yes and not done: the user said no, didn't answer, or stopped
 /// the task. The AI gets this as the action's result.

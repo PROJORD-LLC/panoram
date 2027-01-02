@@ -540,3 +540,14 @@ Should I text {} saying {}?	क्या मैं {} को मैसेज क
 Running {}.	{} चला रहा हूँ।
 Finished {}.	{} हो गया।
 {} stopped partway.	{} बीच में रुक गया।
+{total}, delivered by {date}	{total}, {date} तक डिलीवरी
+Fits your vehicle	आपकी गाड़ी में फ़िट होता है
+Doesn't fit your vehicle	आपकी गाड़ी में फ़िट नहीं होता
+In stock at {store}	{store} में स्टॉक में है
+Should I check out at {store}?	क्या मैं {store} पर चेकआउट करूँ?
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	क्या मैं {store} से {item} {total} में खरीदूँ, {date} तक डिलीवरी, आपके {card} से?
+Buy {item} from {store} for {total}, delivered by {date}?	क्या मैं {store} से {item} {total} में खरीदूँ, {date} तक डिलीवरी?
+Buy {item} from {store} for {total}, on your {card}?	क्या मैं {store} से {item} {total} में खरीदूँ, आपके {card} से?
+Buy {item} from {store} for {total}?	क्या मैं {store} से {item} {total} में खरीदूँ?
+{price} plus delivery, delivered by {date}	{price} और डिलीवरी, {date} तक डिलीवरी
+{price} plus delivery	{price} और डिलीवरी

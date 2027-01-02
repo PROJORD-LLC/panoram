@@ -195,6 +195,18 @@ pub fn with_default_card(question: String) -> String {
     ask_with(&question, &card.spoken)
 }
 
+/// The Wallet's default card for a purchase paid from it (shop/pay.rs): its card shown in the
+/// bubble, and how it's said ("Visa ending in 4242"). None when there's no card or no answer.
+pub fn default_card_shown() -> Option<String> {
+    let user = crate::account::signed_in()?;
+    let w = fetch().ok()?;
+    let card = w.default_card()?;
+    if let Some(face) = w.face(card, &w.mine(&user.id)) {
+        crate::widgets::wallet_card::offer(face);
+    }
+    Some(card.spoken.clone())
+}
+
 /// The question as the AI reads it back after a no: a card's last four digits left out ("your Visa
 /// ending in 4242" becomes "your Visa"). The AI only needs to know what was declined.
 pub fn without_digits(question: &str) -> String {

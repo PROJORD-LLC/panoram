@@ -285,6 +285,10 @@ fn take_permit(window: &str, what: What, line: Option<&[String]>, for_good: bool
         t.changed = Some((what, d.said.clone()));
         return Took::Differs(d);
     }
+    // A yes to a purchase at a store lasts through its checkout, until the order is placed.
+    if matches!(t.permits[i].place, Place::Store(_)) && !ends_purchase(what) {
+        return Took::Used(t.permits[i].clone());
+    }
     // A follow-up covers only the press right after the one it follows.
     let used = t.permits.remove(i);
     t.permits.retain(|p| !p.follow_up);
@@ -1060,6 +1064,61 @@ mod tests {
         // A kind that isn't one: an error, nothing asked.
         assert!(request("launch", "x", None).is_err());
         *probe::FAKE.lock().unwrap() = None;
+    }
+
+    /// A yes to checking out (shop/pay.rs) covers that store's checkout, its payment page and the
+    /// card fill, never placing the order; a yes to buying covers placing it, once. Nothing on
+    /// another site, and nothing after.
+    #[test]
+    fn one_yes_covers_a_stores_checkout() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let click = Action::Click { button: enigo::Button::Left, count: 1, at: Some((160, 120)), mods: vec![] };
+        let at = |site: Option<&str>, button: &str| {
+            *probe::FAKE.lock().unwrap() = Some((Some(el(button, Role::Action)), format!("chrome \u{2014} {}", site.unwrap_or("Page")), Some("Checkout".into())));
+            *probe::FAKE_SITE.lock().unwrap() = site.map(str::to_string);
+        };
+        let press = || check(&click, &to, (0, 0));
+        end_any();
+        begin(&ui, &speak, &cancel);
+
+        at(Some("partsgeek.com"), "Place order");
+        assert_refused(press(), What::Order);
+        assert!(fill_saved_card("Bitwarden").is_err(), "no yes, no fill");
+        assert!(fill_card_fields(&["4242424242424242", "03/29", "123"]).is_err());
+
+        allow_store("partsgeek.com", "Should I check out at PartsGeek?", CHECKOUT_KINDS);
+        at(Some("partsgeek.com"), "Checkout");
+        assert!(press().is_ok());
+        assert!(press().is_ok(), "the checkout's steps, not one press");
+        // Elsewhere, it covers nothing.
+        at(Some("other.example"), "Checkout");
+        assert!(press().is_err());
+        assert!(fill_saved_card("Bitwarden").is_err());
+        // The payment page the store hands over to, and the card fill there.
+        at(Some("stripe.com"), "Checkout");
+        assert!(press().is_ok());
+        FILLED.lock().unwrap().clear();
+        assert!(fill_saved_card("Bitwarden").is_ok());
+        assert_eq!(FILLED.lock().unwrap().len(), 1);
+        assert!(fill_card_fields(&["4242424242424242", "03/29", "123"]).is_ok());
+        assert_eq!(*TYPED_FIELDS.lock().unwrap(), 3);
+        // Checking out isn't buying: placing the order needs the yes to buying.
+        at(Some("partsgeek.com"), "Place order");
+        assert_refused(press(), What::Order);
+        allow_store("partsgeek.com", "Buy brake pads from PartsGeek for $52.31?", ORDER_KINDS);
+        assert!(press().is_ok());
+        // Placing the order uses the yes up: a second order asks again.
+        next_turn();
+        next_turn();
+        assert_refused(press(), What::Order);
+        assert!(fill_saved_card("Bitwarden").is_err());
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+        *probe::FAKE_SITE.lock().unwrap() = None;
     }
 
     /// One yes covers a whole sign-in on any site, and nothing else: giving access, a new account,

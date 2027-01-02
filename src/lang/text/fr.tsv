@@ -540,3 +540,14 @@ Should I text {} saying {}?	J'envoie un texto à {} pour dire {} ?
 Running {}.	J'exécute {}.
 Finished {}.	{} est terminé.
 {} stopped partway.	{} s'est arrêté en cours de route.
+{total}, delivered by {date}	{total}, livré d'ici le {date}
+Fits your vehicle	Compatible avec ton véhicule
+Doesn't fit your vehicle	Pas compatible avec ton véhicule
+In stock at {store}	En stock chez {store}
+Should I check out at {store}?	Je passe à la caisse chez {store} ?
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	J'achète {item} chez {store} pour {total}, livré d'ici le {date}, avec ta {card} ?
+Buy {item} from {store} for {total}, delivered by {date}?	J'achète {item} chez {store} pour {total}, livré d'ici le {date} ?
+Buy {item} from {store} for {total}, on your {card}?	J'achète {item} chez {store} pour {total}, avec ta {card} ?
+Buy {item} from {store} for {total}?	J'achète {item} chez {store} pour {total} ?
+{price} plus delivery, delivered by {date}	{price} plus livraison, livré d'ici le {date}
+{price} plus delivery	{price} plus livraison
