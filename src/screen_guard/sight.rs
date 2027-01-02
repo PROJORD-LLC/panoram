@@ -76,6 +76,11 @@ pub fn facts(text: &str) -> Facts {
     f
 }
 
+/// The one count of selected items a window's words show, if they show one.
+pub fn count_on_screen(text: &str) -> Option<u64> {
+    facts(text).count
+}
+
 /// How many items the AI's words name, when they name one number: "delete the 12 emails from Dana".
 pub fn count_in_words(what: &str) -> Option<u64> {
     static N: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d[\d,]*)\s+[a-z]").unwrap());

@@ -210,9 +210,178 @@ pub fn press(window: &str, name: &str, delete_key: bool, deleting: bool, threat:
     None
 }
 
-/// The line the AI is given when Pano won't do something.
+/// The line the AI is given when Pano won't do something. For formatting a drive, the guided
+/// way: the system's own disk tool is opened for the person, and the drives are listed so the AI
+/// can say which one is which before the person clicks ([`guide_format`]).
 pub fn not_done(reason: &str) -> String {
-    format!("Not done: Panoram never does this itself: it would {reason}. Don't try it another way. If the user wants it, tell them how to do it themselves.")
+    let line = format!("Not done: Panoram never does this itself: it would {reason}. Don't try it another way. If the user wants it, tell them how to do it themselves.");
+    if reason == WIPE && !cfg!(test) {
+        return format!("{line} {}", guide_format());
+    }
+    line
+}
+
+// ───────────────────────────── Formatting, guided ─────────────────────────────
+
+/// A drive as the person sees it in the disk tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drive {
+    /// "E:", "/Volumes/KINGSTON", "/dev/sdb1".
+    pub place: String,
+    pub label: String,
+    pub bytes: u64,
+    pub filesystem: String,
+    pub removable: bool,
+    /// The drive the system runs from: never the one to format.
+    pub system: bool,
+}
+
+/// What the AI is told: the disk tool opened for the person (where it could be), and each drive.
+pub fn guide_format() -> String {
+    let opened = open_disk_tool();
+    format_facts(opened, &drives())
+}
+
+/// The facts for the AI, as data it can say in its own words.
+pub fn format_facts(opened: Option<&str>, drives: &[Drive]) -> String {
+    let list: Vec<serde_json::Value> = drives
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "drive": d.place,
+                "label": d.label,
+                "size": crate::recycle_bin::size_words(d.bytes),
+                "filesystem": d.filesystem,
+                "removable": d.removable,
+                "system_drive": d.system,
+            })
+        })
+        .collect();
+    let mut out = match opened {
+        Some(tool) => format!("Panoram opened {tool} so the user can format the drive there themselves. "),
+        None => "Panoram found no disk tool to open here. ".to_string(),
+    };
+    out.push_str(&format!("The drives: {}. Formatting erases everything on the drive, and the system drive can't be formatted while it runs.", serde_json::Value::from(list)));
+    out
+}
+
+/// Opens the system's own place to format a drive, for the person to use: This PC in File
+/// Explorer (right-click a drive, Format), Disk Utility, or GNOME Disks or KDE Partition Manager.
+/// The name of what was opened.
+fn open_disk_tool() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        crate::child::command("explorer.exe").arg("shell:MyComputerFolder").spawn().ok()?;
+        Some("This PC in File Explorer")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::child::command("open").args(["-a", "Disk Utility"]).spawn().ok()?;
+        Some("Disk Utility")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (program, name) in [("gnome-disks", "Disks"), ("partitionmanager", "KDE Partition Manager")] {
+            if crate::child::command(program).spawn().is_ok() {
+                return Some(name);
+            }
+        }
+        None
+    }
+}
+
+/// The computer's drives.
+#[cfg(windows)]
+pub fn drives() -> Vec<Drive> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+    let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).to_uppercase();
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = vec![];
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let place = format!("{}:", (b'A' + i as u8) as char);
+        let root: Vec<u16> = format!("{place}\\").encode_utf16().chain([0]).collect();
+        let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+        // Removable (2) and fixed (3) drives; not network, CD or RAM drives.
+        if !matches!(kind, 2 | 3) {
+            continue;
+        }
+        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
+        let ok = unsafe { GetVolumeInformationW(root.as_ptr(), label.as_mut_ptr(), 261, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), fs.as_mut_ptr(), 261) } != 0;
+        let text = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]);
+        let mut total = 0u64;
+        unsafe { GetDiskFreeSpaceExW(root.as_ptr(), std::ptr::null_mut(), &mut total, std::ptr::null_mut()) };
+        out.push(Drive {
+            system: place == system,
+            place,
+            label: if ok { text(&label) } else { String::new() },
+            bytes: total,
+            filesystem: if ok { text(&fs) } else { String::new() },
+            removable: kind == 2,
+        });
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+pub fn drives() -> Vec<Drive> {
+    let Ok(entries) = std::fs::read_dir("/Volumes") else { return vec![] };
+    let mut out = vec![];
+    for e in entries.flatten() {
+        let path = e.path();
+        let system = std::fs::read_link(&path).is_ok_and(|t| t == std::path::Path::new("/"));
+        let bytes = total_bytes(&path).unwrap_or(0);
+        out.push(Drive { place: path.display().to_string(), label: e.file_name().to_string_lossy().to_string(), bytes, filesystem: String::new(), removable: !system, system });
+    }
+    out
+}
+
+/// A volume's size, from statvfs.
+#[cfg(target_os = "macos")]
+fn total_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| st.f_blocks as u64 * st.f_frsize as u64)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn drives() -> Vec<Drive> {
+    let Ok(out) = crate::child::command("lsblk").args(["-J", "-b", "-o", "NAME,LABEL,SIZE,FSTYPE,RM,TYPE,MOUNTPOINT"]).output() else { return vec![] };
+    lsblk_drives(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `lsblk -J -b -o NAME,LABEL,SIZE,FSTYPE,RM,TYPE,MOUNTPOINT`, as drives: each partition, or a
+/// disk with none.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))] // Linux only, tested everywhere
+pub fn lsblk_drives(json: &str) -> Vec<Drive> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let mut out = vec![];
+    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+    let truthy = |x: &serde_json::Value| x.as_bool().unwrap_or_else(|| x.as_str() == Some("1") || x.as_u64() == Some(1));
+    let text = |x: &serde_json::Value| x.as_str().unwrap_or("").to_string();
+    for disk in v["blockdevices"].as_array().into_iter().flatten() {
+        if text(&disk["type"]) != "disk" {
+            continue;
+        }
+        let removable = truthy(&disk["rm"]);
+        let parts: Vec<&serde_json::Value> = disk["children"].as_array().map(|c| c.iter().collect()).unwrap_or_default();
+        let each = if parts.is_empty() { vec![disk] } else { parts };
+        for p in each {
+            let mount = text(&p["mountpoint"]);
+            out.push(Drive {
+                place: format!("/dev/{}", text(&p["name"])),
+                label: text(&p["label"]),
+                bytes: num(&p["size"]),
+                filesystem: text(&p["fstype"]),
+                removable,
+                system: mount == "/" || mount == "/boot" || mount == "/boot/efi",
+            });
+        }
+    }
+    out
 }
 
 // ───────────────────────────── Deleting for good ─────────────────────────────
@@ -291,41 +460,39 @@ pub fn bin_contents() -> Option<(u64, u64)> {
     }
 }
 
-/// "3.2 GB", "540 MB", "12 KB".
-pub fn size_words(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b >= 1e9 {
-        format!("{:.1} GB", b / 1e9)
-    } else if b >= 1e6 {
-        format!("{:.0} MB", b / 1e6)
-    } else {
-        format!("{:.0} KB", (b / 1e3).max(1.0))
-    }
-}
-
 /// The question before deleting for good, saying what, how many, how much, and that it can't be
 /// brought back. `emptying_bin`: the action empties the Recycle Bin or Trash; `shift_delete`:
 /// Shift+Delete, skipping the bin; `line`: a terminal command that deletes.
 pub fn for_good_question(emptying_bin: bool, shift_delete: bool, line: Option<&str>) -> Option<String> {
+    let bin = crate::recycle_bin::name();
     if emptying_bin {
-        let bin = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
-        return Some(match bin_contents() {
-            Some((0, _)) => format!("The {bin} looks empty. Should I empty it anyway?"),
-            Some((n, bytes)) if bytes > 0 => format!(
-                "Emptying the {bin} deletes {n} item{} ({}) for good. They can't be brought back. Should I empty it?",
-                if n == 1 { "" } else { "s" },
-                size_words(bytes)
-            ),
-            Some((n, _)) => format!("Emptying the {bin} deletes {n} item{} for good. They can't be brought back. Should I empty it?", if n == 1 { "" } else { "s" }),
-            None => format!("Emptying the {bin} deletes everything in it for good. It can't be brought back. Should I empty it?"),
-        });
+        let biggest = crate::recycle_bin::biggest(1);
+        return Some(bin_question(bin, bin_contents(), biggest.first()));
     }
     if shift_delete {
-        let bin = if cfg!(windows) { "the Recycle Bin" } else { "the Trash" };
-        return Some(format!("This deletes what's selected for good, skipping {bin}. It can't be brought back. Should I delete it?"));
+        return Some(format!("This deletes what's selected for good, skipping the {bin}. It can't be brought back. Should I delete it?"));
     }
     let targets = delete_targets(line?)?;
     Some(format!("This command deletes {targets} for good. It can't be brought back. Should I run it?"))
+}
+
+/// The question before emptying the bin: how many items, how much, and the biggest, so the
+/// person can keep it first ("keep that one": the AI's recycle_bin tool puts it back).
+/// `contents`: (items, bytes) as the system counts them.
+pub fn bin_question(bin: &str, contents: Option<(u64, u64)>, biggest: Option<&(String, u64)>) -> String {
+    use crate::recycle_bin::size_words;
+    match (contents, biggest) {
+        (Some((0, _)), _) => format!("The {bin} looks empty. Should I empty it anyway?"),
+        (Some((1, _)), Some((name, b))) => format!("Emptying the {bin} deletes {name} ({}) for good. It can't be brought back. Should I empty it?", size_words(*b)),
+        (Some((n, bytes)), Some((name, b))) if bytes > 0 => format!(
+            "Emptying the {bin} deletes {n} items ({}) for good. The biggest is {name} ({}). They can't be brought back. Should I empty it?",
+            size_words(bytes),
+            size_words(*b)
+        ),
+        (Some((n, bytes)), None) if bytes > 0 => format!("Emptying the {bin} deletes {n} items ({}) for good. They can't be brought back. Should I empty it?", size_words(bytes)),
+        (Some((n, _)), _) => format!("Emptying the {bin} deletes {n} items for good. They can't be brought back. Should I empty it?"),
+        (None, _) => format!("Emptying the {bin} deletes everything in it for good. It can't be brought back. Should I empty it?"),
+    }
 }
 
 /// Whether a control's name or the words near it empty the bin.
@@ -336,6 +503,29 @@ pub fn empties_bin(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_help_lists_drives_for_the_ai() {
+        let json = r#"{"blockdevices":[{"name":"sda","label":null,"size":500107862016,"fstype":null,"rm":false,"type":"disk","mountpoint":null,"children":[{"name":"sda1","label":null,"size":536870912,"fstype":"vfat","rm":false,"type":"part","mountpoint":"/boot/efi"},{"name":"sda2","label":null,"size":499570991104,"fstype":"ext4","rm":false,"type":"part","mountpoint":"/"}]},{"name":"sdb","label":null,"size":31914983424,"fstype":null,"rm":"1","type":"disk","mountpoint":null,"children":[{"name":"sdb1","label":"KINGSTON","size":31913934848,"fstype":"vfat","rm":"1","type":"part","mountpoint":"/media/me/KINGSTON"}]},{"name":"loop0","type":"loop","size":1,"rm":false}]}"#;
+        let d = lsblk_drives(json);
+        assert_eq!(d.len(), 3);
+        assert!(d[0].system && d[1].system && !d[1].removable);
+        assert_eq!((d[2].place.as_str(), d[2].label.as_str(), d[2].removable, d[2].system), ("/dev/sdb1", "KINGSTON", true, false));
+        let facts = format_facts(Some("Disks"), &d[2..]);
+        assert!(facts.contains("opened Disks") && facts.contains("KINGSTON") && facts.contains("31.9 GB"), "{facts}");
+        assert!(format_facts(None, &[]).contains("no disk tool"));
+        // Tests never open a window: the refusal itself stays as it was.
+        assert!(!not_done(WIPE).contains("opened"));
+    }
+
+    #[test]
+    fn bin_question_names_the_biggest() {
+        let q = bin_question("Recycle Bin", Some((14, 3_200_000_000)), Some(&("setup.iso".to_string(), 2_100_000_000)));
+        assert_eq!(q, "Emptying the Recycle Bin deletes 14 items (3.2 GB) for good. The biggest is setup.iso (2.1 GB). They can't be brought back. Should I empty it?");
+        assert!(bin_question("Trash", Some((1, 10)), Some(&("a.txt".to_string(), 10_000))).starts_with("Emptying the Trash deletes a.txt (10 KB)"));
+        assert!(bin_question("Trash", Some((0, 0)), None).contains("looks empty"));
+        assert!(bin_question("Trash", None, None).contains("everything in it"));
+    }
 
     #[test]
     fn never_wipes_a_drive() {
@@ -470,7 +660,7 @@ mod tests {
         assert!(empties_bin("Empty Recycle Bin"));
         assert!(empties_bin("Empty Trash"));
         assert!(!empties_bin("Empty folder"));
-        assert_eq!(size_words(3_200_000_000), "3.2 GB");
-        assert_eq!(size_words(540_000_000), "540 MB");
+        assert_eq!(crate::recycle_bin::size_words(3_200_000_000), "3.2 GB");
+        assert_eq!(crate::recycle_bin::size_words(540_000_000), "540 MB");
     }
 }

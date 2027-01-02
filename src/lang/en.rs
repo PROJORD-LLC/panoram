@@ -19,7 +19,6 @@ pub static LANG: Language = Language {
     switch_words: &["speak", "talk", "switch", "change", "use", "language", "reply", "answer"],
     moves: &[],
     verbs: &[],
-    offer_yes: &[],
     verbs_last: false,
     text: include_str!("text/en.tsv"),
 };

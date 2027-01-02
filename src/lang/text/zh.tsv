@@ -108,10 +108,8 @@ Okay, the checkout's closed.	好的，结账页面已关闭。
 That's the start of the chat.	这是聊天的开头。
 Only the Training Program's recording can be paused, and you haven't joined it.	只有训练计划的录制可以暂停，而你还没有加入。
 Recording paused. Let me know when you'd like me to go on.	录制已暂停。想让我继续的时候告诉我。
-I can speak {} too. Shall we carry on in {}?	我也会说{}。我们接下来用{}聊吗？
 Recording again.	继续录制。
 Now, what would you like?	好，你想做什么？
-Okay, I'll speak {} from now on.	好的，从现在起我说{}。
 Okay, English it is. You can ask me to speak another language anytime.	好的，就用英语。你随时可以让我说别的语言。
 The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	接下来是条款，用英语：英语版才是正式版本。准备好了，就用英语说“I agree”表示同意。
 Stopped: you took over. I can pick up where I left off whenever you like.	已停止：你接手了操作。你想的话，我随时可以从停下的地方继续。
@@ -492,3 +490,45 @@ Pano's name model	Pano 的名字模型
 Projord's game model	Projord 的游戏模型
 {}'s sounds	{}的声音
 the {} widget	{}小组件
+Your browser says this site is dangerous.	你的浏览器提示这个网站有危险。
+Should I go on anyway?	还要继续吗？
+This looks like a common scam page.	这看起来是常见的诈骗页面。
+Real companies don't ask you to call a number like this.	正规公司不会让你拨打这样的号码。
+Should I close the tab?	要我关闭这个标签页吗？
+Windows stopped an unrecognised program from starting.	Windows 阻止了一个无法识别的程序启动。
+Should I go on?	要继续吗？
+Your Mac is warning about an app it can't check.	你的 Mac 在警告一个它无法检查的应用。
+{what} is a program downloaded from the internet.	{what} 是从网上下载的程序。
+Should I open it?	要打开吗？
+The system is warning about running a downloaded program.	系统在警告你正要运行一个下载的程序。
+Windows is asking for administrator permission, and only you can answer it.	Windows 正在请求管理员权限，只有你能回应。
+Should I carry on after that?	之后要我继续吗？
+Your Mac is asking for an administrator's password, and only you can answer it.	你的 Mac 正在要求输入管理员密码，只有你能回应。
+The system is asking for an administrator's password, and only you can answer it.	系统正在要求输入管理员密码，只有你能回应。
+Your antivirus is warning about a threat.	你的杀毒软件在警告一个威胁。
+Should I open {av} so you can check it?	要我打开 {av} 让你检查一下吗？
+I'll stop here so you can check it.	我先停在这里，方便你检查。
+This sign-in page is on {domain}, which isn't {brand}'s site.	这个登录页面在 {domain} 上，它不是 {brand} 的网站。
+This sign-in page is on {domain}, not {brand}'s site.	这个登录页面在 {domain} 上，不在 {brand} 的网站上。
+Your browser warned that site is dangerous, so I went back.	你的浏览器提示那个网站有危险，所以我返回了。
+I closed it.	我关掉了。
+Should I open {av} so you can run a scan?	要我打开 {av} 让你扫描一下吗？
+The {bin} looks empty.	{bin}看起来是空的。
+Should I empty it anyway?	还要清空吗？
+Emptying the {bin} deletes {name} ({size}) for good.	清空{bin}会永久删除 {name}（{size}）。
+It can't be brought back.	删除后无法恢复。
+Should I empty it?	要清空吗？
+Emptying the {bin} deletes {n} items ({size}) for good.	清空{bin}会永久删除 {n} 个项目（{size}）。
+The biggest is {name} ({size}).	最大的是 {name}（{size}）。
+They can't be brought back.	删除后无法恢复。
+Emptying the {bin} deletes {n} items for good.	清空{bin}会永久删除 {n} 个项目。
+Emptying the {bin} deletes everything in it for good.	清空{bin}会永久删除里面的所有内容。
+This deletes what's selected for good, skipping the {bin}.	这会跳过{bin}，永久删除所选内容。
+Should I run it?	要运行吗？
+This command deletes {targets} for good.	这个命令会永久删除 {targets}。
+Recycle Bin	回收站
+Trash	废纸篓
+The screen shows {n} selected.	屏幕上显示选中了 {n} 个。
+I can't tell how many it would touch.	我无法判断会影响多少项。
+I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	我会用这台电脑的语言{}继续。如果你更想用英语，告诉我就行。
+Okay, I'll speak {} from now on.	好的，从现在起我说{}。

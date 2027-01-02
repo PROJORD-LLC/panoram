@@ -90,6 +90,8 @@ pub fn primary_monitor() -> Result<xcap::Monitor> {
 }
 
 pub fn capture_full() -> Result<RgbaImage> {
+    // Linux: the pointer is hidden for the picture (pointer.rs).
+    let _pointer = crate::pointer::hold_for_capture();
     let m = primary_monitor()?;
     let mut img = m.capture_image().map_err(|e| anyhow!("screen capture failed: {e}"))?;
     leave_out_bar(&mut img, m.x().unwrap_or(0), m.y().unwrap_or(0));
@@ -303,6 +305,7 @@ pub fn patch_around(x: i32, y: i32, half: u32) -> Option<Vec<u8>> {
 
 /// A box of the primary screen, [left, top, right, bottom] in screen pixels, cut to the screen.
 pub fn region(r: [i32; 4]) -> Option<RgbaImage> {
+    let _pointer = crate::pointer::hold_for_capture();
     let m = primary_monitor().ok()?;
     let (w, h) = (m.width().ok()? as i32, m.height().ok()? as i32);
     let (mx, my) = (m.x().ok()?, m.y().ok()?);

@@ -284,6 +284,8 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
     // asked in the reply (owner's log, Dec 26, 2026: "Should I confirm it? City to check weather
     // for (not Chicago)"). Not asked, so nothing is refused after it.
     let seen = probe::read_window();
+    // A delete in a file manager: its own count of what's selected, when the words show none.
+    let seen = if w == What::Delete { probe::with_selection_count(&window, seen) } else { seen };
     if What::GENERIC.contains(&w) && seen.as_deref().is_some_and(|s| !s.trim().is_empty() && !window_shows(w, s)) {
         crate::logs::append("trace", &format!("Not asked: {} ({what}): nothing in the window reads as that.", w.doing()));
         anyhow::bail!(

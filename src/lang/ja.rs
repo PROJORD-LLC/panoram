@@ -35,7 +35,6 @@ pub static LANG: Language = Language {
         ("元の場所", "back"), ("戻って", "back"),
     ],
     verbs: &["開いて", "閉じて", "クリックして", "押して", "入力して", "検索して", "スクロールして", "再生して", "一時停止して", "コピーして", "貼り付けて", "保存して", "送って", "送信して", "切り替えて", "最小化して", "選んで", "開けて"],
-    offer_yes: &["hai", "hi", "high", "eh", "un", "ee", "ok", "yeah"],
     verbs_last: true,
     text: include_str!("text/ja.tsv"),
 };

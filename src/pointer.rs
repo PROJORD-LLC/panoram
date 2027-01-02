@@ -6,8 +6,9 @@
 //!
 //! Like the island bar, it's a click-through, always-on-top window left out of screen pictures,
 //! so the AI never sees it: Windows' layered window, and on macOS the bar's kind of panel
-//! (bar_window). Linux has no way to leave it out of the AI's screenshots, so it isn't shown
-//! there.
+//! (bar_window). On Linux it's the bar's kind of window too (X11 or layer-shell); Linux can't
+//! leave a window out of screen pictures, so each picture Panoram takes waits for the pointer to
+//! be hidden first, and the pointer comes back after it ([`hold_for_capture`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,10 +59,14 @@ impl Pointer {
                 .name("pointer".into())
                 .spawn(move || unsafe { imp::run(&s) });
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         {
             let s = shared.clone();
-            let _ = std::thread::Builder::new().name("pointer".into()).spawn(move || mac::run(&s));
+            let _ = std::thread::Builder::new().name("pointer".into()).spawn(move || panel::run(&s));
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Ok(mut c) = held::CURRENT.lock() {
+            *c = Arc::downgrade(&shared);
         }
         Arc::new(Pointer { shared })
     }
@@ -580,17 +585,21 @@ mod imp {
     }
 }
 
-/// macOS: the same pointer in a panel like the bar's. Hands gives positions in points there, as
-/// macOS input works in points.
-#[cfg(target_os = "macos")]
-mod mac {
+/// macOS and Linux: the same pointer in a window like the bar's. Hands gives positions in points
+/// on macOS, as macOS input works in points, and in pixels on Linux.
+#[cfg(unix)]
+mod panel {
     use super::{opacity, position, render, Shared, BOX};
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     pub fn run(shared: &Shared) {
         let Ok(mut win) = crate::bar_window::Window::open() else { return };
+        #[cfg(not(target_os = "macos"))]
+        win.not_the_bar();
         let dpi = win.scale();
+        // Input positions to the window's pixels.
+        let k = if cfg!(target_os = "macos") { dpi } else { 1.0 };
         let size = (BOX * dpi).round() as usize;
         let half = (size / 2) as i32;
         let mut buf = vec![0u8; size * size * 4];
@@ -599,12 +608,14 @@ mod mac {
             let seen = shared.changes.load(Ordering::SeqCst);
             let now = Instant::now();
             let motion = shared.motion.lock().ok().and_then(|m| *m);
+            let held = super::held::now();
             match motion {
-                Some(m) if opacity(&m, now) > 0.0 => {
+                Some(m) if opacity(&m, now) > 0.0 && !held => {
                     let (x, y) = position(&m, now);
                     render(&mut buf, size, dpi, &m, now);
-                    win.show(&buf, size, size, (x * dpi).round() as i32 - half, (y * dpi).round() as i32 - half);
+                    win.show(&buf, size, size, (x * k).round() as i32 - half, (y * k).round() as i32 - half);
                     shown = true;
+                    super::held::shown(true);
                     std::thread::sleep(Duration::from_millis(14));
                 }
                 _ => {
@@ -612,8 +623,10 @@ mod mac {
                         win.hide();
                         shown = false;
                     }
-                    // Nothing to draw: asleep until a glide, click or hide (or a second passes).
-                    if !super::finished(motion.as_ref(), now) {
+                    super::held::shown(false);
+                    // Nothing to draw: asleep until a glide, click, hide or the end of a screen
+                    // picture (or a second passes).
+                    if !held && !super::finished(motion.as_ref(), now) {
                         std::thread::sleep(Duration::from_millis(25));
                     } else if let Ok(m) = shared.motion.lock() {
                         let _ = shared.changed.wait_timeout_while(m, Duration::from_secs(1), |_| shared.changes.load(Ordering::SeqCst) == seen);
@@ -621,8 +634,108 @@ mod mac {
                 }
             }
         }
+        super::held::shown(false);
         win.close();
     }
+}
+
+/// Linux: screen pictures wait for the pointer to be hidden, since nothing leaves it out of them.
+/// On macOS and Windows the system leaves it out, so nothing waits.
+#[cfg(unix)]
+mod held {
+    #[cfg(not(target_os = "macos"))]
+    use std::sync::{Condvar, Mutex, Weak};
+
+    /// (pictures being taken, the pointer is on screen).
+    #[cfg(not(target_os = "macos"))]
+    static STATE: Mutex<(u32, bool)> = Mutex::new((0, false));
+    #[cfg(not(target_os = "macos"))]
+    static CHANGED: Condvar = Condvar::new();
+    /// The pointer showing now, to wake when a picture starts or ends.
+    #[cfg(not(target_os = "macos"))]
+    pub static CURRENT: Mutex<Weak<super::Shared>> = Mutex::new(Weak::new());
+
+    /// A screen picture is being taken: the pointer stays hidden.
+    pub fn now() -> bool {
+        #[cfg(not(target_os = "macos"))]
+        return STATE.lock().map(|s| s.0 > 0).unwrap_or(false);
+        #[cfg(target_os = "macos")]
+        false
+    }
+
+    pub fn shown(on: bool) {
+        #[cfg(not(target_os = "macos"))]
+        if let Ok(mut s) = STATE.lock() {
+            if s.1 != on {
+                s.1 = on;
+                CHANGED.notify_all();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        let _ = on;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn poke() {
+        let current = CURRENT.lock().ok().and_then(|c| c.upgrade());
+        if let Some(s) = current {
+            {
+                let _held = s.motion.lock();
+                s.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            s.changed.notify_all();
+        }
+    }
+
+    /// While kept, the pointer stays off the screen.
+    pub struct Hold(());
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn hold() -> Hold {
+        if let Ok(mut s) = STATE.lock() {
+            s.0 += 1;
+        }
+        poke();
+        // Until the pointer's window is hidden; a pointer that stopped answering doesn't hold a
+        // picture up for more than a moment.
+        if let Ok(s) = STATE.lock() {
+            let _ = CHANGED.wait_timeout_while(s, std::time::Duration::from_millis(300), |s| s.1);
+        }
+        Hold(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn hold() -> Hold {
+        Hold(())
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            #[cfg(not(target_os = "macos"))]
+            {
+                if let Ok(mut s) = STATE.lock() {
+                    s.0 = s.0.saturating_sub(1);
+                }
+                poke();
+            }
+        }
+    }
+}
+
+/// Keeps the pointer off the screen while Panoram takes a screen picture (Linux; elsewhere the
+/// system leaves it out and this does nothing).
+#[cfg(unix)]
+pub fn hold_for_capture() -> held::Hold {
+    held::hold()
+}
+
+/// Windows leaves the pointer out of screen pictures itself.
+#[cfg(windows)]
+pub struct Hold;
+
+#[cfg(windows)]
+pub fn hold_for_capture() -> Hold {
+    Hold
 }
 
 #[cfg(test)]

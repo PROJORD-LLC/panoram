@@ -36,7 +36,6 @@ pub static LANG: Language = Language {
         ("थोड़ा", "a little"), ("थोड़ा सा", "a little"), ("अपनी जगह", "back"),
     ],
     verbs: &["खोलो", "बंद", "क्लिक", "दबाओ", "लिखो", "टाइप", "ढूंढो", "सर्च", "स्क्रॉल", "चलाओ", "कॉपी", "पेस्ट", "सेव", "भेजो"],
-    offer_yes: &["haan", "han", "hun", "hum", "ha", "haa", "ji haan", "theek hai", "thik hai", "bilkul"],
     verbs_last: true,
     text: include_str!("text/hi.tsv"),
 };

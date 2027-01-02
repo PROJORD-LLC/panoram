@@ -108,10 +108,8 @@ Okay, the checkout's closed.	Ok, ho chiuso la pagina di pagamento.
 That's the start of the chat.	Questo è l'inizio della chat.
 Only the Training Program's recording can be paused, and you haven't joined it.	Si può mettere in pausa solo la registrazione del Programma di addestramento, e tu non ne fai parte.
 Recording paused. Let me know when you'd like me to go on.	Registrazione in pausa. Dimmi quando vuoi che riprenda.
-I can speak {} too. Shall we carry on in {}?	So parlare anche {}. Continuiamo in {}?
 Recording again.	Registro di nuovo.
 Now, what would you like?	Allora, cosa ti serve?
-Okay, I'll speak {} from now on.	Ok, d'ora in poi parlo {}.
 Okay, English it is. You can ask me to speak another language anytime.	Ok, allora inglese. Puoi chiedermi di parlare un'altra lingua quando vuoi.
 The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	Ora i termini, in inglese: è la versione che conta. Quando vuoi, accettali dicendo “I agree” in inglese.
 Stopped: you took over. I can pick up where I left off whenever you like.	Fermato: hai preso il controllo. Posso riprendere da dove avevo lasciato quando vuoi.
@@ -492,3 +490,45 @@ Pano's name model	il modello del nome di Pano
 Projord's game model	il modello di gioco di Projord
 {}'s sounds	i suoni di {}
 the {} widget	il widget {}
+Your browser says this site is dangerous.	Il tuo browser dice che questo sito è pericoloso.
+Should I go on anyway?	Vado avanti lo stesso?
+This looks like a common scam page.	Sembra una comune pagina truffa.
+Real companies don't ask you to call a number like this.	Le aziende vere non ti chiedono di chiamare un numero così.
+Should I close the tab?	Chiudo la scheda?
+Windows stopped an unrecognised program from starting.	Windows ha impedito l'avvio di un programma non riconosciuto.
+Should I go on?	Vado avanti?
+Your Mac is warning about an app it can't check.	Il tuo Mac avvisa di un'app che non può verificare.
+{what} is a program downloaded from the internet.	{what} è un programma scaricato da internet.
+Should I open it?	Lo apro?
+The system is warning about running a downloaded program.	Il sistema avvisa prima di avviare un programma scaricato.
+Windows is asking for administrator permission, and only you can answer it.	Windows chiede l'autorizzazione di amministratore, e solo tu puoi rispondere.
+Should I carry on after that?	Poi vado avanti?
+Your Mac is asking for an administrator's password, and only you can answer it.	Il tuo Mac chiede la password di un amministratore, e solo tu puoi rispondere.
+The system is asking for an administrator's password, and only you can answer it.	Il sistema chiede la password di un amministratore, e solo tu puoi rispondere.
+Your antivirus is warning about a threat.	Il tuo antivirus segnala una minaccia.
+Should I open {av} so you can check it?	Apro {av} così puoi controllare?
+I'll stop here so you can check it.	Mi fermo qui così puoi controllare.
+This sign-in page is on {domain}, which isn't {brand}'s site.	Questa pagina di accesso è su {domain}, che non è il sito di {brand}.
+This sign-in page is on {domain}, not {brand}'s site.	Questa pagina di accesso è su {domain}, non sul sito di {brand}.
+Your browser warned that site is dangerous, so I went back.	Il tuo browser ha avvisato che quel sito è pericoloso, quindi sono tornato indietro.
+I closed it.	L'ho chiusa.
+Should I open {av} so you can run a scan?	Apro {av} così puoi fare una scansione?
+The {bin} looks empty.	Sembra che {bin} sia vuoto.
+Should I empty it anyway?	Lo svuoto lo stesso?
+Emptying the {bin} deletes {name} ({size}) for good.	Svuotare {bin} elimina {name} ({size}) per sempre.
+It can't be brought back.	Non si potrà recuperare.
+Should I empty it?	Lo svuoto?
+Emptying the {bin} deletes {n} items ({size}) for good.	Svuotare {bin} elimina {n} elementi ({size}) per sempre.
+The biggest is {name} ({size}).	Il più grande è {name} ({size}).
+They can't be brought back.	Non si potranno recuperare.
+Emptying the {bin} deletes {n} items for good.	Svuotare {bin} elimina {n} elementi per sempre.
+Emptying the {bin} deletes everything in it for good.	Svuotare {bin} elimina per sempre tutto ciò che contiene.
+This deletes what's selected for good, skipping the {bin}.	Questo elimina per sempre ciò che è selezionato, senza passare per {bin}.
+Should I run it?	Lo eseguo?
+This command deletes {targets} for good.	Questo comando elimina {targets} per sempre.
+Recycle Bin	il cestino
+Trash	il cestino
+The screen shows {n} selected.	Lo schermo ne mostra {n} selezionati.
+I can't tell how many it would touch.	Non so dire quanti ne toccherebbe.
+I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	Continuo in {}, la lingua di questo computer. Se preferisci l'inglese, dimmelo.
+Okay, I'll speak {} from now on.	Ok, d'ora in poi parlo {}.

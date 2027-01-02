@@ -108,10 +108,8 @@ Okay, the checkout's closed.	Certo, fechei a tela de pagamento.
 That's the start of the chat.	Esse é o começo da conversa.
 Only the Training Program's recording can be paused, and you haven't joined it.	Só a gravação do Programa de Treinamento pode ser pausada, e você não participa dele.
 Recording paused. Let me know when you'd like me to go on.	Gravação pausada. Me avise quando quiser que eu continue.
-I can speak {} too. Shall we carry on in {}?	Também falo {}. Vamos continuar em {}?
 Recording again.	Gravando de novo.
 Now, what would you like?	Então, o que você quer?
-Okay, I'll speak {} from now on.	Certo, a partir de agora vou falar {}.
 Okay, English it is. You can ask me to speak another language anytime.	Certo, então em inglês. Você pode me pedir para falar outro idioma quando quiser.
 The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	Agora vêm os termos, em inglês: essa é a versão que vale. Quando quiser, aceite dizendo “I agree” em inglês.
 Stopped: you took over. I can pick up where I left off whenever you like.	Parei: você assumiu. Posso continuar de onde parei quando você quiser.
@@ -492,3 +490,45 @@ Pano's name model	o modelo do nome do Pano
 Projord's game model	o modelo de jogo da Projord
 {}'s sounds	os sons de {}
 the {} widget	o widget de {}
+Your browser says this site is dangerous.	Seu navegador diz que este site é perigoso.
+Should I go on anyway?	Continuo mesmo assim?
+This looks like a common scam page.	Parece uma página de golpe comum.
+Real companies don't ask you to call a number like this.	Empresas de verdade não pedem para você ligar para um número assim.
+Should I close the tab?	Fecho a aba?
+Windows stopped an unrecognised program from starting.	O Windows impediu um programa não reconhecido de abrir.
+Should I go on?	Continuo?
+Your Mac is warning about an app it can't check.	Seu Mac está avisando sobre um app que ele não consegue verificar.
+{what} is a program downloaded from the internet.	{what} é um programa baixado da internet.
+Should I open it?	Abro?
+The system is warning about running a downloaded program.	O sistema está avisando sobre abrir um programa baixado.
+Windows is asking for administrator permission, and only you can answer it.	O Windows está pedindo permissão de administrador, e só você pode responder.
+Should I carry on after that?	Continuo depois disso?
+Your Mac is asking for an administrator's password, and only you can answer it.	Seu Mac está pedindo a senha de um administrador, e só você pode responder.
+The system is asking for an administrator's password, and only you can answer it.	O sistema está pedindo a senha de um administrador, e só você pode responder.
+Your antivirus is warning about a threat.	Seu antivírus está avisando sobre uma ameaça.
+Should I open {av} so you can check it?	Abro o {av} para você verificar?
+I'll stop here so you can check it.	Vou parar aqui para você verificar.
+This sign-in page is on {domain}, which isn't {brand}'s site.	Esta página de login está em {domain}, que não é o site da {brand}.
+This sign-in page is on {domain}, not {brand}'s site.	Esta página de login está em {domain}, não no site da {brand}.
+Your browser warned that site is dangerous, so I went back.	Seu navegador avisou que esse site é perigoso, então voltei.
+I closed it.	Fechei.
+Should I open {av} so you can run a scan?	Abro o {av} para você fazer uma verificação?
+The {bin} looks empty.	Parece que {bin} está vazia.
+Should I empty it anyway?	Esvazio mesmo assim?
+Emptying the {bin} deletes {name} ({size}) for good.	Esvaziar {bin} apaga {name} ({size}) de vez.
+It can't be brought back.	Não dá para recuperar depois.
+Should I empty it?	Esvazio?
+Emptying the {bin} deletes {n} items ({size}) for good.	Esvaziar {bin} apaga {n} itens ({size}) de vez.
+The biggest is {name} ({size}).	O maior é {name} ({size}).
+They can't be brought back.	Não dá para recuperá-los depois.
+Emptying the {bin} deletes {n} items for good.	Esvaziar {bin} apaga {n} itens de vez.
+Emptying the {bin} deletes everything in it for good.	Esvaziar {bin} apaga de vez tudo o que há nela.
+This deletes what's selected for good, skipping the {bin}.	Isso apaga de vez o que está selecionado, sem passar pela {bin}.
+Should I run it?	Executo?
+This command deletes {targets} for good.	Este comando apaga {targets} de vez.
+Recycle Bin	a lixeira
+Trash	a lixeira
+The screen shows {n} selected.	A tela mostra {n} selecionados.
+I can't tell how many it would touch.	Não consigo saber quantos seriam afetados.
+I'll carry on in {}, the language this computer uses. If you'd rather use English, just say so.	Vou continuar em {}, o idioma deste computador. Se preferir inglês, é só falar.
+Okay, I'll speak {} from now on.	Certo, a partir de agora vou falar {}.

@@ -117,6 +117,7 @@ mod router_model;
 mod safe_listening;
 mod screen;
 mod search;
+mod recycle_bin;
 mod screen_guard;
 mod selftest;
 mod shortcut;

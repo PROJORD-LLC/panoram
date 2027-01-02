@@ -97,6 +97,14 @@ mod linux {
         pub fn close(self) {
             each!(self, w => w.close())
         }
+        /// A window for something other than the bar (the pointer): Panoram's screen pictures
+        /// don't cover its place as the bar's.
+        pub fn not_the_bar(&mut self) {
+            match self {
+                Window::X(w) => w.bar = false,
+                Window::W(w) => w.bar = false,
+            }
+        }
         pub fn verify(&mut self, frame: &[u8], w_: usize, h: usize, x: i32, y: i32, notes: &mut Vec<String>) -> Result<(), String> {
             match self {
                 Window::X(w) => w.verify(frame, w_, h, x, y, notes),

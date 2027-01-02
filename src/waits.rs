@@ -127,7 +127,7 @@ mod tests {
         ("ears.rs", "vad_loop", "a recv_timeout wakes every 200 ms to check the running flag; audio arrives on the channel"),
         ("engine.rs", "controller", "recv_timeout wakes the utterance loop to check running; the profile thread wakes every 500 ms for its few-minute sync"),
         ("engine/setup.rs", "agree_by_voice", "after \"I agree\", leaves the confirmation up for its reading time (3.5 s) before the next step; the notice's own lines wait on voice::SPEECH"),
-        ("engine/setup.rs", "offer_language", "a recv_timeout bounds the 20 s wait for an answer; answers arrive on the channel"),
+        ("engine/setup.rs", "start_in_language", "a recv_timeout bounds the 8 s wait for a wish to use English; answers arrive on the channel"),
         ("engine/setup.rs", "offer_training", "backs off asking again while Projord can't be reached (retry_delay, 3 tries)"),
         ("eyes.rs", "run", "only while a task runs (actor::TASKS_CHANGED wakes it): captures the screen every 350 ms to spot changes, since a second desktop-capture stream for change notices would compete with the recorder's and the game's"),
         ("eyes.rs", "wait_for_change", "a condvar wakes on a screen change; the 250 ms cap lets it check cancel and the deadline"),
