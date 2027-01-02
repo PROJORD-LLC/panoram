@@ -17,7 +17,7 @@ use anyhow::{anyhow, Result};
 use base64::Engine as _;
 
 /// The DER header of a P-256 public key in SubjectPublicKeyInfo form, before the 65-byte point.
-const SPKI_P256: [u8; 26] = [
+pub(crate) const SPKI_P256: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01,
     0x07, 0x03, 0x42, 0x00,
 ];
@@ -27,7 +27,7 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 /// SPKI DER for an uncompressed P-256 point (0x04, then x and y).
-fn spki(point: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn spki(point: &[u8]) -> Result<Vec<u8>> {
     if point.len() != 65 || point[0] != 4 {
         return Err(anyhow!("not a P-256 public key"));
     }
