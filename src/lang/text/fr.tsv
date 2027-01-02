@@ -492,11 +492,14 @@ Pano's name model	le modèle du nom de Pano
 Projord's game model	le modèle de jeu de Projord
 {}'s sounds	les sons de {}
 the {} widget	le widget {}
-{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{item} chez {store}, {total}, livré d'ici le {date}, avec ta {card}. Je l'achète ?
-{item} from {store}, {total} delivered by {date}. Buy it?	{item} chez {store}, {total}, livré d'ici le {date}. Je l'achète ?
-{item} from {store}, {total}, on your {card}. Buy it?	{item} chez {store}, {total}, avec ta {card}. Je l'achète ?
-{item} from {store}, {total}. Buy it?	{item} chez {store}, {total}. Je l'achète ?
 {total}, delivered by {date}	{total}, livré d'ici le {date}
 Fits your vehicle	Compatible avec ton véhicule
 Doesn't fit your vehicle	Pas compatible avec ton véhicule
 In stock at {store}	En stock chez {store}
+Should I check out at {store}?	Je passe à la caisse chez {store} ?
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	J'achète {item} chez {store} pour {total}, livré d'ici le {date}, avec ta {card} ?
+Buy {item} from {store} for {total}, delivered by {date}?	J'achète {item} chez {store} pour {total}, livré d'ici le {date} ?
+Buy {item} from {store} for {total}, on your {card}?	J'achète {item} chez {store} pour {total}, avec ta {card} ?
+Buy {item} from {store} for {total}?	J'achète {item} chez {store} pour {total} ?
+{price} plus delivery, delivered by {date}	{price} plus livraison, livré d'ici le {date}
+{price} plus delivery	{price} plus livraison

@@ -1066,8 +1066,9 @@ mod tests {
         *probe::FAKE.lock().unwrap() = None;
     }
 
-    /// One yes to a purchase (shop/pay.rs) covers that store's checkout and its payment page until
-    /// the order is placed, and the card fill there; nothing on another site, and nothing after.
+    /// A yes to checking out (shop/pay.rs) covers that store's checkout, its payment page and the
+    /// card fill, never placing the order; a yes to buying covers placing it, once. Nothing on
+    /// another site, and nothing after.
     #[test]
     fn one_yes_covers_a_stores_checkout() {
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1089,7 +1090,7 @@ mod tests {
         assert!(fill_saved_card("Bitwarden").is_err(), "no yes, no fill");
         assert!(fill_card_fields(&["4242424242424242", "03/29", "123"]).is_err());
 
-        allow_store("partsgeek.com", "Brake pads from PartsGeek, $48.20. Buy it?");
+        allow_store("partsgeek.com", "Should I check out at PartsGeek?", CHECKOUT_KINDS);
         at(Some("partsgeek.com"), "Checkout");
         assert!(press().is_ok());
         assert!(press().is_ok(), "the checkout's steps, not one press");
@@ -1105,9 +1106,12 @@ mod tests {
         assert_eq!(FILLED.lock().unwrap().len(), 1);
         assert!(fill_card_fields(&["4242424242424242", "03/29", "123"]).is_ok());
         assert_eq!(*TYPED_FIELDS.lock().unwrap(), 3);
-        // Placing the order uses the yes up: a second order asks again.
+        // Checking out isn't buying: placing the order needs the yes to buying.
         at(Some("partsgeek.com"), "Place order");
+        assert_refused(press(), What::Order);
+        allow_store("partsgeek.com", "Buy brake pads from PartsGeek for $52.31?", ORDER_KINDS);
         assert!(press().is_ok());
+        // Placing the order uses the yes up: a second order asks again.
         next_turn();
         next_turn();
         assert_refused(press(), What::Order);

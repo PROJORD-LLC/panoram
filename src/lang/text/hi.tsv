@@ -492,11 +492,14 @@ Pano's name model	Pano का नाम मॉडल
 Projord's game model	Projord का गेम मॉडल
 {}'s sounds	{} की आवाज़ें
 the {} widget	{} विजेट
-{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{store} से {item}, {total}, {date} तक डिलीवरी, आपके {card} से। खरीद लूँ?
-{item} from {store}, {total} delivered by {date}. Buy it?	{store} से {item}, {total}, {date} तक डिलीवरी। खरीद लूँ?
-{item} from {store}, {total}, on your {card}. Buy it?	{store} से {item}, {total}, आपके {card} से। खरीद लूँ?
-{item} from {store}, {total}. Buy it?	{store} से {item}, {total}। खरीद लूँ?
 {total}, delivered by {date}	{total}, {date} तक डिलीवरी
 Fits your vehicle	आपकी गाड़ी में फ़िट होता है
 Doesn't fit your vehicle	आपकी गाड़ी में फ़िट नहीं होता
 In stock at {store}	{store} में स्टॉक में है
+Should I check out at {store}?	क्या मैं {store} पर चेकआउट करूँ?
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	क्या मैं {store} से {item} {total} में खरीदूँ, {date} तक डिलीवरी, आपके {card} से?
+Buy {item} from {store} for {total}, delivered by {date}?	क्या मैं {store} से {item} {total} में खरीदूँ, {date} तक डिलीवरी?
+Buy {item} from {store} for {total}, on your {card}?	क्या मैं {store} से {item} {total} में खरीदूँ, आपके {card} से?
+Buy {item} from {store} for {total}?	क्या मैं {store} से {item} {total} में खरीदूँ?
+{price} plus delivery, delivered by {date}	{price} और डिलीवरी, {date} तक डिलीवरी
+{price} plus delivery	{price} और डिलीवरी

@@ -157,10 +157,23 @@ pub fn items(offers: &[Offer]) -> Vec<Item> {
                 None => Pic::Blank,
             };
             let mut lines = vec![o.title.chars().take(80).collect::<String>()];
-            let total = money(o.total_cents(), &o.currency);
-            lines.push(match o.delivery_by.as_deref().map(day) {
-                Some(date) => tr(format!("{total}, delivered by {date}")),
-                None => total,
+            // The whole total only where the store gave delivery's price; otherwise the price, said
+            // to be before delivery.
+            let date = o.delivery_by.as_deref().map(day);
+            lines.push(match (o.shipping_cents.is_some(), date) {
+                (true, Some(date)) => {
+                    let total = money(o.total_cents(), &o.currency);
+                    tr(format!("{total}, delivered by {date}"))
+                }
+                (true, None) => money(o.total_cents(), &o.currency),
+                (false, Some(date)) => {
+                    let price = money(o.price_cents, &o.currency);
+                    tr(format!("{price} plus delivery, delivered by {date}"))
+                }
+                (false, None) => {
+                    let price = money(o.price_cents, &o.currency);
+                    tr(format!("{price} plus delivery"))
+                }
             });
             lines.push(o.store.clone());
             match o.fits {
@@ -195,8 +208,8 @@ pub fn data(offers: &[Offer]) -> Value {
                     "id": o.id,
                     "title": o.title,
                     "store": o.store,
-                    "total": money(o.total_cents(), &o.currency),
-                    "shipping_known": o.shipping_cents.is_some(),
+                    "price": money(o.price_cents, &o.currency),
+                    "total_before_tax": o.shipping_cents.map(|_| money(o.total_cents(), &o.currency)),
                     "delivery_by": o.delivery_by,
                     "fits": o.fits,
                     "in_stock_near": o.stock_near,
@@ -286,7 +299,8 @@ mod tests {
         let o = parse(&v);
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].buy, "browser");
-        assert_eq!(data(&o)[0]["total"], "$12.99");
+        assert_eq!(data(&o)[0]["price"], "$12.99");
+        assert!(data(&o)[0]["total_before_tax"].is_null(), "delivery's price unknown: no total");
     }
 
     #[test]

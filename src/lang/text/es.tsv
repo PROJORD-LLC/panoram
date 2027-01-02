@@ -492,11 +492,14 @@ Pano's name model	el modelo del nombre de Pano
 Projord's game model	el modelo de juego de Projord
 {}'s sounds	los sonidos de {}
 the {} widget	el widget de {}
-{item} from {store}, {total} delivered by {date}, on your {card}. Buy it?	{item} de {store}, {total}, llega el {date}, con tu {card}. ¿Lo compro?
-{item} from {store}, {total} delivered by {date}. Buy it?	{item} de {store}, {total}, llega el {date}. ¿Lo compro?
-{item} from {store}, {total}, on your {card}. Buy it?	{item} de {store}, {total}, con tu {card}. ¿Lo compro?
-{item} from {store}, {total}. Buy it?	{item} de {store}, {total}. ¿Lo compro?
 {total}, delivered by {date}	{total}, llega el {date}
 Fits your vehicle	Le queda a tu vehículo
 Doesn't fit your vehicle	No le queda a tu vehículo
 In stock at {store}	Disponible en {store}
+Should I check out at {store}?	¿Hago el pago en {store}?
+Buy {item} from {store} for {total}, delivered by {date}, on your {card}?	¿Compro {item} de {store} por {total}, llega el {date}, con tu {card}?
+Buy {item} from {store} for {total}, delivered by {date}?	¿Compro {item} de {store} por {total}, llega el {date}?
+Buy {item} from {store} for {total}, on your {card}?	¿Compro {item} de {store} por {total}, con tu {card}?
+Buy {item} from {store} for {total}?	¿Compro {item} de {store} por {total}?
+{price} plus delivery, delivered by {date}	{price} más envío, llega el {date}
+{price} plus delivery	{price} más envío

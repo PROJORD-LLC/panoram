@@ -1,6 +1,7 @@
 //! Shopping, one of Projord's own connectors, part of Panoram and always on (connectors
 //! `ALWAYS_ON`): finds products, checks a part fits a vehicle in the person's garage, finds what's
-//! in stock nearby today and who delivers food, and buys on one spoken yes (pay.rs).
+//! in stock nearby today and who delivers food, checks out and buys, each on its own spoken yes
+//! (pay.rs).
 //!
 //! **Where products come from.** Projord's shop service (projord-accounts `worker/shop.js`,
 //! `POST /api/shop/search`) asks each store's own API with Projord's keys, each source on only
@@ -32,17 +33,17 @@ use std::time::Duration;
 
 pub const ID: &str = "shopping";
 pub const NAME: &str = "Shopping";
-pub const ITEM: &str = "connector:shopping";
 
 pub const SEARCH: &str = "shop_search";
 pub const FITS: &str = "shop_fits";
 pub const STOCK: &str = "shop_stock";
 pub const FOOD: &str = "shop_food";
+pub const CHECKOUT: &str = "shop_checkout";
 pub const BUY: &str = "shop_buy";
 pub const FILL: &str = "fill_payment";
 pub const PLACED: &str = "shop_order_placed";
 pub const ORDERS: &str = "shop_orders";
-pub const TOOLS: &[&str] = &[SEARCH, FITS, STOCK, FOOD, BUY, FILL, PLACED, ORDERS];
+pub const TOOLS: &[&str] = &[SEARCH, FITS, STOCK, FOOD, CHECKOUT, BUY, FILL, PLACED, ORDERS];
 
 /// Until the open model's description is in use, a tool goes with this mark: descriptions steer
 /// the model, so they aren't written here.
@@ -67,7 +68,8 @@ fn schema(name: &str) -> Value {
             p.insert("items".into(), json!({ "type": "array", "items": { "type": "string" } }));
             obj(p, &["what"])
         }
-        BUY => obj(s(&["id"]), &["id"]),
+        CHECKOUT => obj(s(&["id"]), &["id"]),
+        BUY => obj(s(&["id", "final_total"]), &["id"]),
         FILL => obj(s(&["password_manager"]), &[]),
         PLACED => obj(s(&["order_number", "delivery_by", "tracking_url"]), &[]),
         _ => obj(serde_json::Map::new(), &[]),
@@ -79,7 +81,7 @@ pub fn tools() -> Vec<Tool> {
     TOOLS
         .iter()
         .map(|name| {
-            let reads = !matches!(*name, BUY | FILL | PLACED);
+            let reads = !matches!(*name, CHECKOUT | BUY | FILL | PLACED);
             Tool { name: name.to_string(), description: crate::descriptions::get(name).unwrap_or_else(|| UNWRITTEN.into()), schema: schema(name), read_only: Some(reads), destructive: Some(*name == BUY) }
         })
         .collect()
@@ -125,11 +127,8 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
             }
             v
         }
-        BUY => {
-            let id = text(args, "id")?;
-            let o = FOUND.lock().ok().and_then(|f| f.iter().find(|o| o.id == id).cloned()).ok_or_else(|| anyhow!("no offer with the id {id} was found in this conversation"))?;
-            pay::buy(o)?
-        }
+        CHECKOUT => pay::checkout(offer(args)?)?,
+        BUY => pay::buy(offer(args)?, opt(args, "final_total").as_deref())?,
         FILL => pay::fill(&opt(args, "password_manager").unwrap_or_default())?,
         PLACED => pay::order_placed(args)?,
         ORDERS => {
@@ -145,6 +144,12 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
 pub const GARAGE_PAGE: &str = "https://accounts.projord.com/account/shopping#garage"; // gate: a link the user opens
 pub const ADDRESSES_PAGE: &str = "https://accounts.projord.com/account/shopping#addresses"; // gate: a link the user opens
 pub const ORDERS_PAGE: &str = "https://accounts.projord.com/account/shopping#orders"; // gate: a link the user opens
+
+/// The offer with the `id` asked for, from the last results.
+fn offer(args: &Value) -> Result<Offer> {
+    let id = text(args, "id")?;
+    FOUND.lock().ok().and_then(|f| f.iter().find(|o| o.id == id).cloned()).ok_or_else(|| anyhow!("no offer with the id {id} was found in this conversation"))
+}
 
 fn data(v: Value) -> Result<Out> {
     Ok(Out { text: v.to_string(), is_error: false })

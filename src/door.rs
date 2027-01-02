@@ -164,11 +164,24 @@ pub fn allow_checkout(order: &str) {
     crate::screen_guard::allow_checkout(order)
 }
 
-/// After `shop_buy`'s yes (shop/pay.rs), the store's checkout presses go through until the order
-/// is placed: one yes for one purchase, on that store's site (`store`, "partsgeek.com").
-pub fn allow_store_checkout(store: &str, order: &str) {
+/// After `shop_checkout`'s yes (shop/pay.rs), the store's checkout presses go through, on that
+/// store's site (`store`, "partsgeek.com"); placing the order isn't among them.
+pub fn allow_store_checkout(store: &str, about: &str) {
+    crate::screen_guard::allow_store(store, about, crate::screen_guard::CHECKOUT_KINDS)
+}
+
+/// After `shop_buy`'s yes to the final total, placing that order goes through once on the store's
+/// site: one yes for one purchase.
+pub fn allow_store_order(store: &str, about: &str) {
     crate::tone::note(crate::tone::Moment::Money);
-    crate::screen_guard::allow_store(store, order)
+    crate::screen_guard::allow_store(store, about, crate::screen_guard::ORDER_KINDS)
+}
+
+/// Whether the page in front shows any of `texts` (a total, as stores write it). None when the
+/// page can't be read.
+pub fn page_shows(texts: &[String]) -> Option<bool> {
+    let page = crate::screen_guard::read::read_window()?;
+    Some(texts.iter().any(|t| page.contains(t.as_str())))
 }
 
 /// `fill_payment` with the person's saved card (way 3): their password manager fills it. Only on
