@@ -116,7 +116,7 @@ pub fn proof(method: &str, url: &str, body: &[u8], token: &str) -> Option<String
 
 /// The path a proof names: the address on accounts.projord.com without its query. None elsewhere.
 fn path_of(url: &str) -> Option<&str> {
-    let path = url.strip_prefix(crate::account::ACCOUNTS_URL)?;
+    let path = url.strip_prefix(crate::account::ACCOUNTS_URL)?; // gate: compares an address
     let path = path.split(['?', '#']).next().unwrap_or("");
     path.starts_with('/').then_some(path)
 }
