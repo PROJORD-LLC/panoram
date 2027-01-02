@@ -72,6 +72,21 @@ jobs:
     env: { PANORAM_DISTRIBUTED: "1" }
     steps:
       - uses: actions/checkout@v5
+      # Projord's own trained models are kept in a private repo, not this one (assets/README.md).
+      # Official builds carry them: PANORAM_OFFICIAL makes the build fail if one is missing.
+      - uses: actions/checkout@v5
+        with:
+          repository: PROJORD-LLC/panoram-server
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
+          path: own-models
+          sparse-checkout: models
+          persist-credentials: false
+      - name: Projord's models
+        shell: bash
+        run: |
+          cp own-models/models/*.bin assets/
+          rm -rf own-models
+          echo "PANORAM_OFFICIAL=1" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # Library and project paths in error messages, shortened (and without this machine's user
@@ -165,6 +180,21 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+      # Projord's own trained models are kept in a private repo, not this one (assets/README.md).
+      # Official builds carry them: PANORAM_OFFICIAL makes the build fail if one is missing.
+      - uses: actions/checkout@v5
+        with:
+          repository: PROJORD-LLC/panoram-server
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
+          path: own-models
+          sparse-checkout: models
+          persist-credentials: false
+      - name: Projord's models
+        shell: bash
+        run: |
+          cp own-models/models/*.bin assets/
+          rm -rf own-models
+          echo "PANORAM_OFFICIAL=1" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
       - uses: Swatinem/rust-cache@v2
@@ -342,6 +372,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      # Projord's own trained models are kept in a private repo, not this one (assets/README.md).
+      # Official builds carry them: PANORAM_OFFICIAL makes the build fail if one is missing.
+      - uses: actions/checkout@v5
+        with:
+          repository: PROJORD-LLC/panoram-server
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
+          path: own-models
+          sparse-checkout: models
+          persist-credentials: false
+      - name: Projord's models
+        shell: bash
+        run: |
+          cp own-models/models/*.bin assets/
+          rm -rf own-models
+          echo "PANORAM_OFFICIAL=1" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # Library and project paths in error messages, shortened (and without this machine's user

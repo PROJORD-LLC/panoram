@@ -1108,6 +1108,9 @@ mod tests {
     /// bubble (tests/speaking/reference.bin: hiss, the speech, then thumps).
     #[test]
     fn thumps_open_nothing_and_speech_does() {
+        if crate::speaking::not_built_in() || crate::turn_end::not_built_in() {
+            return;
+        }
         let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
         let n = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
         let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
@@ -1144,6 +1147,9 @@ mod tests {
     /// No fixed silence decides either way (plan AC).
     #[test]
     fn the_wait_comes_from_the_chance_not_a_fixed_silence() {
+        if crate::speaking::not_built_in() || crate::turn_end::not_built_in() {
+            return;
+        }
         crate::turn_wait::reset_for_test();
         let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
         let n = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;

@@ -12,7 +12,7 @@
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
 
-static FILE: &[u8] = include_bytes!("../assets/speaking.bin");
+static FILE: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/speaking.bin"));
 
 /// Samples per answer, at 16 kHz.
 pub const CHUNK: usize = 512;
@@ -108,6 +108,12 @@ impl Weights {
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// In tests: whether this build doesn't carry the model (own_models.rs `not_built_in`).
+#[cfg(test)]
+pub fn not_built_in() -> bool {
+    crate::own_models::not_built_in(FILE, "speaking.bin")
 }
 
 fn weights() -> Option<&'static Weights> {
@@ -272,6 +278,9 @@ mod tests {
         let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
         let want: Vec<f32> = r[8 + n * 2..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
         assert_eq!(want.len(), m);
+        if crate::own_models::not_built_in(FILE, "speaking.bin") {
+            return;
+        }
         let mut d = Detector::new().expect("assets/speaking.bin didn't read");
         let mut worst = 0.0f32;
         for (i, chunk) in pcm.chunks_exact(CHUNK).enumerate() {
@@ -291,6 +300,9 @@ mod tests {
 
     #[test]
     fn answers_as_sound_comes_in_any_size() {
+        if not_built_in() {
+            return;
+        }
         let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
         let n = u32_at(&r, 0).unwrap() as usize;
         let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();

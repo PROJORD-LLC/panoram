@@ -19,3 +19,10 @@ supabase/.temp
 
 # Widget packs build here (packs/widgets)
 /packs/widgets/target
+
+# Projord's own trained models: kept in a private repo, copied here to build (assets/README.md)
+/assets/setup.bin
+/assets/local-router.bin
+/assets/understand.bin
+/assets/turn-end.bin
+/assets/speaking.bin

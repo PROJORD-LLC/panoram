@@ -187,13 +187,14 @@ pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
 
 /// Everything the full build carries: (what, sources, files), with each file's place under
 /// `models`.
-pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
+pub fn contents(models: &Path) -> Vec<(&'static str, Vec<String>, Vec<crate::fetch::File>)> {
     // (Pano's setup model is built into Panoram itself: setup_model.rs.)
+    let owned = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut all = vec![
-        ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
-        ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
+        ("the speech model", owned(&crate::whisper::SOURCES), crate::whisper::files(&models.join(crate::whisper::DIR))),
+        ("Pano's voice", owned(&crate::voices::SOURCES), crate::voices::files(&models.join(crate::voices::DIR))),
         // Hearing how a name is said (phones/), offline from the first start like the rest.
-        ("Pano's ear for names", crate::phones::SOURCES.to_vec(), crate::phones::files(&models.join(crate::phones::DIR))),
+        ("Pano's ear for names", owned(&crate::phones::SOURCES), crate::phones::files(&models.join(crate::phones::DIR))),
     ];
     // The router model that reads setup, once a version is released (router_model.rs).
     if crate::router_model::RELEASE.is_some() {
@@ -208,6 +209,13 @@ pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crat
 pub fn fetch_into(dir: &Path) -> Result<()> {
     let mut index = Index::default();
     for (what, sources, files) in contents(dir) {
+        // The full build carries files as they came: a file locked with this computer's key
+        // (own_models.rs) wouldn't open anywhere else.
+        let files: Vec<crate::fetch::File> = files.into_iter().map(|mut f| {
+            f.locked = false;
+            f
+        }).collect();
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
         crate::fetch::get(what, &sources, &files, &AtomicBool::new(false), &|p| {
             if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
                 eprintln!("{what}: {n}%");

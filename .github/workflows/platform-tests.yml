@@ -64,8 +64,23 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    env: { MODELS_KEY: "${{ secrets.PROJORD_MODELS_DEPLOY_KEY != '' }}" }
     steps:
       - uses: actions/checkout@v5
+      # Projord's own trained models (assets/README.md), so the tests that read them run too. Where
+      # the key isn't available (a fork), those tests say so and stop.
+      - uses: actions/checkout@v5
+        if: env.MODELS_KEY == 'true'
+        with:
+          repository: PROJORD-LLC/panoram-server
+          ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
+          path: own-models
+          sparse-checkout: models
+          persist-credentials: false
+      - name: Projord's models
+        shell: bash
+        run: |
+          if [ -d own-models ]; then cp own-models/models/*.bin assets/; rm -rf own-models; echo "PANORAM_MODELS_REQUIRED=1" >> "$GITHUB_ENV"; fi
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}" }
       - uses: Swatinem/rust-cache@v2

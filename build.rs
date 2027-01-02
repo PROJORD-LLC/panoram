@@ -9,6 +9,7 @@ fn main() {
     compress_notices();
     list_descriptions();
     minify_embedded();
+    own_models();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/panoram.ico")
@@ -23,6 +24,51 @@ fn main() {
         if std::env::var_os("CARGO_FEATURE_REFERENCE_RUNTIME").is_some() {
             fetch_onnxruntime();
         }
+    }
+}
+
+/// Projord's own trained models that Panoram carries (local-router.bin only in tests: Panoram
+/// downloads it as a signed model update, local_router.rs). They're kept in a private repo, not this
+/// public one (assets/README.md): each is copied from assets/ into OUT_DIR when it's there, and
+/// an empty file stands in when it isn't, which the code reads as "no model" and falls back.
+/// Official builds set PANORAM_OFFICIAL=1 (release.yml), which makes a missing one an error.
+const OWN_MODELS: [&str; 5] = ["setup.bin", "local-router.bin", "understand.bin", "turn-end.bin", "speaking.bin"];
+
+fn own_models() {
+    println!("cargo:rerun-if-env-changed=PANORAM_OFFICIAL");
+    let official = std::env::var("PANORAM_OFFICIAL").is_ok_and(|v| v == "1");
+    // A folder of this checkout's own: checkouts sharing a target folder share OUT_DIR too, and
+    // one without the models must not empty another's (the code reads PANORAM_OWN_MODELS).
+    let root = manifest_dir();
+    let mut tag = 0u64;
+    for b in root.to_string_lossy().bytes() {
+        tag = tag.wrapping_mul(1_099_511_628_211) ^ b as u64;
+    }
+    let out = out_dir().join(format!("own-models-{tag:016x}"));
+    std::fs::create_dir_all(&out).expect("making the models folder in OUT_DIR");
+    println!("cargo:rustc-env=PANORAM_OWN_MODELS={}", out.display());
+    let mut missing = vec![];
+    for name in OWN_MODELS {
+        let from = root.join("assets").join(name);
+        let bytes = std::fs::read(&from).unwrap_or_default();
+        if bytes.is_empty() {
+            missing.push(name);
+        } else {
+            println!("cargo:rerun-if-changed=assets/{name}");
+        }
+        if std::fs::read(out.join(name)).ok().as_deref() != Some(&bytes[..]) {
+            std::fs::write(out.join(name), &bytes).expect("writing a model to OUT_DIR");
+        }
+    }
+    if !missing.is_empty() {
+        // A missing file can't be watched (cargo would rerun this script on every build): the
+        // folder is, so copying one in rebuilds.
+        println!("cargo:rerun-if-changed=assets");
+        let list = missing.join(", ");
+        if official {
+            panic!("an official build needs Projord's models in assets/: {list} missing (release.yml copies them from the private repo)");
+        }
+        println!("cargo:warning=built without Projord's models {list}: the features that use them fall back (assets/README.md)");
     }
 }
 

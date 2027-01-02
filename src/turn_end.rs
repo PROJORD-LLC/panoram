@@ -20,7 +20,7 @@ use crate::neural::speech::{sinusoids, Tensors};
 use rayon::prelude::*;
 use std::sync::{Mutex, OnceLock};
 
-static FILE: &[u8] = include_bytes!("../assets/turn-end.bin");
+static FILE: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/turn-end.bin"));
 
 /// The rate it hears at.
 const RATE: usize = 16_000;
@@ -63,6 +63,12 @@ fn way() -> Way {
         Ok("cpu") => Way::Cpu,
         _ => Way::Card,
     })
+}
+
+/// In tests: whether this build doesn't carry the model (own_models.rs `not_built_in`).
+#[cfg(test)]
+pub fn not_built_in() -> bool {
+    crate::own_models::not_built_in(FILE, "turn-end.bin")
 }
 
 fn model() -> Option<&'static Model> {
@@ -719,6 +725,9 @@ mod tests {
     #[test]
     fn hears_as_the_original_does() {
         let (clips, mel) = reference();
+        if crate::own_models::not_built_in(FILE, "turn-end.bin") {
+            return;
+        }
         let m = model().expect("assets/turn-end.bin didn't read");
         // From scratch, then again from the frames kept, then growing by 30 ms of quiet at a time.
         let mut pcm = clips[0].pcm.clone();
@@ -761,6 +770,9 @@ mod tests {
 
     #[test]
     fn matches_the_original() {
+        if not_built_in() {
+            return;
+        }
         let (clips, _) = reference();
         let m = model().unwrap();
         for way in ways() {
@@ -779,6 +791,9 @@ mod tests {
     /// The card gives the processor's chance, when this computer has a card that opens.
     #[test]
     fn card_matches_the_processor() {
+        if not_built_in() {
+            return;
+        }
         let (clips, _) = reference();
         let m = model().unwrap();
         for way in ways().into_iter().filter(|&w| w == Way::Card) {
@@ -796,6 +811,9 @@ mod tests {
     /// that made them: "finished" or "unfinished").
     #[test]
     fn tells_finished_from_unfinished() {
+        if not_built_in() {
+            return;
+        }
         let (clips, _) = reference();
         let th = crate::ears::FINISHED_FROM;
         let (mut finished, mut unfinished) = (0, 0);
@@ -814,6 +832,9 @@ mod tests {
 
     #[test]
     fn never_fails_on_odd_sound() {
+        if not_built_in() {
+            return;
+        }
         for s in [vec![], vec![0.0; 10], vec![0.0; SAMPLES * 2], vec![f32::NAN; 3200], vec![1.0; 16_000], vec![f32::INFINITY; 100]] {
             let p = finished_chance(&s).expect("the model didn't run");
             assert!((0.0..=1.0).contains(&p), "{p}");

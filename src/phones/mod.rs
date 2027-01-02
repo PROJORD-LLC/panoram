@@ -67,7 +67,8 @@ pub struct Recognizer {
 
 impl Recognizer {
     pub fn load(path: &Path) -> Result<Recognizer> {
-        let bytes = std::fs::read(path).map_err(|e| anyhow!("couldn't read {}: {e}", path.display()))?;
+        // A newer version from Projord is locked on disk (own_models.rs); the shipped one is plain.
+        let bytes = crate::own_models::read(path).map_err(|e| anyhow!("couldn't read {}: {e}", path.display()))?;
         Ok(Recognizer { net: run::Net::load(&bytes)?, banks: mel_banks(), fft: crate::voiceprint::Fft::new(FFT) })
     }
 
