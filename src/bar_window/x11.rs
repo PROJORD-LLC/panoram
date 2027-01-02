@@ -38,6 +38,8 @@ pub struct Window {
     max_request: usize,
     /// "Reduce motion", as last looked up.
     reduce: Option<(bool, Instant)>,
+    /// It's the bar, whose place Panoram's screen pictures cover (false for the pointer).
+    pub(super) bar: bool,
 }
 
 fn intern(conn: &RustConnection, name: &str) -> Res<u32> {
@@ -128,6 +130,7 @@ impl Window {
             front: false,
             max_request,
             reduce: None,
+            bar: true,
         })
     }
 
@@ -264,7 +267,9 @@ impl Window {
             self.conn.map_window(self.win)?;
             self.mapped = true;
         }
-        super::set_shown(Some((x, y, w as i32, h as i32)));
+        if self.bar {
+            super::set_shown(Some((x, y, w as i32, h as i32)));
+        }
         // In strips small enough for one request each.
         let row = w * 4;
         let rows = ((self.max_request.saturating_sub(64)) / row.max(1)).max(1);
@@ -290,7 +295,9 @@ impl Window {
     }
 
     pub fn hide(&mut self) {
-        super::set_shown(None);
+        if self.bar {
+            super::set_shown(None);
+        }
         if self.mapped {
             let _ = self.conn.unmap_window(self.win);
             let _ = self.conn.flush();
@@ -343,7 +350,9 @@ impl Window {
     }
 
     pub fn close(self) {
-        super::set_shown(None);
+        if self.bar {
+            super::set_shown(None);
+        }
         let _ = self.conn.destroy_window(self.win);
         let _ = self.conn.flush();
     }

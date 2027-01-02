@@ -65,6 +65,8 @@ pub struct Window {
     placed: (i32, i32, usize, usize),
     taking: bool,
     reduce: Option<(bool, Instant)>,
+    /// It's the bar, whose place Panoram's screen pictures cover (false for the pointer).
+    pub(super) bar: bool,
 }
 
 impl Window {
@@ -95,7 +97,7 @@ impl Window {
         queue.roundtrip(&mut state)?;
         queue.roundtrip(&mut state)?;
         let scale = state.output().map_or(1, |o| o.scale_factor.max(1));
-        Ok(Window { _conn: conn, queue, qh, state, scale, placed: (0, 0, 0, 0), taking: false, reduce: None })
+        Ok(Window { _conn: conn, queue, qh, state, scale, placed: (0, 0, 0, 0), taking: false, reduce: None, bar: true })
     }
 
     /// Reads and handles whatever the compositor sent, without waiting.
@@ -219,11 +221,15 @@ impl Window {
             layer.commit();
         }
         let _ = self.queue.flush();
-        super::set_shown(Some((x, y, w as i32, h as i32)));
+        if self.bar {
+            super::set_shown(Some((x, y, w as i32, h as i32)));
+        }
     }
 
     pub fn hide(&mut self) {
-        super::set_shown(None);
+        if self.bar {
+            super::set_shown(None);
+        }
         if self.state.layer.take().is_some() {
             self.state.at = None;
             let _ = self.queue.flush();
