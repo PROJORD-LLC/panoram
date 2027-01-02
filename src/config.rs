@@ -102,7 +102,7 @@ pub(crate) use legal_page;
 /// [`TERMS_VERSION`] as a literal, which scripts/check-legal-pages.mjs reads.
 macro_rules! terms_version {
     () => {
-        9
+        10
     };
 }
 
