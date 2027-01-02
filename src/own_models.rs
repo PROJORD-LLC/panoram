@@ -20,7 +20,7 @@
 //!
 //! The models Panoram carries inside the app (setup, understanding, turn end, speaking) are built
 //! in from a private repo (build.rs `own_models`), not downloaded. The router on the computer
-//! (local_router.rs) is only downloaded, as a signed model update; its file is built in for tests.
+//! (local_router.rs) is downloaded as a signed model update, with a built-in copy used until one is there.
 
 use anyhow::{anyhow, Result};
 use base64::Engine as _;

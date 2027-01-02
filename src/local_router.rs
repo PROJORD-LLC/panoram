@@ -9,9 +9,9 @@
 //! `local-router.bin` is made by projord-ai `training/local_router/train.py` from the router model's
 //! checked lines (the open model's, never an AI company's): a bag of hashed features, one hidden
 //! layer and three outputs, at half precision, with its bars. Its features must match train.py's
-//! exactly. Panoram doesn't carry it: it downloads it as one of Projord's signed model updates
-//! (updates.rs [`crate::updates::LOCAL_ROUTER`]), through the account's signed link, and until a
-//! version is there every utterance goes to the router as it did before this model.
+//! exactly. Panoram downloads it as one of Projord's signed model updates (updates.rs
+//! [`crate::updates::LOCAL_ROUTER`]), through the account's signed link, and uses the copy built in
+//! from the private repo until one is there. With neither, every utterance goes to the router.
 //!
 //! Its answer is stepped (plan Z): a chance, made honest on kept-back lines (a temperature), that
 //! the utterance is a command and that it's for Pano at all, and a bar for each step. Acting needs
@@ -27,9 +27,10 @@
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
 
-/// Tests read the version kept in the private repo (build.rs `own_models`); Panoram itself doesn't
-/// build it in ([`from_update`]).
-#[cfg(test)]
+/// The version built in from the private repo (build.rs `own_models`; empty in a build without
+/// the models). Panoram uses a downloaded version first ([`from_update`]) and this one until a
+/// signed version has been published (add-then-remove: the built-in copy goes once the download
+/// path is confirmed working).
 static FILE: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/local-router.bin"));
 
 const INTENTS: usize = 6;
@@ -195,7 +196,7 @@ fn model() -> Option<&'static Model> {
     #[cfg(test)]
     return M.get_or_init(|| Model::read(FILE)).as_ref();
     #[cfg(not(test))]
-    M.get_or_init(from_update).as_ref()
+    M.get_or_init(|| from_update().or_else(|| Model::read(FILE))).as_ref()
 }
 
 /// The version downloaded from Projord's signed model updates (updates.rs), taken at the first
