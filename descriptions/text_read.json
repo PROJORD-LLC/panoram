@@ -1,0 +1,40 @@
+{
+  "tool": "text_read",
+  "description": "This tool allows the user to locate, call, or message people by first checking permissions, asking for confirmation, and then executing the contact action.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::texts_in::TOOL =>"
+    },
+    {
+      "file": "src/people/mod.rs",
+      "start": "fn run("
+    },
+    {
+      "file": "src/texts_in.rs",
+      "start": "fn run("
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn place_call("
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn send_text("
+    }
+  ],
+  "code_sha256": "705804178a26df82d419cc8754533962de62d819e6d87c75942ded5e5ae8fb40",
+  "behaviour_sha256": "403bf98781e8c96c62c1c48cc775e1ce4eba45bee23a73d5c1a3d78d3d319475",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2027-01-02",
+  "fact": "This tool reads user input to search for people, place phone calls, or send text messages by validating permissions and executing the corresponding communication action.",
+  "fact_code_sha256": "705804178a26df82d419cc8754533962de62d819e6d87c75942ded5e5ae8fb40",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+}

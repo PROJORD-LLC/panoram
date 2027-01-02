@@ -1,0 +1,40 @@
+{
+  "tool": "person_find",
+  "description": "This code performs communication tasks like searching for people, finding their recent messages, or placing calls and sending texts after checking permissions and confirming with the user.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::people::TOOL =>"
+    },
+    {
+      "file": "src/people/mod.rs",
+      "start": "fn run("
+    },
+    {
+      "file": "src/texts_in.rs",
+      "start": "fn run("
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn place_call("
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn send_text("
+    }
+  ],
+  "code_sha256": "3989b1ae2ccc4a6ee60e7085640b895a2ae60121d6b52264a885a34f93c5e1cf",
+  "behaviour_sha256": "403bf98781e8c96c62c1c48cc775e1ce4eba45bee23a73d5c1a3d78d3d319475",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2027-01-02",
+  "fact": "This tool manages communication by validating inputs, locating contacts, and executing actions such as placing calls or sending text messages based on user commands.",
+  "fact_code_sha256": "3989b1ae2ccc4a6ee60e7085640b895a2ae60121d6b52264a885a34f93c5e1cf",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+}

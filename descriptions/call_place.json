@@ -1,0 +1,32 @@
+{
+  "tool": "call_place",
+  "description": "This function calls or texts a specific person after verifying permissions and seeking user confirmation before executing the communication.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::calling::CALL_TOOL =>"
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn place_call("
+    },
+    {
+      "file": "src/calling.rs",
+      "start": "fn send_text("
+    }
+  ],
+  "code_sha256": "7013acc3649aa2258886e09559250bb1fec348dcf0cae45115d6a96cc055ef3b",
+  "behaviour_sha256": "f85aff63d1983bce25c0101c921a8f980290138186c0de70f1c70d7a8fe6cff8",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2027-01-02",
+  "fact": "This tool initiates a phone call or sends a text message to a specific contact after verifying permissions and confirming the user's intent.",
+  "fact_code_sha256": "7013acc3649aa2258886e09559250bb1fec348dcf0cae45115d6a96cc055ef3b",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+}

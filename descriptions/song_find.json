@@ -1,0 +1,28 @@
+{
+  "tool": "song_find",
+  "description": "This tool captures audio from a microphone or computer, sends it to an active recognition service, and returns the identified song title or a message if nothing is detected.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::song_find::TOOL =>"
+    },
+    {
+      "file": "src/song_find/mod.rs",
+      "start": "fn call("
+    }
+  ],
+  "code_sha256": "b3e3da78a63f7dc4c74b6b007785e3789e6425ef168f1c1963b62187889915c2",
+  "behaviour_sha256": "e9eb96dad9dbc29a078fe5edfb4c9a9bee777c7c6d5ce4cc86ae0651b5de7907",
+  "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2027-01-02",
+  "fact": "This tool attempts to identify a currently playing song by recording audio from the computer or microphone and searching for matches using an enabled recognition service.",
+  "fact_code_sha256": "b3e3da78a63f7dc4c74b6b007785e3789e6425ef168f1c1963b62187889915c2",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
+}
