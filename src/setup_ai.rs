@@ -727,10 +727,10 @@ mod tests {
             return "skip_name".into();
         }
         match router {
-            None => with_model(candidate(), step, text).0,
+            None => with_model(candidate().expect("this build carries no setup model"), step, text).0,
             Some(r) => match decide_router(r, step, text) {
                 Some(m) => label(&m.tool),
-                None => with_model(candidate(), step, text).0,
+                None => with_model(candidate().expect("this build carries no setup model"), step, text).0,
             },
         }
     }
