@@ -122,10 +122,20 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
 /// [`post_json`]'s tries.
 fn send_tries(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &Value, relay: bool, deadline: Option<Duration>, local: Option<&str>) -> Result<Value> {
     let mut delay = Duration::from_millis(800);
+    // The exact bytes sent, which a Projord session key's proof covers (session_key.rs).
+    let bytes = serde_json::to_vec(body)?;
+    let typed = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
     for attempt in 0..4 {
         let mut req = agent.post(url);
         for (k, v) in headers {
             req = req.header(*k, *v);
+        }
+        if !typed {
+            req = req.header("content-type", "application/json");
+        }
+        // A new proof each try: each carries its own time and nonce.
+        if let Some(p) = crate::session_key::proof_for("POST", url, headers, &bytes) {
+            req = req.header(crate::session_key::HEADER, p);
         }
         if let Some(v) = local {
             req = req.header(crate::projord::LocalCounts::HEADER, v);
@@ -133,7 +143,7 @@ fn send_tries(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &V
         if let Some(d) = deadline {
             req = req.config().timeout_recv_response(Some(d)).build();
         }
-        let result = req.send_json(body);
+        let result = req.send(&bytes[..]);
         let mut resp = match result {
             Ok(r) => r,
             Err(e) if deadline.is_some() && matches!(e, ureq::Error::Timeout(_)) => {
@@ -214,6 +224,13 @@ pub fn set_task_check_server(base_url: &str, key: &str) {
     if let Ok(mut s) = TASK_CHECK_SERVER.lock() {
         *s = Some((base_url.trim_end_matches('/').to_string(), key.to_string()));
     }
+}
+
+/// Whether a request with these settings goes to Projord's relay (where [`endpoint`] sends it),
+/// which leaves sampling to Projord's server: the task check's fixed temperature goes only to its
+/// own server or the person's own AI.
+pub fn goes_to_relay(s: &RunSettings) -> bool {
+    s.own.is_none() && (s.projord || TASK_CHECK_SERVER.lock().ok().is_none_or(|t| t.is_none()))
 }
 
 /// Where a request goes, and its headers: the person's own AI (own_ai.rs), Projord's relay with

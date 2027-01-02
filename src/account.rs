@@ -219,14 +219,26 @@ impl Call<'_> {
             let Some(token) = access_token()? else { return Ok(None) };
             let auth = format!("Bearer {token}");
             let agent = crate::llm::agent();
+            // The exact bytes sent, which the session key's proof covers (session_key.rs).
+            let bytes = match (self.method, self.body) {
+                (Method::Post | Method::Put, Some(b)) => serde_json::to_vec(b)?,
+                _ => Vec::new(),
+            };
+            let method = match self.method {
+                Method::Get => "GET",
+                Method::Post => "POST",
+                Method::Put => "PUT",
+                Method::Delete => "DELETE",
+            };
+            let proof = crate::session_key::proof(method, &url, &bytes, &token).unwrap_or_default();
             let sent = match self.method {
-                Method::Get => crate::llm::timed(agent.get(&url), self.timeout).header("authorization", &auth).call(),
-                Method::Delete => crate::llm::timed(agent.delete(&url), self.timeout).header("authorization", &auth).call(),
+                Method::Get => crate::llm::timed(agent.get(&url), self.timeout).header("authorization", &auth).header(crate::session_key::HEADER, &proof).call(),
+                Method::Delete => crate::llm::timed(agent.delete(&url), self.timeout).header("authorization", &auth).header(crate::session_key::HEADER, &proof).call(),
                 Method::Post | Method::Put => {
                     let req = if self.method == Method::Post { agent.post(&url) } else { agent.put(&url) };
-                    let req = crate::llm::timed(req, self.timeout).header("authorization", &auth);
+                    let req = crate::llm::timed(req, self.timeout).header("authorization", &auth).header(crate::session_key::HEADER, &proof);
                     match self.body {
-                        Some(b) => req.send_json(b),
+                        Some(_) => req.header("content-type", "application/json").send(&bytes[..]),
                         None => req.send_empty(),
                     }
                 }
@@ -262,7 +274,13 @@ impl Call<'_> {
     }
 }
 
-fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+fn post(path: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+    post_as(path, body, None)
+}
+
+/// [`post`], with the session key's proof over `proven` (the refresh token) when the session is
+/// bound to this run's key (session_key.rs).
+fn post_as(path: &str, mut body: serde_json::Value, proven: Option<&str>) -> Result<(u16, serde_json::Value)> {
     #[cfg(test)]
     if let Some(answer) = fake::answer(path, &body) {
         return answer;
@@ -270,10 +288,29 @@ fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Val
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
     body["product"] = PRODUCT.into();
+    let bytes = serde_json::to_vec(&body)?;
+    let proof = proven.and_then(|t| crate::session_key::proof("POST", &url, &bytes, t)).unwrap_or_default();
     let res = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT)
-        .send_json(&body)
+        .header("content-type", "application/json")
+        .header(crate::session_key::HEADER, &proof)
+        .send(&bytes[..])
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e}). Check your connection and try again."))?;
     read(res)
+}
+
+/// [`post`] signed with this computer's key ([`signed`]), which binds the session to this run's
+/// session key. A service that refuses the key's signature over it (from before session keys) is
+/// asked again without one, and not offered one again this run.
+fn post_signed(path: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+    let sent = signed(body.clone())?;
+    let offered = sent.get("session_key").is_some();
+    match post(path, sent) {
+        Err(e) if offered && e.downcast_ref::<ApiError>().is_some_and(|a| matches!(a.code.as_str(), "bad_signature" | "session_key_invalid")) => {
+            crate::session_key::decline();
+            post(path, signed(body)?)
+        }
+        r => r,
+    }
 }
 
 fn load() -> Option<Stored> {
@@ -287,6 +324,7 @@ fn store(s: &Stored) -> Result<()> {
 
 fn forget() {
     let _ = crate::vault::delete(ENTRY);
+    crate::session_key::unbind();
     set_signed_in(false);
 }
 
@@ -301,6 +339,7 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
         return Err(anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."));
     }
     let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| crate::now::secs() + session["expires_in"].as_i64().unwrap_or(0));
+    crate::session_key::note_session(session);
     let last = load().map(|s| s.user.id);
     store(&Stored { refresh_token, user: user.clone() })?;
     crate::one_account::signed_in_as(&user.id, last.as_deref());
@@ -567,7 +606,7 @@ fn platform() -> &'static str {
 /// the account this computer made joins the other: its plan, credits and records move there.
 pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
     let answer = if d.link {
-        signed(serde_json::json!({ "link_id": d.device_code })).and_then(|body| post("/api/computer/link/finish", body))
+        post_signed("/api/computer/link/finish", serde_json::json!({ "link_id": d.device_code }))
     } else {
         post("/api/device/token", serde_json::json!({ "device_code": d.device_code }))
     };
@@ -629,7 +668,7 @@ fn session_token() -> Result<Option<String>> {
         *access = None;
         return Ok(None);
     };
-    match post("/api/refresh", serde_json::json!({ "refresh_token": stored.refresh_token })) {
+    match refresh(&stored.refresh_token) {
         Ok((_, body)) => {
             keep(&body, &mut access)?;
             Ok(access.as_ref().map(|a| a.token.clone()))
@@ -641,6 +680,40 @@ fn session_token() -> Result<Option<String>> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// `POST /api/refresh`. Bound to this run's session key: with its proof. Not bound yet (Panoram
+/// just started, or the service binds keys only now): this computer's key binds the session to
+/// this run's key as it refreshes, once a run. Projord refusing that (a service from before session
+/// keys, or the key isn't on this account) leaves the session as it is.
+fn refresh(refresh_token: &str) -> Result<(u16, serde_json::Value)> {
+    let body = serde_json::json!({ "refresh_token": refresh_token });
+    let needs_key = |e: &anyhow::Error| e.downcast_ref::<ApiError>().is_some_and(|a| a.code == "session_key_needed");
+    if crate::session_key::bound() {
+        match post_as("/api/refresh", body.clone(), Some(refresh_token)) {
+            // Bound to another key meanwhile: bound again below.
+            Err(e) if needs_key(&e) => crate::session_key::unbind(),
+            r => return r,
+        }
+    }
+    if crate::session_key::to_offer().is_some() && key_exists() {
+        match post_signed("/api/refresh", body.clone()) {
+            Err(e) if needs_key(&e) => crate::session_key::decline(),
+            // Signing failed here (the key store), or the service didn't answer: as before.
+            Err(e) if e.downcast_ref::<ApiError>().is_none() && !offline(&e) => {
+                crate::logs::append("account", &format!("couldn't bind the session to this computer: {e}"));
+            }
+            Ok((status, b)) => {
+                // Refreshed but not bound (a service from before session keys): not asked again this run.
+                if b["session_key_bound"].as_bool() != Some(true) {
+                    crate::session_key::decline();
+                }
+                return Ok((status, b));
+            }
+            r => return r,
+        }
+    }
+    post("/api/refresh", body)
 }
 
 // --- The computer's own account ---------------------------------------------------------------------
@@ -684,16 +757,26 @@ fn may_try_computer() -> bool {
 fn signed(mut body: serde_json::Value) -> Result<serde_json::Value> {
     let (_, c) = post("/api/computer/challenge", serde_json::json!({}))?;
     let challenge = c["challenge"].as_str().filter(|c| !c.is_empty()).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))?;
+    // This run's session key goes with the challenge, so the session is bound to it (session_key.rs).
+    let session_key = crate::session_key::to_offer();
+    let text = match &session_key {
+        Some(k) => crate::session_key::bound_challenge(challenge, k),
+        None => challenge.to_string(),
+    };
+    if let Some(k) = session_key {
+        body["session_key"] = k.into();
+    }
     // Tests don't touch this computer's real key (the TPM on Windows).
     #[cfg(test)]
     if fake::on() {
+        let _ = &text;
         body["public_key"] = "test-key".into();
         body["signature"] = format!("signed:{challenge}").into();
         body["challenge"] = challenge.into();
         return Ok(body);
     }
     body["public_key"] = crate::computer_key::public_key()?.into();
-    body["signature"] = crate::computer_key::sign(challenge)?.into();
+    body["signature"] = crate::computer_key::sign(&text)?.into();
     body["challenge"] = challenge.into();
     Ok(body)
 }
@@ -782,7 +865,7 @@ fn computer_account_now() -> Ready {
     if key_exists() {
         let mut body = serde_json::json!({});
         agreement_ids(&mut body);
-        match signed(body).and_then(|b| post("/api/computer/signin", b)) {
+        match post_signed("/api/computer/signin", body) {
             Ok((_, body)) => {
                 if let Err(e) = keep(&body, &mut lock()) {
                     return Ready::Failed(e);
@@ -806,7 +889,7 @@ fn computer_account_now() -> Ready {
     crate::one_account::claim_download();
     let mut body = serde_json::json!({ "platform": platform(), "terms_version": crate::config::TERMS_VERSION });
     agreement_ids(&mut body);
-    match signed(body).and_then(|b| post("/api/computer/account", b)) {
+    match post_signed("/api/computer/account", body) {
         Ok((_, body)) => match keep(&body, &mut lock()) {
             Ok(user) if body["joined"].as_bool() == Some(true) => Ready::Yours(user),
             Ok(_) => Ready::Made,
@@ -827,7 +910,7 @@ pub fn note_agreements() {
     }
     let mut body = serde_json::json!({});
     agreement_ids(&mut body);
-    match signed(body).and_then(|b| post("/api/computer/signin", b)) {
+    match post_signed("/api/computer/signin", body) {
         Ok((_, b)) if b["user"]["id"].as_str() == Some(before.user.id.as_str()) => {
             let _ = keep(&b, &mut lock());
         }
@@ -840,7 +923,7 @@ pub fn note_agreements() {
 /// /api/computer/claim`, signed with this computer's key. Signed in there, or None when there's no
 /// account here yet and that one is held for the account step.
 pub(crate) fn claim(code: &str) -> Result<Option<User>> {
-    let (_, body) = signed(serde_json::json!({ "code": code, "platform": platform() })).and_then(|b| post("/api/computer/claim", b))?;
+    let (_, body) = post_signed("/api/computer/claim", serde_json::json!({ "code": code, "platform": platform() }))?;
     if body["held"].as_bool() == Some(true) {
         return Ok(None);
     }
@@ -930,7 +1013,7 @@ pub fn approve_computer(w: &Waiting) -> Result<()> {
 /// /api/computer/link/start`, signed with this computer's key. The person approves it at the page
 /// it names (accounts.projord.com/device); [`device_poll`] then finishes it.
 pub fn link_start() -> Result<DeviceSignIn> {
-    let (_, v) = post("/api/computer/link/start", signed(serde_json::json!({ "platform": platform() }))?)?;
+    let (_, v) = post_signed("/api/computer/link/start", serde_json::json!({ "platform": platform() }))?;
     parse_link_start(&v).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))
 }
 
@@ -1083,7 +1166,7 @@ pub const PASSKEYS_PAGE: &str = "https://accounts.projord.com/account/passkeys";
 /// will be deleted ("January 24, 2027"), or None when the service didn't say.
 pub fn delete_computer_account() -> Result<Option<String>> {
     let mut access = lock();
-    let (_, body) = post("/api/computer/delete", signed(serde_json::json!({}))?)?;
+    let (_, body) = post_signed("/api/computer/delete", serde_json::json!({}))?;
     if body["ok"].as_bool() != Some(true) {
         return Err(anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."));
     }
@@ -1101,7 +1184,7 @@ pub fn delete_computer_account() -> Result<Option<String>> {
 /// account can be made.
 pub fn keep_computer_account() -> Result<User> {
     let mut access = lock();
-    match signed(serde_json::json!({})).and_then(|b| post("/api/computer/keep", b)) {
+    match post_signed("/api/computer/keep", serde_json::json!({})) {
         Ok((_, body)) => {
             let user = keep(&body, &mut access)?;
             set_deleting(None);

@@ -380,7 +380,15 @@ fn stream_into(url: &str, headers: &[(String, String)], body: Value, tx: &Sender
         req = req.header(k.as_str(), v.as_str());
     }
     let body = crate::projord::with_conversation(url, &body).unwrap_or(body);
-    let mut resp = req.send_json(&body).map_err(|e| {
+    // The exact bytes sent, which a Projord session key's proof covers (session_key.rs).
+    let bytes = serde_json::to_vec(&body)?;
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+        req = req.header("content-type", "application/json");
+    }
+    if let Some(p) = crate::session_key::proof_for("POST", url, headers, &bytes) {
+        req = req.header(crate::session_key::HEADER, p);
+    }
+    let mut resp = req.send(&bytes[..]).map_err(|e| {
         crate::orb::online(false);
         anyhow!("network error: {e}")
     })?;

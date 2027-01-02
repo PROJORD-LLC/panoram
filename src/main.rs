@@ -6,6 +6,7 @@ mod about;
 mod packs;
 mod net;
 mod computer_key;
+mod session_key;
 mod answering;
 mod actor;
 #[cfg(test)]

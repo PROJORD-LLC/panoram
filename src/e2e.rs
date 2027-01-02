@@ -229,9 +229,12 @@ fn api(method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serd
     crate::gate::check(&url)?;
     let agent: ureq::Agent = crate::net::builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(8))).build().into();
     let auth = format!("Bearer {token}");
+    // The exact bytes sent, which a Projord session key's proof covers (session_key.rs).
+    let bytes = body.as_ref().map(serde_json::to_vec).transpose()?.unwrap_or_default();
+    let proof = crate::session_key::proof(if body.is_some() { "POST" } else { "GET" }, &url, &bytes, &token).unwrap_or_default();
     let mut res = match body {
-        Some(b) => agent.post(&url).header("authorization", &auth).send_json(&b),
-        None => agent.get(&url).header("authorization", &auth).call(),
+        Some(_) => agent.post(&url).header("authorization", &auth).header(crate::session_key::HEADER, &proof).header("content-type", "application/json").send(&bytes[..]),
+        None => agent.get(&url).header("authorization", &auth).header(crate::session_key::HEADER, &proof).call(),
     }
     .map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
     let status = res.status().as_u16();

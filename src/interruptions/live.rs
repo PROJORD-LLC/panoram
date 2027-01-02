@@ -41,7 +41,15 @@ fn agent() -> ureq::Agent {
 fn post(path: &str, body: Value) -> Result<Value> {
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
-    let mut res = agent().post(&url).header("authorization", format!("Bearer {}", token()?)).send_json(body)?;
+    let token = token()?;
+    let bytes = serde_json::to_vec(&body)?;
+    let proof = crate::session_key::proof("POST", &url, &bytes, &token).unwrap_or_default();
+    let mut res = agent()
+        .post(&url)
+        .header("authorization", format!("Bearer {token}"))
+        .header(crate::session_key::HEADER, &proof)
+        .header("content-type", "application/json")
+        .send(&bytes[..])?;
     let status = res.status().as_u16();
     let v: Value = res.body_mut().read_json().unwrap_or(Value::Null);
     if status >= 400 {
@@ -134,7 +142,9 @@ fn clear_pending(item: &str) {
 fn get_json(path: &str) -> Result<Value> {
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
-    let mut res = agent().get(&url).header("authorization", format!("Bearer {}", token()?)).call()?;
+    let token = token()?;
+    let proof = crate::session_key::proof("GET", &url, b"", &token).unwrap_or_default();
+    let mut res = agent().get(&url).header("authorization", format!("Bearer {token}")).header(crate::session_key::HEADER, &proof).call()?;
     if res.status().as_u16() != 200 {
         bail!("Projord answered {}", res.status().as_u16());
     }
@@ -390,7 +400,12 @@ fn connect_once(seen: &mut Seen) -> Result<()> {
     crate::gate::check(&format!("{ACCOUNTS_URL}/api/interrupts/connect"))?;
     let url = format!("{}/api/interrupts/connect", ACCOUNTS_URL.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1));
     let mut req = url.as_str().into_client_request()?;
-    req.headers_mut().insert("authorization", format!("Bearer {}", token()?).parse()?);
+    let token = token()?;
+    req.headers_mut().insert("authorization", format!("Bearer {token}").parse()?);
+    // The proof names the https address the service sees for the upgrade.
+    if let Some(p) = crate::session_key::proof("GET", &format!("{ACCOUNTS_URL}/api/interrupts/connect"), b"", &token) {
+        req.headers_mut().insert(crate::session_key::HEADER, p.parse()?);
+    }
     let host = req.uri().host().unwrap_or("").to_string();
     let secure = url.starts_with("wss://");
     let port = req.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });

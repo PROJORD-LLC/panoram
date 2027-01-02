@@ -622,7 +622,8 @@ fn image_part(b64: &str) -> Value {
 pub(crate) static SAVE_REQUESTS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// Set by the task set only (`--temperature`): the same sampling for every run, so two runs
-/// that differ in one change can be compared step by step. The app never sets it.
+/// that differ in one change can be compared step by step. The app never sets it. Sent only to
+/// the task check's own server or the person's own AI: Projord's relay drops it.
 pub(crate) static TEMPERATURE: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
 
 fn save_request(body: &Value) {
@@ -722,7 +723,8 @@ impl Chat {
             "tools": offered_tools(crate::updates::game_can_play()),
         });
         llm::projord_hint(&mut body);
-        if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
+        // Projord's relay drops sampling fields (its server chooses them); only other servers get it.
+        if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t).filter(|_| !llm::goes_to_relay(&self.s)) {
             body["temperature"] = json!(t);
         }
         // Under the relay's size limit: the oldest screenshots go first, and stay gone.

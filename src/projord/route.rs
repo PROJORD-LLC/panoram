@@ -166,8 +166,13 @@ pub fn warm_if_cold(why: &'static str) {
         if let Ok(mut w) = WARMING.lock() {
             *w = Some(now);
         }
-        let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(10)).header("authorization", &format!("Bearer {token}"));
-        match req.send_json(serde_json::json!({ "effort": "quick", "conversation": conversation() })) {
+        let body = serde_json::json!({ "effort": "quick", "conversation": conversation() }).to_string();
+        let proof = crate::session_key::proof("POST", &url, body.as_bytes(), &token).unwrap_or_default();
+        let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(10))
+            .header("authorization", &format!("Bearer {token}"))
+            .header(crate::session_key::HEADER, &proof)
+            .header("content-type", "application/json");
+        match req.send(body.as_bytes()) {
             Ok(r) => crate::logs::append("trace", &format!("woke Projord's AI ahead ({why}): HTTP {}", r.status().as_u16())),
             Err(e) => crate::logs::append("trace", &format!("couldn't wake Projord's AI ahead ({why}): {e}")),
         }
@@ -231,8 +236,13 @@ pub fn end_conversation(why: &'static str) -> Option<std::sync::mpsc::Receiver<(
         let url = format!("{ACCOUNTS_URL}/api/ai/projord/close");
         if crate::gate::check(&url).is_ok() {
             if let Ok(Some(token)) = crate::account::access_token() {
-                let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(5)).header("authorization", &format!("Bearer {token}"));
-                match req.send_json(serde_json::json!({ "conversation": id })) {
+                let body = serde_json::json!({ "conversation": id }).to_string();
+                let proof = crate::session_key::proof("POST", &url, body.as_bytes(), &token).unwrap_or_default();
+                let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(5))
+                    .header("authorization", &format!("Bearer {token}"))
+                    .header(crate::session_key::HEADER, &proof)
+                    .header("content-type", "application/json");
+                match req.send(body.as_bytes()) {
                     Ok(r) => crate::logs::append("trace", &format!("told Projord's AI the conversation ended ({why}): HTTP {}", r.status().as_u16())),
                     Err(e) => crate::logs::append("trace", &format!("couldn't tell Projord's AI the conversation ended ({why}): {e}")),
                 }
