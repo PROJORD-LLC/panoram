@@ -143,6 +143,7 @@ mod tests {
         ("hotkey.rs", "read_key", "only where the system's notice of Escape can't be had (macOS before Input Monitoring is allowed, Linux without XInput 2.1): reads the key every 15 ms while Pano acts or a ring sounds, asleep otherwise"),
         ("ingame.rs", "check", "check run only by hand: draws a test picture in the overlay every 16 ms for the seconds asked"),
         ("interruptions/mod.rs", "start", "a condvar wakes the scheduler on changes; it sleeps until the next alert, a minute at most, so a clock change is noticed"),
+        ("saved.rs", "times", "a saved task's time of day has no event but the clock: it waits until the next one is due, a minute at most so a clock change is noticed; a change to the tasks wakes it at once"),
         ("link.rs", "quit_running", "pings the other copy's socket every 200 ms until it stops answering, meaning that copy has ended"),
         ("link.rs", "signal_other", "the first copy may still be starting: looks for its window every 100 ms, 3 s at most"),
         ("llm.rs", "send_tries", "backs off a failed or rate-limited request, doubling the delay, 3 retries at most"),

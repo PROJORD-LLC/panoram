@@ -537,3 +537,6 @@ Should I call {}?	क्या मैं {} पर कॉल करूँ?
 Should I text {} saying {}?	क्या मैं {} को मैसेज करूँ कि {}?
 {} with {}	{}, {} के साथ
 {} with {} and {} more	{}, {} और {} अन्य के साथ
+Running {}.	{} चला रहा हूँ।
+Finished {}.	{} हो गया।
+{} stopped partway.	{} बीच में रुक गया।

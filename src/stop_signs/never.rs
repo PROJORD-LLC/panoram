@@ -68,6 +68,12 @@ fn rules() -> &'static [(Regex, Reason)] {
 
 /// Paths whose deletion is never done. `\` and `/` are both accepted, a trailing `\`, `/`, `*`
 /// or `\*` too.
+/// Whether a path is a system folder, a whole drive or a home folder, or inside the system's
+/// own folders (copies.rs: such a source is never moved out).
+pub fn system_folder(path: &str) -> bool {
+    system_path().is_match(path.trim_end_matches(['/', '\\']))
+}
+
 fn system_path() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {

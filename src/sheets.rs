@@ -206,7 +206,7 @@ pub fn run_tool(name: &str, input: &Value) -> Result<Outcome> {
     match name {
         "find_files" => {
             let exts: Vec<String> = input["extensions"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-            let found = data::find_files(&s("query").unwrap_or_default(), &exts);
+            let found = crate::read_ahead::find_files(&s("query").unwrap_or_default(), &exts);
             if found.is_empty() {
                 return Ok(out("No matching data files in Downloads, Desktop or Documents.".into()));
             }
@@ -224,7 +224,7 @@ pub fn run_tool(name: &str, input: &Value) -> Result<Outcome> {
                 let name = file_name(&path);
                 crate::door::ask_for_call(&format!("Should I open {name}? It may hold passwords or keys."), &format!("read {name}"))?;
             }
-            let t = data::read_table(&path, s("sheet").as_deref())?;
+            let t = crate::read_ahead::read_table(&path, s("sheet").as_deref())?;
             let mut text = format!("{}", path.display());
             if let Some(sheet) = &t.sheet {
                 text.push_str(&format!(", sheet \"{sheet}\" (sheets: {})", t.sheets.join(", ")));
@@ -528,6 +528,7 @@ fn confirm() -> Result<Outcome> {
             (0, 1)
         }
     };
+    crate::saved::record(crate::saved::Step::Fill(p.job.clone()));
     let label = p.dest.label.clone();
     let saved_note = if matches!(p.dest.kind, Kind::Excel { .. }) { " The workbook isn't saved; the user can review and save it." } else { "" };
     LAST.put(Done { dest: p.dest, row, first_col, rows: n, cols, headers_written: p.new_headers.is_some(), backup, job: p.job, at: chrono::Local::now() });
@@ -811,6 +812,36 @@ fn run_job(name: &str, file: Option<String>) -> Result<Outcome> {
     Ok(o)
 }
 
+/// The newest file like `path` (the same name once dates, numbers and copies are dropped, the same
+/// extension) in its folder or in Downloads: next week's export in place of this week's. None when
+/// nothing like it is there.
+pub fn newest_like(path: &str) -> Option<String> {
+    let p = Path::new(path);
+    let job = Job {
+        name: String::new(),
+        spec: JobSpec { source: path.to_string(), source_sheet: None, plan: Plan::default(), target: Target::default() },
+        folder: p.parent().map(|d| d.display().to_string()).unwrap_or_default(),
+        pattern: file_pattern(&file_name(p)),
+        ext: p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase(),
+        last_source: None,
+    };
+    if job.pattern.is_empty() {
+        return p.exists().then(|| path.to_string());
+    }
+    newest_match(&job)
+}
+
+/// Repeats a fill a saved task keeps, with no AI: on the newest file like its source, previewed
+/// and written, asking through the door only if the write needs it.
+pub fn run_fill_saved(spec: &JobSpec) -> Result<String> {
+    let mut spec = spec.clone();
+    if let Some(newer) = newest_like(&spec.source) {
+        spec.source = newer;
+    }
+    preview(spec)?;
+    confirm().map(|o| o.log.unwrap_or(o.text))
+}
+
 /// The newest file in the job's folder whose name matches its pattern (then Downloads, where
 /// a new export usually lands).
 fn newest_match(job: &Job) -> Option<String> {
@@ -838,6 +869,8 @@ fn newest_match(job: &Job) -> Option<String> {
 }
 
 mod excel;
+pub mod ops;
+pub mod work;
 
 /// `panoram --sheets-test`: fill a sheet and a table through real Excel, check what landed, undo
 /// both, then close the test workbook (and Excel, if the test started it).

@@ -319,6 +319,14 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     tools.extend(crate::lanes::tools());
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
+    // Plans carried out by code (plan V): sheet plans and Power Query, file moves, saved tasks
+    // and automations, reports and batches of a service's calls. Their descriptions are the open
+    // model's.
+    tools.extend(crate::sheets::work::tools());
+    tools.extend(crate::copies::tools());
+    tools.extend(crate::saved::tools());
+    tools.push((crate::reports::TOOL, crate::reports::UNWRITTEN.into(), crate::reports::schema()));
+    tools.push((crate::connectors::batch::TOOL, crate::connectors::batch::UNWRITTEN.into(), crate::connectors::batch::schema()));
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and
     // disconnect, one to find services that fit. A service's own tools are sent only when a request needs them.
     tools.extend(crate::connectors::tools());

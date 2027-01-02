@@ -104,7 +104,7 @@ impl Item {
 pub const PANORAM_OWNS: &[&str] = &[
     "items.json", "items.json.new", "models", "onnxruntime", "logs", "tester.json", "training", "config.json", "config.with-keys.json", "panoram.log", "update.log",
     "update", "update-installed-tag", "widgets", "voiceprint.json", "test-wake", "start-menu-shortcut", "skills",
-    "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "icons", "home.json",
+    "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "tasks", "icons", "home.json",
     "home-network-notice", "forget.json", "counted.json", "corrections.json", "tone.json", "connectors.json", "connections-in-account.json",
     "settings-in-account.json", "trusted-servers.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts", "interrupts-revoke-all",
     "safe-listening.json", "own_words.json", "pauses.json", "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt.new", ".download-code", "download-code-used", "accounts-before.json",

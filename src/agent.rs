@@ -612,6 +612,13 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     if let Some(state) = crate::sheets::state_note() {
         text.push_str(&format!("<spreadsheet_state>{state}</spreadsheet_state>\n"));
     }
+    if let Some(state) = crate::sheets::work::state_note() {
+        text.push_str(&format!("<sheet_plan_state>{state}</sheet_plan_state>\n"));
+    }
+    let tasks = crate::saved::names();
+    if !tasks.is_empty() {
+        text.push_str(&format!("<saved_tasks>{}</saved_tasks>\n", tasks.join("; ")));
+    }
     // Connected services, and the tools of one the request names (connectors/mod.rs).
     text.push_str(&crate::connectors::request_note(&asked));
     // The list widget's items, services and sites left in this lane's slots don't come up with
@@ -1337,6 +1344,51 @@ fn execute_batch(
                     Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })
                 }
             },
+            // Plans carried out by code (plan V): sheet plans and Power Query, file moves, saved
+            // tasks and automations, reports, and batches of a service's calls. A question the
+            // door holds is handled below like a held click.
+            name if crate::sheets::work::TOOL_NAMES.contains(&name) || crate::copies::TOOL_NAMES.contains(&name) => {
+                ctx.ui.status(name.replace('_', " "));
+                let r = if crate::copies::TOOL_NAMES.contains(&name) { crate::copies::run_tool(name, &call.input) } else { crate::sheets::work::run_tool(name, &call.input) };
+                match r {
+                    Ok(o) => {
+                        stats.done.push(crate::truth::Done::Tool(name.to_string()));
+                        if let Some(l) = o.log {
+                            ctx.ui.log(l);
+                        }
+                        if let Some(c) = o.caption {
+                            ctx.ui.caption(c);
+                        }
+                        stats.actions += 1;
+                        Ok(note(&o.text))
+                    }
+                    Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => Err(e),
+                    Err(e) => {
+                        ctx.ui.trace(format!("{name}: {e:#}"));
+                        Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })
+                    }
+                }
+            }
+            name if crate::saved::TOOL_NAMES.contains(&name) || name == crate::reports::TOOL || name == crate::connectors::batch::TOOL => {
+                let r = match name {
+                    n if n == crate::reports::TOOL => crate::reports::run(&call.input),
+                    n if n == crate::connectors::batch::TOOL => crate::connectors::batch::run(&call.input, &ctx.ui, &ctx.speak),
+                    _ => crate::saved::run_tool(name, &call.input, &ctx.ui),
+                };
+                match r {
+                    Ok(text) => {
+                        stats.done.push(crate::truth::Done::Tool(name.to_string()));
+                        stats.actions += 1;
+                        ctx.ui.log(text.lines().next().unwrap_or_default().to_string());
+                        Ok(note(&text))
+                    }
+                    Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => Err(e),
+                    Err(e) => {
+                        ctx.ui.trace(format!("{name}: {e:#}"));
+                        Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })
+                    }
+                }
+            }
             name if crate::sheets::TOOL_NAMES.contains(&name) => {
                 ctx.ui.status(format!("Spreadsheet: {}", name.replace('_', " ")));
                 match crate::sheets::run_tool(name, &call.input) {
@@ -1464,7 +1516,7 @@ fn claim_for_call(action: &str, input: &serde_json::Value) -> std::result::Resul
             }
             Ok(())
         }
-        "fill_confirm" | "undo_fill" | "run_job" => {
+        "fill_confirm" | "undo_fill" | "run_job" | "sheet_apply" | "sheet_undo" | "power_query" => {
             claim(&[Thing::Program(sheet_name(input))])?;
             crate::lanes::set_icon(&crate::icons::connection_key("excel"));
             Ok(())

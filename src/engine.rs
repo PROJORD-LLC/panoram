@@ -434,6 +434,8 @@ fn controller(
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
     crate::conversation::set_current(&transcript);
+    // Saved tasks' triggers start listening, once (saved.rs).
+    crate::saved::start(ui.clone(), speak.clone());
     // The audio of the last thing said, for learning how a name sounds from it (own_words.rs).
     let mut last_audio: Vec<f32> = vec![];
     // An item allowed to interrupt (interruptions.rs), while awake: its sound, and Pano shows and
@@ -1311,6 +1313,9 @@ fn controller(
                 transcript.aside_last();
             }
             Intent::Command(request, quick) => {
+                // Files the request names are found and read while the main model starts: read
+                // only, on this computer (read_ahead.rs).
+                crate::read_ahead::start(&request);
                 let task_settings = settings.clone();
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();

@@ -537,3 +537,6 @@ Should I call {}?	J'appelle le {} ?
 Should I text {} saying {}?	J'envoie un texto à {} pour dire {} ?
 {} with {}	{} avec {}
 {} with {} and {} more	{} avec {} et {} autres
+Running {}.	J'exécute {}.
+Finished {}.	{} est terminé.
+{} stopped partway.	{} s'est arrêté en cours de route.

@@ -537,3 +537,6 @@ Should I call {}?	{}に電話しますか？
 Should I text {} saying {}?	{}さんに「{}」とメッセージを送りますか？
 {} with {}	{}、{}さんと
 {} with {} and {} more	{}、{}さんほか{}人と
+Running {}.	{}を実行します。
+Finished {}.	{}が終わりました。
+{} stopped partway.	{}が途中で止まりました。
