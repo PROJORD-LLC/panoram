@@ -1,11 +1,13 @@
 import { purge, report, sealStored } from "./purge.js";
 import { isSealed, openBytes, openStream, sealBytes, sealStream, trainerKey } from "../../shared/lock.js";
 import { healthAnswer } from "../../shared/health.js";
+import { tooOld } from "../../shared/version.js";
 import { testerCheck } from "../../shared/health-checks.js";
 
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
-// and can delete one recording or leave (which deletes every recording they sent). Also serves
-// trained skills for Panoram to download, and gives the trainer (training/) its work.
+// and can delete one recording or leave (which deletes every recording they sent). Also gives the
+// trainer (training/) its work. Trained skills reach Panoram on its one update path
+// (builds.projord.com/updates/skills/), not from here.
 //
 //   POST   /v1/join                      join with Projord's receipt and a Projord access token -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
@@ -15,8 +17,6 @@ import { testerCheck } from "../../shared/health-checks.js";
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   POST   /v1/terms                     a member agrees to the current Training Terms
-//   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates),
-//                                         with Projord's offline signature in x-panoram-skill-signature
 //
 // Projord's accounts service only (accountRoute), with PROJORD_TESTER_DELETION_KEY as bearer token:
 //   POST   /v1/account                   { action, request_id, agreements: [record_id, ...] }
@@ -89,9 +89,8 @@ import { testerCheck } from "../../shared/health-checks.js";
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
 //   POST   /v1/admin/ban                 { member, reason }: bans a member (above)
-// Neither can make Panoram run a skill: Panoram runs only a model.bin whose skills/<program>/
-// model.sig carries a signature by Projord's offline skill key (projord-ai/training/sign_skill.mjs), which
-// never leaves the owner's computer.
+// Neither can make Panoram run a skill: Panoram runs only a skill signed by Projord's offline skill
+// key (projord-ai/training/sign_skill.mjs), which never leaves the owner's computer.
 //
 // Once a day (the cron trigger) the purge in purge.js deletes unfinished uploads, recordings past
 // one year, and recordings of members who didn't agree to version 4 in time, seals files stored
@@ -727,6 +726,10 @@ async function daily(env) {
   );
 }
 
+// The oldest Panoram this service answers correctly; older copies get 426 and update
+// (../shared/version.js). Raise it in the deploy that drops what older copies need.
+export const MIN_PANORAM = "0.0.0";
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(daily(env));
@@ -738,6 +741,8 @@ export default {
     const url = new URL(request.url);
     // Whether it's working; why only for Gate (PROJORD_HEALTH_SECRET).
     if (url.pathname === "/health" && request.method === "GET") return healthAnswer(request, env, testerCheck(env));
+    const old = tooOld(request, MIN_PANORAM);
+    if (old) return old;
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts[0] !== "v1") return fail(404, "not found");
     const where = country(request);
@@ -827,21 +832,6 @@ export default {
       if (account) await env.BUCKET.put(`accounts/${account.key}.json`, JSON.stringify({ member: id }));
       await env.BUCKET.put(`installs/${r.install_id}.json`, JSON.stringify({ member: id }));
       return json({ tester: id, token: await sign(env, id) });
-    }
-
-    if (parts[1] === "skills" && parts.length === 3 && (request.method === "GET" || request.method === "HEAD")) {
-      if (!/^[a-z0-9-]{1,64}$/.test(parts[2])) return fail(404, "no skill");
-      const k = `skills/${parts[2]}/model.bin`;
-      const etag = request.headers.get("if-none-match");
-      const o = request.method === "HEAD" ? await env.BUCKET.head(k) : await env.BUCKET.get(k);
-      if (!o) return fail(404, "no skill");
-      // Projord's offline signature over the model (projord-ai/training/sign_skill.mjs): Panoram checks it.
-      const sig = await env.BUCKET.get(`skills/${parts[2]}/model.sig`);
-      const signature = sig ? (await sig.text()).trim().slice(0, 200) : "";
-      const headers = { etag: o.httpEtag, "content-length": String(o.size), "cache-control": "no-cache" };
-      if (/^[a-z0-9]{1,16}:[A-Za-z0-9+/=]{80,100}$/.test(signature)) headers["x-panoram-skill-signature"] = signature;
-      if (etag && etag === o.httpEtag) return new Response(null, { status: 304, headers });
-      return new Response(request.method === "HEAD" ? null : o.body, { headers });
     }
 
     const member = await tester(request, env);

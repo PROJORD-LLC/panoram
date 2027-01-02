@@ -14,10 +14,11 @@
 //! (`Panoram --skill-compare <model>`).
 //!
 //! A skill drives the game's keys and mouse, so Panoram runs only one signed by Projord's offline
-//! skill key: the tester service sends the signature beside the model (x-panoram-skill-signature,
-//! made by projord-ai/training/sign_skill.mjs on the owner's computer), it's kept next to the model
-//! (model.sig), and it's checked every time a skill is used. The trainer's upload credentials
-//! can't make one.
+//! skill key (projord-ai/training/sign_skill.mjs on the owner's computer). Skills arrive on the one
+//! update path (updates.rs `skill`, builds.projord.com/updates/skills/). A skill an older Panoram
+//! fetched from the tester service is kept in this module's folder with its signature beside it
+//! (model.sig), and runs only while the update path has nothing for that program; it's checked
+//! every time it's used. The trainer's upload credentials can't make one.
 //!
 //! Serials, as for the other models (updates.rs): sign_skill.mjs writes a `serial` into the
 //! file's own manifest, one higher with every file it signs for that program, and the signature
@@ -215,15 +216,6 @@ pub(crate) fn old_serials(slug: &str) -> (u64, Vec<u64>) {
     (s.highest, s.revoked)
 }
 
-fn save_serials(slug: &str, s: &Serials) -> Result<()> {
-    let path = serials_path(slug).ok_or_else(|| anyhow!("no data folder"))?;
-    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
-    let part = path.with_extension("part");
-    std::fs::write(&part, serde_json::to_vec(s)?)?;
-    std::fs::rename(&part, &path)?;
-    Ok(())
-}
-
 /// Whether the skill file at `path` may run: Projord's signature (model.sig beside it), a model
 /// this Panoram runs, and a serial that isn't revoked or older than one taken.
 fn trusted(slug: &str, path: &std::path::Path) -> bool {
@@ -240,10 +232,9 @@ fn trusted(slug: &str, path: &std::path::Path) -> bool {
 /// Last check per program: when, and the file it found (None: there's no skill).
 static CHECKED: Mutex<Vec<(String, Instant, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
-/// The skill file for a program, downloading it or a newer version when there is one. Panoram's
-/// one update path comes first (updates.rs, builds.projord.com/updates/skills/); while it has
-/// nothing for the program, the tester service's copy, as before. Uses the copy already here if
-/// neither can be reached.
+/// The skill file for a program, downloading it or a newer version on the one update path
+/// (updates.rs, builds.projord.com/updates/skills/). While that has nothing for the program (none
+/// published, or it can't be reached), a signed copy an older Panoram fetched is used.
 pub fn fetch(slug: &str) -> Option<PathBuf> {
     if let Ok(c) = CHECKED.lock() {
         if let Some((_, at, found)) = c.iter().find(|(s, ..)| s == slug) {
@@ -263,66 +254,13 @@ pub fn fetch(slug: &str) -> Option<PathBuf> {
             }
             None
         }
-        crate::updates::Found::Nothing => download(slug)
-            .unwrap_or_else(|e| {
-                crate::logs::append("skill", &format!("{slug}: {e:#}"));
-                let path = folder(slug)?.join("model.bin");
-                path.exists().then_some(path)
-            })
-            .filter(|p| trusted(slug, p)),
+        crate::updates::Found::Nothing => folder(slug).map(|d| d.join("model.bin")).filter(|p| p.exists() && trusted(slug, p)),
     };
     if let Ok(mut c) = CHECKED.lock() {
         c.retain(|(s, ..)| s != slug);
         c.push((slug.to_string(), Instant::now(), found.clone()));
     }
     found
-}
-
-fn download(slug: &str) -> Result<Option<PathBuf>> {
-    let dir = folder(slug).ok_or_else(|| anyhow!("no data folder"))?;
-    let path = dir.join("model.bin");
-    let tag_path = dir.join("etag");
-    let tag = std::fs::read_to_string(&tag_path).ok().filter(|_| path.exists());
-    let url = format!("{}/v1/skills/{slug}", crate::tester::SERVICE);
-    crate::gate::check(&url)?;
-    let mut req = crate::llm::timed(crate::llm::agent().get(url), Duration::from_secs(300));
-    if let Some(t) = &tag {
-        req = req.header("if-none-match", t.trim());
-    }
-    let mut res = req.call()?;
-    match res.status().as_u16() {
-        304 => Ok(Some(path)),
-        404 => Ok(None),
-        200 => {
-            let etag = res.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
-            let sig = res.headers().get("x-panoram-skill-signature").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            let body = res.body_mut().with_config().limit(512 * 1024 * 1024).read_to_vec()?;
-            let (h, next) = check_file(SKILL_KEYS, slug, &body, &sig, &serials(slug))
-                .map_err(|e| anyhow!("refused the new model ({e:#}); keeping the one here, if any"))?;
-            std::fs::create_dir_all(&dir)?;
-            if h.withdrawn {
-                // Projord withdrew this skill: the record keeps what it revokes, and the copy here goes.
-                save_serials(slug, &next)?;
-                for f in ["model.bin", "model.sig", "etag"] {
-                    let _ = std::fs::remove_file(dir.join(f));
-                }
-                crate::logs::append("skill", &format!("{slug}: withdrawn by Projord (serial {})", h.serial));
-                return Ok(None);
-            }
-            let part = dir.join("model.part");
-            std::fs::write(&part, &body)?;
-            // The signature file is replaced first: a file left half-swapped fails its signature
-            // check and doesn't run, rather than running unchecked.
-            std::fs::write(dir.join("model.sig"), &sig)?;
-            std::fs::rename(&part, &path)?;
-            save_serials(slug, &next)?;
-            if let Some(e) = etag {
-                std::fs::write(&tag_path, e)?;
-            }
-            Ok(Some(path))
-        }
-        s => bail!("the service answered {s}"),
-    }
 }
 
 /// What the model does this step.

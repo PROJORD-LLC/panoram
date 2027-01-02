@@ -82,6 +82,11 @@ jobs:
           home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
+      # The data files built into the app (assets/data/) are the live signed ones: checked with
+      # DATA_KEYS and written before the build (scripts/data-builtin.mjs).
+      - name: Built-in data files
+        shell: bash
+        run: node scripts/data-builtin.mjs
       - run: cargo build --release --locked
       # THIRD-PARTY-NOTICES.txt, built into every copy, must be what the script makes from today's
       # crates and notices/components.json, for all three systems (scripts/third-party-notices.mjs).
@@ -171,6 +176,11 @@ jobs:
           home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
+      # The data files built into the app (assets/data/) are the live signed ones: checked with
+      # DATA_KEYS and written before the build (scripts/data-builtin.mjs).
+      - name: Built-in data files
+        shell: bash
+        run: node scripts/data-builtin.mjs
       # NASM for SVT-AV1's Intel code (av1/build.rs); cmake is on the runner.
       - run: brew install nasm
       - name: Build (Apple silicon and Intel)
@@ -342,6 +352,11 @@ jobs:
           home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
+      # The data files built into the app (assets/data/) are the live signed ones: checked with
+      # DATA_KEYS and written before the build (scripts/data-builtin.mjs).
+      - name: Built-in data files
+        shell: bash
+        run: node scripts/data-builtin.mjs
       - name: System libraries
         run: |
           sudo apt-get update

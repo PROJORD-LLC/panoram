@@ -675,20 +675,20 @@ pub fn for_model() -> String {
 /// that needs a yes, its state. Empty when it has none.
 fn permissions_line(i: &Item) -> String {
     let mut out: Vec<String> = vec![];
-    let mut seen = vec![];
+    let mut seen: Vec<String> = vec![];
     if let Some(a) = crate::permissions::approved(&i.id) {
-        for p in a.permissions {
+        for p in a.permissions.iter().map(String::as_str) {
             if let Some(w) = crate::permissions::get(p) {
-                let state = i.permissions.iter().find(|g| g.id == *p).map_or("not-asked", |g| g.state.as_str());
+                let state = i.permissions.iter().find(|g| g.id == p).map_or("not-asked", |g| g.state.as_str());
                 let state = if crate::interruptions::never_asks(&i.id) { "allowed" } else { state };
                 out.push(format!("{} ({}): {}", w.name, crate::permissions::state_words(state), w.meaning));
-                seen.push(*p);
+                seen.push(p.to_string());
             }
         }
     }
     if i.kind == Kind::Widget {
         for p in crate::widgets::addon::declared_permissions(i.id.trim_start_matches("widget:")) {
-            if let (false, Some(w)) = (seen.contains(&p), crate::permissions::get(p)) {
+            if let (false, Some(w)) = (seen.iter().any(|s| s == p), crate::permissions::get(p)) {
                 out.push(format!("{}: {}", w.name, w.meaning));
             }
         }

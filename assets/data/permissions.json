@@ -1,0 +1,1 @@
+{"items":[{"item":"connector:clock","name":"Clock","own":true,"live":false,"permissions":["can-interrupt"],"alerts":[{"id":"alarm","name":"Alarm","sound":"","sha256":""},{"id":"timer","name":"Timer","sound":"","sha256":""}]}]}

@@ -294,7 +294,32 @@ pub const PROJORD_GAME_FILLER: Kind = model("projord-game-filler", 0, &["filler.
 /// Program members' pause counts by Gate's "Starting pauses" card: numbers only, no model.
 pub const TURN_WAIT: Kind = model("turn-wait", 0, &["pauses-start.json"], MB, "at the next start");
 
-pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
+/// The maths reader (maths_reader/): none ships inside the app; the version fetched on its first
+/// use (maths-reader-1, its hashes in maths_reader/mod.rs) is the shipped one. Checked only once this computer has
+/// it ([`here`]), so nobody downloads it unasked. A version lists the files it changes; the rest
+/// come from the fetched one.
+pub const MATHS_READER: Kind = model("maths-reader", 1, &["maths-reader.safetensors", "tokenizer.json", "LICENSE"], 200 * MB, "at its next use");
+
+pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT, &MATHS_READER];
+
+/// Whether two kinds are the same item, by group and name: a const has no single address, so
+/// pointers can't tell kinds apart.
+fn same(a: &Kind, b: &Kind) -> bool {
+    a.group.name == b.group.name && a.name == b.name
+}
+
+/// Whether this computer has `kind` in some version, so checking it downloads nothing unasked: the
+/// models fetched on first use (projord-game once someone asked Pano to play, the maths reader once
+/// it was fetched); every other model is always checked.
+fn here(kind: &Kind) -> bool {
+    if same(kind, &PROJORD_GAME) || same(kind, &PROJORD_GAME_FILLER) {
+        return wanted();
+    }
+    if same(kind, &MATHS_READER) {
+        return !cfg!(test) && crate::maths_reader::dir().join(crate::maths_reader::WEIGHTS).exists();
+    }
+    true
+}
 
 /// One file of a version.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -986,7 +1011,7 @@ pub fn check(first: bool) {
             if crate::neural::awake::playing() {
                 break;
             }
-            if (std::ptr::eq(*kind, &PROJORD_GAME) || std::ptr::eq(*kind, &PROJORD_GAME_FILLER)) && !wanted() {
+            if !here(kind) {
                 continue;
             }
             if let Err(e) = s.check(kind, &server, kind.group.keys, env!("CARGO_PKG_VERSION")) {
@@ -1003,7 +1028,7 @@ pub fn check(first: bool) {
                 continue;
             }
             let Some(kind) = named(group, &name) else { continue };
-            if std::ptr::eq(group, &WIDGETS) && crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, &name, &format!("widgets/{name}")).is_err() {
+            if group.name == WIDGETS.name && crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, &name, &format!("widgets/{name}")).is_err() {
                 continue;
             }
             if let Err(e) = s.check(&kind, &server, group.keys, env!("CARGO_PKG_VERSION")) {
@@ -1160,6 +1185,11 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
             let mut f = crate::game::Filler::load(&dir.join("filler.bin"))?;
             let v = f.speed(&[(0.1, 0.0); 5], 10.0, 5.0, &[(0.1, 0.0)], &[])?;
             format!("one step: mouse speed ({:.3}, {:.3}) px/ms, runs on the {}", v.0, v.1, f.describe())
+        }
+        "maths-reader" => {
+            let rd = crate::maths_reader::Reader::load(dir)?;
+            let blank = image::RgbaImage::from_pixel(64, 32, image::Rgba([255, 255, 255, 255]));
+            format!("read a blank picture as {:?}", rd.read(&blank)?)
         }
         "turn-wait" => {
             let bytes = std::fs::read(dir.join("pauses-start.json"))?;
@@ -1538,6 +1568,7 @@ mod tests {
             ("game.rs", "model", "PROJORD_GAME"),
             ("game.rs", "model", "PROJORD_GAME_FILLER"),
             ("turn_wait.rs", "seed", "TURN_WAIT"),
+            ("maths_reader/mod.rs", "with_reader", "MATHS_READER"),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = vec![];
@@ -1757,6 +1788,37 @@ mod tests {
         assert_eq!(m.files[0].sha256, crate::fetch::hex(&Sha256::digest(BODY)));
         let after = Entry { serial: 7, ..Entry::default() };
         assert!(matches!(accept(SIGNER_WITHDRAWN.as_bytes(), &keys, &kind, &after, "0.5.2"), Ok(Plan::Withdraw(w)) if w.revoked == vec![3, 7]));
+    }
+
+    /// The permissions file (permissions.rs) is a data item: signed in the data group's domain it's
+    /// taken; signed for any other group it isn't.
+    #[test]
+    fn the_permissions_file_is_a_data_item() {
+        let (k, public) = key(7);
+        let kind = named(&DATA, crate::packs::PERMISSIONS).unwrap();
+        let m = serde_json::json!({ "format": 2, "name": "permissions", "version": 1, "serial": 1, "min_panoram": "0.5.8",
+            "files": [{ "name": "permissions.json", "size": 227, "sha256": "a".repeat(64) }], "revoked": [] });
+        assert!(matches!(accept(&skill_doc(&k, DATA.domain, &m), &skill_keys(&public), &kind, &Entry::default(), "0.5.12").unwrap(), Plan::Get(_)));
+        for other in [WIDGETS.domain, SKILLS.domain, DOMAIN] {
+            assert!(accept(&skill_doc(&k, other, &m), &skill_keys(&public), &kind, &Entry::default(), "0.5.12").is_err(), "{other:?}");
+        }
+        assert!(crate::packs::all().iter().any(|(g, n)| g.name == DATA.name && n == crate::packs::PERMISSIONS), "fetched on the update path's events");
+    }
+
+    /// The maths reader is checked only once this computer has it, and an update lists only its files.
+    #[test]
+    fn the_maths_reader_is_a_model_fetched_on_first_use() {
+        assert!(KINDS.iter().any(|k| same(k, &MATHS_READER)));
+        assert!(!here(&MATHS_READER), "never checked in tests, nor where it was never fetched");
+        let Files::Only(files) = MATHS_READER.files else { panic!("fixed files") };
+        assert_eq!(files, &[crate::maths_reader::WEIGHTS, crate::maths_reader::TOKENIZER, crate::maths_reader::LICENCE]);
+        let (k, public) = key(3);
+        let m = |name: &str, version: u64| serde_json::json!({ "format": 1, "model": "maths-reader", "version": version, "serial": 1, "min_panoram": "0.5.0",
+            "files": [{ "name": name, "size": 10, "sha256": "b".repeat(64) }] });
+        let keys = keys(&public);
+        assert!(accept(&doc(&k, "m2", &m("maths-reader.safetensors", 2)), &keys, &MATHS_READER, &Entry::default(), "0.5.12").is_ok());
+        assert!(accept(&doc(&k, "m2", &m("maths-reader.safetensors", 1)), &keys, &MATHS_READER, &Entry::default(), "0.5.12").is_err(), "version 1 is the fetched one");
+        assert!(accept(&doc(&k, "m2", &m("other.bin", 2)), &keys, &MATHS_READER, &Entry::default(), "0.5.12").is_err());
     }
 
     fn widget_manifest(serial: u64, files: &[&str]) -> serde_json::Value {

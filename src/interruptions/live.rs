@@ -189,7 +189,7 @@ pub fn sync_states() {
     let account: Vec<(String, String)> = states["states"].as_array().into_iter().flatten().filter_map(|x| Some((x["item"].as_str()?.to_string(), x["state"].as_str()?.to_string()))).collect();
     let root = crate::config::app_dir();
     let pending = PENDING.lock().map(|p| p.clone()).unwrap_or_default();
-    let items: Vec<String> = crate::permissions::ITEM_PERMISSIONS.iter().map(|i| i.item.to_string()).filter(|i| !super::never_asks(i) && super::eligible(i).is_some()).collect();
+    let items: Vec<String> = crate::permissions::items().iter().map(|i| i.item.clone()).filter(|i| !super::never_asks(i) && super::eligible(i).is_some()).collect();
     for item in items {
         let local = crate::items::permission_in(&root, &item, crate::permissions::CAN_INTERRUPT);
         let a = account.iter().find(|(i, _)| *i == item).map(|(_, s)| s.as_str());
@@ -218,9 +218,9 @@ fn apply_state(item: &str, state: &str) {
     let root = crate::config::app_dir();
     match state {
         "allowed" => {
-            let name = crate::permissions::approved(item).map_or(item, |a| a.name);
+            let name = crate::permissions::approved(item).map_or_else(|| item.to_string(), |a| a.name);
             let kind = if item.starts_with("widget:") { crate::items::Kind::Widget } else { crate::items::Kind::Connector };
-            let _ = crate::items::set_permission_in(&root, item, kind, name, crate::permissions::CAN_INTERRUPT, "allowed");
+            let _ = crate::items::set_permission_in(&root, item, kind, &name, crate::permissions::CAN_INTERRUPT, "allowed");
             super::fetch_sounds(item);
         }
         "turned-off" => {
@@ -293,9 +293,9 @@ fn wait_poke(d: Duration) {
 fn live_allowed() -> Vec<String> {
     let root = crate::config::app_dir();
     let installed: Vec<String> = crate::items::list_in(&root).into_iter().map(|(i, _)| i.id).collect();
-    crate::permissions::ITEM_PERMISSIONS
+    crate::permissions::items()
         .iter()
-        .map(|i| i.item.to_string())
+        .map(|i| i.item.clone())
         .filter(|id| !super::never_asks(id) && installed.contains(id) && super::eligible(id).is_some())
         .collect()
 }
