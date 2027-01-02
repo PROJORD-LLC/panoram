@@ -12,7 +12,7 @@
       "start": "fn ask("
     }
   ],
-  "code_sha256": "986f671de83f911573fac7d104d31cf03b0bf88b1ac7c3f7e3fb61ed3907cfc5",
+  "code_sha256": "9727dccc52bfe8e46d3a0671d03c3972578a8d42356c02df008e4e3188c3d135",
   "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
@@ -22,7 +22,7 @@
   "rejected": false,
   "approved_on": "2026-12-25",
   "fact": "This tool verifies an item's eligibility and user approval to grant it permission to interrupt the system while it is idle.",
-  "fact_code_sha256": "986f671de83f911573fac7d104d31cf03b0bf88b1ac7c3f7e3fb61ed3907cfc5",
+  "fact_code_sha256": "9727dccc52bfe8e46d3a0671d03c3972578a8d42356c02df008e4e3188c3d135",
   "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
   "fact_approved": false,
   "fact_rejected": false,
