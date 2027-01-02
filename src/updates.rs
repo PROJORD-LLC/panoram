@@ -302,14 +302,20 @@ pub const MATHS_READER: Kind = model("maths-reader", 1, &["maths-reader.safetens
 
 pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT, &MATHS_READER];
 
+/// Whether two kinds are the same item, by group and name: a const has no single address, so
+/// pointers can't tell kinds apart.
+fn same(a: &Kind, b: &Kind) -> bool {
+    a.group.name == b.group.name && a.name == b.name
+}
+
 /// Whether this computer has `kind` in some version, so checking it downloads nothing unasked: the
 /// models fetched on first use (projord-game once someone asked Pano to play, the maths reader once
 /// it was fetched); every other model is always checked.
 fn here(kind: &Kind) -> bool {
-    if std::ptr::eq(kind, &PROJORD_GAME) || std::ptr::eq(kind, &PROJORD_GAME_FILLER) {
+    if same(kind, &PROJORD_GAME) || same(kind, &PROJORD_GAME_FILLER) {
         return wanted();
     }
-    if std::ptr::eq(kind, &MATHS_READER) {
+    if same(kind, &MATHS_READER) {
         return !cfg!(test) && crate::maths_reader::dir().join(crate::maths_reader::WEIGHTS).exists();
     }
     true
@@ -1022,7 +1028,7 @@ pub fn check(first: bool) {
                 continue;
             }
             let Some(kind) = named(group, &name) else { continue };
-            if std::ptr::eq(group, &WIDGETS) && crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, &name, &format!("widgets/{name}")).is_err() {
+            if group.name == WIDGETS.name && crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, &name, &format!("widgets/{name}")).is_err() {
                 continue;
             }
             if let Err(e) = s.check(&kind, &server, group.keys, env!("CARGO_PKG_VERSION")) {
@@ -1796,13 +1802,13 @@ mod tests {
         for other in [WIDGETS.domain, SKILLS.domain, DOMAIN] {
             assert!(accept(&skill_doc(&k, other, &m), &skill_keys(&public), &kind, &Entry::default(), "0.5.12").is_err(), "{other:?}");
         }
-        assert!(crate::packs::all().iter().any(|(g, n)| std::ptr::eq(*g, &DATA) && n == crate::packs::PERMISSIONS), "fetched on the update path's events");
+        assert!(crate::packs::all().iter().any(|(g, n)| g.name == DATA.name && n == crate::packs::PERMISSIONS), "fetched on the update path's events");
     }
 
     /// The maths reader is checked only once this computer has it, and an update lists only its files.
     #[test]
     fn the_maths_reader_is_a_model_fetched_on_first_use() {
-        assert!(KINDS.iter().any(|k| std::ptr::eq(*k, &MATHS_READER)));
+        assert!(KINDS.iter().any(|k| same(k, &MATHS_READER)));
         assert!(!here(&MATHS_READER), "never checked in tests, nor where it was never fetched");
         let Files::Only(files) = MATHS_READER.files else { panic!("fixed files") };
         assert_eq!(files, &[crate::maths_reader::WEIGHTS, crate::maths_reader::TOKENIZER, crate::maths_reader::LICENCE]);
