@@ -21,53 +21,11 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool verifies an item's eligibility and user approval to grant it permission to interrupt the system while it is idle.",
+  "behaviour_sha256": "b294ab9642e8b1b128895367bf16703908617bd32a404cd95d2c0b154992f13e",
+  "fact": "It validates the eligibility of a specific tool to request user permission while the main agent is inactive and grants access upon confirmation.",
   "fact_code_sha256": "9727dccc52bfe8e46d3a0671d03c3972578a8d42356c02df008e4e3188c3d135",
-  "fact_examples_sha256": "1939344e0ee76c4960bdb9f714702bfaf9c4426cb601541c8f4fda00bdde44b2",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "382488c5525d6d9d747a542a6a7f138fcecff9307fab2e04cf7dea0419cbc4d9",
-  "behaviour_sha256": "b294ab9642e8b1b128895367bf16703908617bd32a404cd95d2c0b154992f13e",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-interrupt_allow-0"
-    ],
-    "runs": 3,
-    "passed": 3,
-    "out_of": 3,
-    "failed": {},
-    "answers": [
-      {
-        "question": "What is the purpose of the tool that verifies an item's eligibility and user approval for interrupting the system while idle?",
-        "said": [
-          {
-            "right": true,
-            "answer": "That tool checks if a system interrupt is safe and gets your permission before allowing it. It stops the app from being interrupted while you are using it."
-          },
-          {
-            "right": true,
-            "answer": "That tool makes sure an app can pause the computer only when it's safe and after you say yes. It keeps your system from being interrupted unexpectedly while you're using it."
-          },
-          {
-            "right": true,
-            "answer": "That tool checks if a feature can safely pause your computer when it's idle and only allows it if you approve. It ensures important tasks aren't interrupted unless you say yes."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What is the purpose of the tool that verifies an item's eligibility and user approval for interrupting the system while idle?",
-        "answer_has": [
-          "interrupt system"
-        ]
-      }
-    ]
-  },
-  "fact_use": true
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
 }

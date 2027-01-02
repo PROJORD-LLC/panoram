@@ -20,7 +20,7 @@
       "start": "fn ask_for_call("
     },
     {
-      "file": "src/data.rs",
+      "file": "src/read_ahead.rs",
       "start": "fn read_table("
     },
     {
@@ -36,61 +36,17 @@
       "start": "fn out("
     }
   ],
-  "code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
+  "code_sha256": "2b75cd867059d08c9152fc8ed215733a0b99818402f2a78d8f7c05e303163d38",
   "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "behaviour_sha256": "f18c7149cacb981d39bd3b993c04edf4cd738edee73d802720298b79ec691b96",
-  "fact": "This tool securely reads file contents by detecting sensitive paths, displaying a preview of the data, and notifying the user upon successful access.",
-  "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "b940f996a3a04c74683ff7eb0d338d1f61b1d244c6b5f47be65f3199c503f5b5",
+  "behaviour_sha256": "579c7342256bb2de4257688f8b2eefc82c600deacce1e65d2457c8bfc16ea032",
+  "fact": "The tool opens a file by checking for sensitive paths, reading the table data, and summarizing the row count and sample content before logging the action.",
+  "fact_code_sha256": "2b75cd867059d08c9152fc8ed215733a0b99818402f2a78d8f7c05e303163d38",
+  "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "dcce96c73f6c2a36a767cc68a8c81e43ba07ac18c4ad2f437f0b0e4fa0f6e188",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-read_file-0"
-    ],
-    "runs": 3,
-    "passed": 3,
-    "out_of": 3,
-    "failed": {},
-    "answers": [
-      {
-        "question": "How does the file reading tool work?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I can read file contents for you by detecting sensitive paths and showing a preview, but I need you to ask me to read a specific file first."
-          },
-          {
-            "right": true,
-            "answer": "The tool searches your folders for files, shows you a preview of the content, and asks if you want to read it."
-          },
-          {
-            "right": true,
-            "answer": "The file reading tool searches your folders for specific files and then shows you a preview of their contents right here in the app. If it finds sensitive files, it notifies you before letting you loo"
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "How does the file reading tool work?",
-        "answer_has": [
-          "detecting sensitive paths",
-          "displaying a preview",
-          "notifying the user"
-        ]
-      }
-    ]
-  },
-  "fact_use": true
+  "fact_instruction_sha256": "6db05ed74f3787b8572552fba5a29c8a670eeb51abcb0d7e5963877d43423ef0"
 }

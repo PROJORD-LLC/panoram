@@ -22,7 +22,7 @@
   "rejected": false,
   "approved_on": "2026-12-25",
   "behaviour_sha256": "36d07419ec00adbaad04defb915fbbf3b7b1061ea2685b0ee0f56f7b7c419f68",
-  "fact": "The tool permanently disables a specific item to prevent it from activating the main agent while the system is idle.",
+  "fact": "This tool disables a specific item to prevent it from activating the main agent while the system is idle, then confirms the revocation message.",
   "fact_code_sha256": "5ab1d590d72e62b20f2bf30828d350039fc8f2e0f82abf4ed86847add062608e",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,

@@ -1,34 +1,30 @@
 {
   "tool": "run_job",
-  "description": "This code handles Excel job actions by identifying the target file name, updating the user interface icon to show a connection status, and preparing the system for data transfer tasks.",
+  "description": "This function finds a saved automation plan, locates the specified input file, previews the data transformation, and reports the result while saving the file reference for the next run.",
   "use": false,
   "sources": [
     {
-      "file": "src/agent.rs",
+      "file": "src/sheets.rs",
       "start": "\"run_job\" =>"
     },
     {
-      "file": "src/agent.rs",
-      "start": "fn sheet_name("
+      "file": "src/sheets.rs",
+      "start": "fn run_job("
     },
     {
-      "file": "src/lanes.rs",
-      "start": "fn set_icon("
-    },
-    {
-      "file": "src/icons.rs",
-      "start": "fn connection_key("
+      "file": "src/sheets.rs",
+      "start": "fn file_name("
     }
   ],
-  "code_sha256": "1b6ffad199e36bdc2e8c8c0d15705e59c543500e9012f2bf2f46c2c73de630e4",
-  "behaviour_sha256": "1ca901ceb4efdf128c52500e0392416f9ac82edb7baf61e5eb8789637922f5a3",
+  "code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
+  "behaviour_sha256": "cd334b34035d52790900848f32a20f403d30611fb4f1b602f2fa382c1a387044",
   "examples_sha256": "c9e8ffd3bf69a3b83896d892ca72835fa7b59548c7061e757b8cee5e57327288",
-  "own_instruction_sha256": "1988fc0de75ba6c1ba965b07ed2c79f7fae7c66336fe14f46645679557c8041d",
+  "own_instruction_sha256": "a47700818ca9541cce65ef59e3005a7668f9873c67fd461220f3f4d86864c936",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-30",
-  "fact": "This tool processes a request to execute a job by extracting the file name from the input, formatting it as an Excel identifier, and updating the interface icon to reflect the active connection.",
-  "fact_code_sha256": "1b6ffad199e36bdc2e8c8c0d15705e59c543500e9012f2bf2f46c2c73de630e4",
+  "made": "2027-01-01",
+  "fact": "This tool searches for and executes a saved job by locating a matching configuration, determining the correct source file, and saving the updated job details before running the command.",
+  "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
   "fact_examples_sha256": "4af19e65a93a5ed1c94bdfdd3ffc51919c12d151bb7dff15585170fe40929ced",
   "fact_approved": false,
   "fact_rejected": false,
