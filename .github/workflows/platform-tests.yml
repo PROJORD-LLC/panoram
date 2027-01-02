@@ -64,13 +64,13 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    env: { MODELS_KEY: "${{ secrets.PROJORD_MODELS_DEPLOY_KEY != '' }}" }
+    env: { OWN_MODELS_READABLE: "${{ secrets.PROJORD_MODELS_DEPLOY_KEY != '' }}" }
     steps:
       - uses: actions/checkout@v5
       # Projord's own trained models (assets/README.md), so the tests that read them run too. Where
       # the key isn't available (a fork), those tests say so and stop.
       - uses: actions/checkout@v5
-        if: env.MODELS_KEY == 'true'
+        if: env.OWN_MODELS_READABLE == 'true'
         with:
           repository: PROJORD-LLC/panoram-server
           ssh-key: ${{ secrets.PROJORD_MODELS_DEPLOY_KEY }}
