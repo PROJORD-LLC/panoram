@@ -27,7 +27,8 @@ fn main() {
     }
 }
 
-/// Projord's own trained models that Panoram carries. They're kept in a private repo, not this
+/// Projord's own trained models that Panoram carries (local-router.bin only in tests: Panoram
+/// downloads it as a signed model update, local_router.rs). They're kept in a private repo, not this
 /// public one (assets/README.md): each is copied from assets/ into OUT_DIR when it's there, and
 /// an empty file stands in when it isn't, which the code reads as "no model" and falls back.
 /// Official builds set PANORAM_OFFICIAL=1 (release.yml), which makes a missing one an error.

@@ -6,10 +6,12 @@
 //! one possible mistake, background speech taken as a command, held to at most half a percent of
 //! the commands it's sure of on the router model's kept-back lines (projord-ai `training/local_router`).
 //!
-//! `assets/local-router.bin` is made by projord-ai `training/local_router/train.py` from the router model's
+//! `local-router.bin` is made by projord-ai `training/local_router/train.py` from the router model's
 //! checked lines (the open model's, never an AI company's): a bag of hashed features, one hidden
 //! layer and three outputs, at half precision, with its bars. Its features must match train.py's
-//! exactly.
+//! exactly. Panoram doesn't carry it: it downloads it as one of Projord's signed model updates
+//! (updates.rs [`crate::updates::LOCAL_ROUTER`]), through the account's signed link, and until a
+//! version is there every utterance goes to the router as it did before this model.
 //!
 //! Its answer is stepped (plan Z): a chance, made honest on kept-back lines (a temperature), that
 //! the utterance is a command and that it's for Pano at all, and a bar for each step. Acting needs
@@ -25,6 +27,9 @@
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
 
+/// Tests read the version kept in the private repo (build.rs `own_models`); Panoram itself doesn't
+/// build it in ([`from_update`]).
+#[cfg(test)]
 static FILE: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/local-router.bin"));
 
 const INTENTS: usize = 6;
@@ -187,7 +192,31 @@ fn softmax(x: &[f32]) -> Vec<f32> {
 
 fn model() -> Option<&'static Model> {
     static M: OnceLock<Option<Model>> = OnceLock::new();
-    M.get_or_init(|| Model::read(FILE)).as_ref()
+    #[cfg(test)]
+    return M.get_or_init(|| Model::read(FILE)).as_ref();
+    #[cfg(not(test))]
+    M.get_or_init(from_update).as_ref()
+}
+
+/// The version downloaded from Projord's signed model updates (updates.rs), taken at the first
+/// utterance after the start and kept for the run. None until one is downloaded, or when it
+/// doesn't read (it goes back, and the router decides every utterance).
+#[cfg(not(test))]
+fn from_update() -> Option<Model> {
+    crate::updates::take(&crate::updates::LOCAL_ROUTER);
+    let path = crate::updates::file(&crate::updates::LOCAL_ROUTER, "local-router.bin")?;
+    let m = crate::own_models::read(&path).ok().and_then(|b| Model::read(&b));
+    if m.is_none() {
+        crate::updates::refuse(&crate::updates::LOCAL_ROUTER, &anyhow::anyhow!("local-router.bin doesn't read"));
+    }
+    m
+}
+
+/// For updates.rs `engine_check`: the chance a file this Panoram reads gives `utterance` of being a
+/// command for Pano, alone and with Pano idle. None when it isn't a router file this Panoram reads.
+pub fn command_chance(file: &[u8], utterance: &str) -> Option<f32> {
+    let m = Model::read(file)?;
+    Some(m.run_all(&features(utterance, &[], &[], false, false, &Signals::default())).0[COMMAND])
 }
 
 fn fnv1a(s: &str) -> u32 {

@@ -18,8 +18,9 @@
 //! again. Files are opened into memory as they're loaded ([`read`]). With no credential store (some
 //! Linux setups), files stay as they came and one log line says so.
 //!
-//! The models Panoram carries inside the app (setup, local router, understanding, turn end,
-//! speaking) are built in from a private repo (build.rs `own_models`), not downloaded.
+//! The models Panoram carries inside the app (setup, understanding, turn end, speaking) are built
+//! in from a private repo (build.rs `own_models`), not downloaded. The router on the computer
+//! (local_router.rs) is only downloaded, as a signed model update; its file is built in for tests.
 
 use anyhow::{anyhow, Result};
 use base64::Engine as _;

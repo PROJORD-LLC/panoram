@@ -288,6 +288,8 @@ pub const WAKE: Kind = model("wake", 0, &["wake.onnx"], 100 * MB, "at the next s
 pub const ROUTER: Kind = model("router", 0, &["model.gguf"], 2048 * MB, "at the next start");
 /// The setup model: setup-1 ships inside Panoram (setup_model.rs).
 pub const SETUP: Kind = model("setup", 1, &["setup.bin"], 50 * MB, "at the next start");
+/// The router on the computer (local_router.rs): not built into Panoram, only downloaded this way.
+pub const LOCAL_ROUTER: Kind = model("local-router", 0, &["local-router.bin"], 50 * MB, "at the next start");
 
 /// projord-game, the fast model that plays any game (game.rs): none ships with the app (Panoram
 /// stays small), so it arrives on first use and is checked only once someone has asked Pano to
@@ -303,7 +305,7 @@ pub const PROJORD_GAME_FILLER: Kind = model("projord-game-filler", 0, &["filler.
 /// Program members' pause counts by Gate's "Starting pauses" card: numbers only, no model.
 pub const TURN_WAIT: Kind = open_model("turn-wait", 0, &["pauses-start.json"], MB, "at the next start");
 
-pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
+pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &LOCAL_ROUTER, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
 
 /// One file of a version.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1181,6 +1183,11 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
             }
             "every setup step's head has its tools".to_string()
         }
+        "local-router" => {
+            let bytes = crate::own_models::read(&dir.join("local-router.bin"))?;
+            let j = crate::local_router::command_chance(&bytes, "Open Chrome.").ok_or_else(|| anyhow!("local-router.bin isn't a router file this Panoram reads"))?;
+            format!("judged \"Open Chrome.\": {:.0}% a command for Pano", j * 100.0)
+        }
         "projord-game" => {
             let mut net = crate::game::Net::load(&dir.join("model.bin"))?;
             net.set_instruction("");
@@ -1594,6 +1601,7 @@ mod tests {
             ("wake.rs", "load", "WAKE"),
             ("router_model/mod.rs", "model", "ROUTER"),
             ("setup_model.rs", "from_update", "SETUP"),
+            ("local_router.rs", "from_update", "LOCAL_ROUTER"),
             ("game.rs", "model", "PROJORD_GAME"),
             ("game.rs", "model", "PROJORD_GAME_FILLER"),
             ("turn_wait.rs", "seed", "TURN_WAIT"),

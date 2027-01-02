@@ -1,9 +1,10 @@
 # Projord's trained models
 
-Panoram carries five models Projord trained: `setup.bin`, `local-router.bin`, `understand.bin`,
-`turn-end.bin` and `speaking.bin`. They aren't in this repository. Official builds from Projord
-copy them in here before building, and they're under Projord's own model licence, not the MIT
-licence that covers this code.
+Panoram carries four models Projord trained: `setup.bin`, `understand.bin`, `turn-end.bin` and
+`speaking.bin`. A fifth, `local-router.bin`, is read only by the tests: Panoram downloads it as a
+signed model update. They aren't in this repository. Official builds from Projord copy them in
+here before building, and they're under Projord's own model licence, not the MIT licence that
+covers this code.
 
 A build from this repository without them works: build.rs warns which are missing, and Panoram
 goes on as it does when one of these models has no answer (setup, for one, uses its set phrases).
