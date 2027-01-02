@@ -14,9 +14,10 @@ for line in $(printf '%s\n' "$refs" | tr ' ' ','); do
   case "$local_ref" in refs/tags/v*) release=1 ;; esac
   pushed=$local_sha
   if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes=origin"; else range="$remote_sha..$local_sha"; fi
-  # The repo is public: private paths live in PROJORD-LLC/panoram-docs.
-  hits=$(git log --format= --name-only $range | grep -E '^(docs/|CLAUDE\.md$|CLAUDE\.local\.md$|training/|modal_app\.py$|\.claude/|cloud/notes/|cloud/sounds/|supabase/)' | sort -u)
-  if [ -n "$hits" ]; then echo "pre-push: $local_ref adds private files (they belong in panoram-docs):"; echo "$hits" | head -20; bad=1; fi
+  # The repo is public: private paths live in PROJORD-LLC/panoram-docs (Projord's trained models in
+  # panoram-server). Taking one out is always fine, so deletions aren't counted.
+  hits=$(git log --format= --name-only --diff-filter=d $range | grep -E '^(docs/|CLAUDE\.md$|CLAUDE\.local\.md$|training/|modal_app\.py$|\.claude/|cloud/notes/|cloud/sounds/|supabase/|assets/(setup|local-router|understand|turn-end|speaking)\.bin$)' | sort -u)
+  if [ -n "$hits" ]; then echo "pre-push: $local_ref adds private files (they belong in panoram-docs or panoram-server):"; echo "$hits" | head -20; bad=1; fi
   # Gate's publish commits change only the open model's sentences and model files: not what posts describe.
   changed="$changed
 $(git log --invert-grep --grep="Written-by: Gate's open model" --format= --name-only $range)"

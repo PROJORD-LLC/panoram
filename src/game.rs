@@ -377,7 +377,7 @@ pub struct Net {
 
 impl Net {
     pub fn load(path: &Path) -> Result<Net> {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let bytes = crate::own_models::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (manifest, graph) = split(&bytes)?;
         let engine = crate::neural::Engine::load(graph)?;
         Ok(Net { manifest, engine, history: Default::default(), plans: Default::default(), clock: 0.0, said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded(), playing: Playing::default() })
@@ -496,7 +496,7 @@ pub struct Filler {
 
 impl Filler {
     pub fn load(path: &Path) -> Result<Filler> {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let bytes = crate::own_models::read(path).with_context(|| format!("reading {}", path.display()))?;
         let bad = || anyhow!("not a gap filler");
         let rest = bytes.strip_prefix(MAGIC).ok_or_else(bad)?;
         let n = u32::from_le_bytes(rest.get(..4).ok_or_else(bad)?.try_into()?) as usize;

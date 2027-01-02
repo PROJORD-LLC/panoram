@@ -69,16 +69,16 @@ pub fn files(models: &Path) -> Vec<crate::fetch::File> {
 fn release_files(r: &Release, models: &Path) -> Vec<crate::fetch::File> {
     use sha2::{Digest, Sha256};
     let dir = models.join(DIR);
-    let mut out = vec![crate::fetch::File::new(FILE, dir.join(FILE), r.sha256)];
+    let mut out = vec![crate::fetch::File::new(FILE, dir.join(FILE), r.sha256).locked()];
     for (name, text) in [("LICENSE", LICENSE), ("NOTICE", NOTICE)] {
         out.push(crate::fetch::File::new(name, dir.join(name), &crate::fetch::hex(&Sha256::digest(text))));
     }
     out
 }
 
-/// The sources of the released file.
-pub fn sources() -> Vec<&'static str> {
-    RELEASE.map(|r| vec![r.source]).unwrap_or_default()
+/// The sources of the released file: through the account first (own_models.rs).
+pub fn sources() -> Vec<String> {
+    RELEASE.map(|r| crate::own_models::sources(r.source)).unwrap_or_default()
 }
 
 /// Gets the released file onto this computer (copied from the full build when it carries it), with
@@ -90,7 +90,9 @@ pub fn ready() -> Result<()> {
         return Ok(());
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
-    crate::fetch::get("Pano's setup model", &sources(), &files, &stop, &|_| {})?;
+    let sources = sources();
+    let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+    crate::fetch::get("Pano's setup model", &sources, &files, &stop, &|_| {})?;
     warm();
     Ok(())
 }

@@ -25,7 +25,7 @@
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
 
-static FILE: &[u8] = include_bytes!("../assets/local-router.bin");
+static FILE: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/local-router.bin"));
 
 const INTENTS: usize = 6;
 const COMMAND: usize = 0;
@@ -561,6 +561,12 @@ pub fn word_count(text: &str) -> usize {
     words(text).len()
 }
 
+/// In tests: whether this build doesn't carry the model (own_models.rs `not_built_in`).
+#[cfg(test)]
+pub fn not_built_in() -> bool {
+    crate::own_models::not_built_in(FILE, "local-router.bin")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +576,9 @@ mod tests {
     /// every kind (a control or a name goes to the main model as a command).
     #[test]
     fn every_judgement_has_a_guess() {
+        if not_built_in() {
+            return;
+        }
         let j = judge("Can you speak Arabic?", &[], &[], false, false, &Signals::default()).expect("judged in English");
         assert!(j.guess().is_some());
         assert!(j.best.1 > 0.0 && j.best.1 <= 1.0);
@@ -584,6 +593,9 @@ mod tests {
     /// train.py's answers on a few made-up utterances (tests/local-router/reference.json).
     #[test]
     fn matches_train_py() {
+        if crate::own_models::not_built_in(FILE, "local-router.bin") {
+            return;
+        }
         let m = model().expect("assets/local-router.bin didn't read");
         let r: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/local-router/reference.json")).unwrap()).unwrap();
         for item in r.as_array().unwrap() {
@@ -629,6 +641,9 @@ mod tests {
 
     #[test]
     fn the_file_has_step_bars_in_order() {
+        if crate::own_models::not_built_in(FILE, "local-router.bin") {
+            return;
+        }
         let m = model().expect("assets/local-router.bin didn't read");
         assert!(m.bar > m.light && m.light > m.listen && m.listen > 0.0, "bars {} {} {}", m.bar, m.light, m.listen);
         assert!(m.temperature >= 1.0);
@@ -651,6 +666,9 @@ mod tests {
     /// alone; with someone else talking, or a video playing, it is.
     #[test]
     fn a_lone_hey_shows_pano_listening() {
+        if not_built_in() {
+            return;
+        }
         let j = judge("Hey.", &[], &[], false, false, &Signals::default()).expect("model");
         let step = after_ignore(Some(&j), word_count("Hey."), &Signals::default());
         assert!(matches!(step, Step::Light | Step::Listen), "{step:?} at {:.3}", j.for_pano);
@@ -686,6 +704,9 @@ mod tests {
     /// leaves it to Projord's router, which has the ring in its request.
     #[test]
     fn heard_over_a_ring_goes_to_the_router() {
+        if not_built_in() {
+            return;
+        }
         let ring = Signals { computer_sound: Some(true), since_pano_s: Some(100.0), loudness: Some(0), ring: Some(Ring { kind: "timer", for_s: 101.0 }), ..Default::default() };
         let j = judge("App timer.", &[], &[], false, false, &ring).expect("model");
         assert!(j.ringing);

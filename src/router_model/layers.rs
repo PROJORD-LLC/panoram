@@ -243,6 +243,11 @@ fn l2norm(x: &mut [f32]) {
     x.iter_mut().for_each(|v| *v *= r);
 }
 
+/// A model file to read tensors from: on disk, or opened into memory.
+trait ReadSeek: std::io::Read + std::io::Seek {}
+
+impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
+
 fn mm(w: &QMatMul, x: &Tensor) -> Result<Vec<f32>> {
     Ok(w.forward(x)?.flatten_all()?.to_vec1::<f32>()?)
 }
@@ -250,7 +255,12 @@ fn mm(w: &QMatMul, x: &Tensor) -> Result<Vec<f32>> {
 impl Model {
     /// Reads a model file written by the packer.
     pub fn load(path: &std::path::Path) -> Result<Model> {
-        let mut f = std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?);
+        // A version from Projord is locked on disk (own_models.rs): opened into memory first.
+        let mut f: Box<dyn ReadSeek> = if crate::own_models::is_locked(path) {
+            Box::new(std::io::Cursor::new(crate::own_models::read(path)?))
+        } else {
+            Box::new(std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?))
+        };
         let c = gguf_file::Content::read(&mut f).map_err(|e| anyhow!("reading {}: {e}", path.display()))?;
         let cfg = Config::from_gguf(&c)?;
         let text = |k: &str| match c.metadata.get(k) {

@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 /// with the `setup-model` feature, which is on exactly when a version is approved; otherwise
 /// Panoram doesn't carry the 2 MB. Tests always read it.
 #[cfg(any(test, feature = "setup-model"))]
-static BYTES: &[u8] = include_bytes!("../assets/setup.bin");
+static BYTES: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/setup.bin"));
 #[cfg(not(any(test, feature = "setup-model")))]
 static BYTES: &[u8] = &[];
 
@@ -47,6 +47,12 @@ pub const RELEASE: Option<Release> = Some(Release {
 
 fn sha256(b: &[u8]) -> String {
     crate::fetch::hex(&Sha256::digest(b))
+}
+
+/// In tests: whether this build doesn't carry the setup model (own_models.rs `not_built_in`).
+#[cfg(test)]
+pub fn not_built_in() -> bool {
+    crate::own_models::not_built_in(BYTES, "setup.bin")
 }
 
 /// The built-in version, whether or not it's approved (for measuring it).
@@ -113,7 +119,7 @@ fn from_update() -> Option<&'static Model> {
     M.get_or_init(|| {
         crate::updates::take(&crate::updates::SETUP);
         let path = crate::updates::file(&crate::updates::SETUP, "setup.bin")?;
-        let m = std::fs::read(&path).ok().and_then(|b| Model::parse(&b)).filter(fits);
+        let m = crate::own_models::read(&path).ok().and_then(|b| Model::parse(&b)).filter(fits);
         if m.is_none() {
             crate::updates::refuse(&crate::updates::SETUP, &anyhow::anyhow!("setup.bin doesn't have every step's head"));
         } else {
@@ -132,6 +138,9 @@ mod tests {
     /// and an approval names exactly this file.
     #[test]
     fn built_in_version_loads() {
+        if crate::own_models::not_built_in(BYTES, "setup.bin") {
+            return;
+        }
         let m = candidate().expect("assets/setup.bin didn't load");
         for step in crate::setup_ai::every_step() {
             let head = crate::setup_ai::head(&step);

@@ -237,12 +237,21 @@ pub struct Kind {
     pub max_bytes: u64,
     /// Where it changes over, in words (for the docs and the log).
     pub swaps: &'static str,
+    /// One of Projord's own models, locked on this computer once it's checked (own_models.rs) and
+    /// read through it. Off for the models whose loaders read a folder of files themselves
+    /// (hearing, voice, voice print; none published yet) and for data that isn't a model.
+    pub locked: bool,
 }
 
 const MB: u64 = 1024 * 1024;
 
 const fn model(name: &'static str, shipped: u64, files: &'static [&'static str], max_bytes: u64, swaps: &'static str) -> Kind {
-    Kind { group: &MODELS, name: std::borrow::Cow::Borrowed(name), shipped, files: Files::Only(files), max_bytes, swaps }
+    Kind { group: &MODELS, name: std::borrow::Cow::Borrowed(name), shipped, files: Files::Only(files), max_bytes, swaps, locked: true }
+}
+
+/// [`model`], kept as it came on this computer.
+const fn open_model(name: &'static str, shipped: u64, files: &'static [&'static str], max_bytes: u64, swaps: &'static str) -> Kind {
+    Kind { group: &MODELS, name: std::borrow::Cow::Borrowed(name), shipped, files: Files::Only(files), max_bytes, swaps, locked: false }
 }
 
 /// The item called `name` in `group`: a plain name (lowercase letters, digits and dashes), else None.
@@ -250,7 +259,7 @@ pub fn named(group: &'static Group, name: &str) -> Option<Kind> {
     if !plain_name(name) || name.contains(['.', '_']) {
         return None;
     }
-    Some(Kind { group, name: name.to_string().into(), shipped: 0, files: group.item_files, max_bytes: group.item_max, swaps: group.item_swaps })
+    Some(Kind { group, name: name.to_string().into(), shipped: 0, files: group.item_files, max_bytes: group.item_max, swaps: group.item_swaps, locked: false })
 }
 
 impl Kind {
@@ -265,9 +274,9 @@ impl Kind {
     }
 }
 
-pub const HEARING: Kind = model("hearing", 0, &["config.json", "tokenizer.json", "model-q.safetensors"], 600 * MB, "between utterances");
-pub const VOICE: Kind = model("voice", 0, &["kokoro.safetensors"], 600 * MB, "between replies");
-pub const VOICEPRINT: Kind = model(
+pub const HEARING: Kind = open_model("hearing", 0, &["config.json", "tokenizer.json", "model-q.safetensors"], 600 * MB, "between utterances");
+pub const VOICE: Kind = open_model("voice", 0, &["kokoro.safetensors"], 600 * MB, "between replies");
+pub const VOICEPRINT: Kind = open_model(
     "voiceprint",
     0,
     &["voiceprint.onnx"],
@@ -292,7 +301,7 @@ pub const PROJORD_GAME_FILLER: Kind = model("projord-game-filler", 0, &["filler.
 
 /// The starting pauses every new person's waits start from (turn_wait.rs), rebuilt from Training
 /// Program members' pause counts by Gate's "Starting pauses" card: numbers only, no model.
-pub const TURN_WAIT: Kind = model("turn-wait", 0, &["pauses-start.json"], MB, "at the next start");
+pub const TURN_WAIT: Kind = open_model("turn-wait", 0, &["pauses-start.json"], MB, "at the next start");
 
 pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER, &TURN_WAIT];
 
@@ -487,14 +496,20 @@ pub trait Source {
     fn file(&self, kind: &Kind, version: u64, name: &str, limit: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()>;
 }
 
-/// Ok when `url` is HTTPS on [`HOST`], on the usual port, with no user name.
+/// The accounts service, whose signed links (own_models.rs) serve Projord's own model files under
+/// /models/.
+const LINK_HOST: &str = "accounts.projord.com";
+
+/// Ok when `url` is HTTPS on [`HOST`] (or a signed link's /models/ on [`LINK_HOST`]), on the usual
+/// port, with no user name.
 fn allowed(url: &str) -> Result<()> {
     let uri: ureq::http::Uri = url.parse().with_context(|| format!("not an address: {url}"))?;
     let authority = uri.authority().ok_or_else(|| anyhow!("no host in {url}"))?;
     if uri.scheme_str() != Some("https") || authority.as_str().contains('@') || authority.port_u16().is_some_and(|p| p != 443) {
         bail!("{url} isn't a plain HTTPS address");
     }
-    if !authority.host().eq_ignore_ascii_case(HOST) {
+    let link = authority.host().eq_ignore_ascii_case(LINK_HOST) && uri.path().starts_with("/models/");
+    if !authority.host().eq_ignore_ascii_case(HOST) && !link {
         bail!("{} isn't Projord's download host", authority.host());
     }
     Ok(())
@@ -535,8 +550,24 @@ impl Source for Server {
     }
 
     fn file(&self, kind: &Kind, version: u64, name: &str, limit: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()> {
-        let url = format!("{}/{}/{version}/{name}", kind.group.base, kind.name); // gate: Server::get checks it
-        let mut res = self.get(&url)?.ok_or_else(|| anyhow!("{url} isn't there"))?;
+        let path = format!("{}/{version}/{name}", kind.name);
+        // Projord's own models come through a link signed for this account first (own_models.rs).
+        let mut signed = None;
+        if kind.group.name == MODELS.name {
+            if let Some(base) = crate::own_models::signed("updates") {
+                let url = format!("{base}/{path}"); // gate: Server::get checks it
+                match self.get(&url) {
+                    Ok(r) => signed = r,
+                    Err(e) => log(&format!("{}: the signed link failed ({e:#})", kind.name)),
+                }
+            }
+        }
+        let url = format!("{}/{path}", kind.group.base); // gate: Server::get checks it
+        let mut res = match signed {
+            Some(r) => r,
+            None if crate::own_models::PUBLIC_TOO || kind.group.name != MODELS.name => self.get(&url)?.ok_or_else(|| anyhow!("{url} isn't there"))?,
+            None => bail!("{} version {version} isn't available through this account", kind.name),
+        };
         let mut body = res.body_mut().with_config().limit(limit + 1).reader();
         let mut buf = vec![0u8; 256 * 1024];
         loop {
@@ -642,7 +673,9 @@ impl Store {
     /// checked as they arrived).
     fn on_disk(&self, kind: &Kind, v: &Version) -> bool {
         let dir = self.folder(kind, v.version);
-        v.files.iter().all(|f| std::fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
+        v.files.iter().all(|f| {
+            std::fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size || kind.locked && m.len() == crate::own_models::locked_len(f.size))
+        })
     }
 
     /// The folder of the version in use, or None for the one shipped with the app.
@@ -720,7 +753,11 @@ impl Store {
         std::fs::create_dir_all(&dir)?;
         for f in &m.files {
             let to = dir.join(&f.name);
-            if std::fs::metadata(&to).is_ok_and(|md| md.len() == f.size) && sha_of(&to).is_ok_and(|s| s.eq_ignore_ascii_case(&f.sha256)) {
+            let here = std::fs::metadata(&to).is_ok_and(|md| md.len() == f.size || kind.locked && md.len() == crate::own_models::locked_len(f.size));
+            if here && crate::own_models::sha256(&to).is_ok_and(|s| s.eq_ignore_ascii_case(&f.sha256)) {
+                if kind.locked {
+                    crate::own_models::lock(&to)?;
+                }
                 continue;
             }
             let part = dir.join(format!("{}.part", f.name));
@@ -739,6 +776,9 @@ impl Store {
                 bail!("{} came {size} bytes with SHA-256 {sha}, not the signed {} bytes {}", f.name, f.size, f.sha256);
             }
             std::fs::rename(&part, &to)?;
+            if kind.locked {
+                crate::own_models::lock(&to)?;
+            }
         }
         e.serial = m.serial;
         e.revoked = merged(&e.revoked, &m.revoked);
@@ -786,13 +826,6 @@ impl Write for Hashing {
     fn flush(&mut self) -> std::io::Result<()> {
         self.file.flush()
     }
-}
-
-fn sha_of(path: &Path) -> Result<String> {
-    let mut f = std::fs::File::open(path)?;
-    let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h)?;
-    Ok(crate::fetch::hex(&h.finalize()))
 }
 
 fn log(line: &str) {
@@ -1141,7 +1174,7 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
             format!("routed \"Open Chrome.\": {label} ({:.0}%)", p * 100.0)
         }
         "setup" => {
-            let bytes = std::fs::read(dir.join("setup.bin"))?;
+            let bytes = crate::own_models::read(&dir.join("setup.bin"))?;
             let m = crate::understand::Model::parse(&bytes).ok_or_else(|| anyhow!("setup.bin doesn't load"))?;
             if !crate::setup_model::fits(&m) {
                 bail!("setup.bin doesn't have a head with exactly each setup step's tools");
@@ -1366,7 +1399,10 @@ mod tests {
     #[test]
     fn only_https_from_projords_download_host() {
         assert!(allowed("https://builds.projord.com/models/updates/wake.json").is_ok());
+        assert!(allowed("https://accounts.projord.com/models/t.1.s/updates/wake/1/wake.onnx").is_ok(), "a signed link");
         for bad in [
+            "https://accounts.projord.com/api/me",
+            "http://accounts.projord.com/models/t/updates/wake/1/wake.onnx",
             "http://builds.projord.com/models/updates/wake.json",
             "https://builds.projord.com:8443/x",
             "https://user@builds.projord.com/x",
@@ -1427,6 +1463,29 @@ mod tests {
         assert_eq!(again.active(&WAKE).map(|a| a.0), Some(1));
         assert!(again.take(&WAKE));
         assert_eq!(again.active(&WAKE), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Projord's own model is locked on this computer once it arrives, still counts as there, and
+    /// reads back as the signed file.
+    #[test]
+    fn a_downloaded_model_is_locked_here() {
+        crate::vault::reset_session();
+        crate::vault::store::set_available(true);
+        crate::computer_key::public_key().unwrap();
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        assert!(s.take(&WAKE));
+        let (_, dir) = s.active(&WAKE).expect("a locked file still counts as there");
+        let file = dir.join("wake.onnx");
+        assert!(crate::own_models::is_locked(&file));
+        assert_ne!(std::fs::read(&file).unwrap(), BODY);
+        assert_eq!(crate::own_models::read(&file).unwrap(), BODY);
+        crate::computer_key::delete();
         let _ = std::fs::remove_dir_all(root);
     }
 

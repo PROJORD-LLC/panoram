@@ -18,7 +18,7 @@
 use std::sync::OnceLock;
 
 /// The model, built into Panoram.
-static MODEL_BYTES: &[u8] = include_bytes!("../assets/understand.bin");
+static MODEL_BYTES: &[u8] = include_bytes!(concat!(env!("PANORAM_OWN_MODELS"), "/understand.bin"));
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
@@ -252,6 +252,12 @@ fn features(text: &str, v2: bool) -> Vec<String> {
     out
 }
 
+/// In tests: whether this build doesn't carry the model (own_models.rs `not_built_in`).
+#[cfg(test)]
+pub fn not_built_in() -> bool {
+    crate::own_models::not_built_in(MODEL_BYTES, "understand.bin")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +282,9 @@ mod tests {
 
     #[test]
     fn loads_and_picks() {
+        if crate::own_models::not_built_in(MODEL_BYTES, "understand.bin") {
+            return;
+        }
         assert!(model().is_some(), "assets/understand.bin didn't load");
         // Never an agreement: agreeing words are nothing here.
         assert_eq!(meant(Step::Terms, "Yeah sure, fine.", None), None);
@@ -289,6 +298,9 @@ mod tests {
     /// training line in the training data's dev set and the gate.
     #[test]
     fn never_an_agreement() {
+        if not_built_in() {
+            return;
+        }
         let m = model().unwrap();
         assert_eq!(m.labels("terms").unwrap(), ["repeat", "ask", "none"]);
         assert_eq!(m.labels("training").unwrap(), ["decline", "ask", "none"]);

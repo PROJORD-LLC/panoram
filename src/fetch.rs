@@ -37,11 +37,19 @@ pub struct File {
     /// The whole file's SHA-256 (lowercase hex), from Panoram's code. Always set: a file without
     /// one is never downloaded.
     pub sha256: String,
+    /// One of Projord's own models: locked on this computer once checked (own_models.rs).
+    pub locked: bool,
 }
 
 impl File {
     pub fn new(name: &str, to: impl Into<PathBuf>, sha256: &str) -> File {
-        File { name: name.to_string(), to: to.into(), sha256: sha256.to_lowercase() }
+        File { name: name.to_string(), to: to.into(), sha256: sha256.to_lowercase(), locked: false }
+    }
+
+    /// Kept locked on this computer (own_models.rs): for Projord's own models.
+    pub fn locked(mut self) -> File {
+        self.locked = true;
+        self
     }
 }
 
@@ -262,6 +270,9 @@ fn get_missing(missing: &[&File], sources: &[&str], cancel: &AtomicBool, shown: 
         }
         // Parts kept from a source that failed aren't needed now.
         let _ = std::fs::remove_dir_all(parts_dir(&f.to));
+        if f.locked {
+            crate::own_models::lock(&f.to)?;
+        }
         remember(f)?;
     }
     Ok(())
@@ -492,11 +503,19 @@ pub fn is_checked(f: &File) -> bool {
     let record = load_checked(dir);
     if let Some(s) = record.0.get(&key(f)) {
         if s.size == size && s.modified == modified {
+            if s.sha256 == f.sha256 && f.locked && !crate::own_models::is_locked(&f.to) {
+                // Checked before locking came in: locked now, if this computer has a key.
+                if crate::own_models::lock(&f.to).is_ok() && crate::own_models::is_locked(&f.to) {
+                    return remember(f).is_ok();
+                }
+            }
             return s.sha256 == f.sha256;
         }
     }
-    match sha_of(&f.to) {
-        Ok(sha) if sha == f.sha256 => remember(f).is_ok(),
+    let sha = if f.locked { crate::own_models::sha256(&f.to) } else { sha_of(&f.to) };
+    match sha {
+        // One of Projord's own models from before locking is locked now.
+        Ok(sha) if sha == f.sha256 => (!f.locked || crate::own_models::lock(&f.to).is_ok()) && remember(f).is_ok(),
         _ => false,
     }
 }
@@ -521,7 +540,7 @@ fn from_bundle(f: &File) -> bool {
     }
     let _shown = Shown::new("", true, &|_| {});
     match crate::bundle::copy_out(&f.sha256, &f.to) {
-        Ok(true) => remember(f).is_ok(),
+        Ok(true) => (!f.locked || crate::own_models::lock(&f.to).is_ok()) && remember(f).is_ok(),
         Ok(false) => false,
         Err(e) => {
             crate::logs::append("download", &format!("{} from the full build: {e:#}", f.name));
@@ -635,6 +654,33 @@ pub(crate) mod tests {
         get("test", &[&format!("{}/m", server2.url)], &[f2.clone()], &AtomicBool::new(false), &|_| {}).unwrap();
         assert_eq!(std::fs::read(&f2.to).unwrap(), other);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Projord's own model is locked once it's checked, still counts as checked, and reads back
+    /// whole; one from before locking is locked the next time it's checked.
+    #[test]
+    fn own_models_are_locked_once_checked() {
+        crate::vault::reset_session();
+        crate::vault::store::set_available(true);
+        crate::computer_key::public_key().unwrap();
+        let d = data();
+        let server = serve(HashMap::from([("/m/own.bin".to_string(), d.clone())]));
+        let dir = temp();
+        let f = File::new("own.bin", dir.join("own.bin"), &sha(&d)).locked();
+        get("test", &[&format!("{}/m", server.url)], &[f.clone()], &AtomicBool::new(false), &|_| {}).unwrap();
+        assert!(crate::own_models::is_locked(&f.to));
+        assert!(is_checked(&f));
+        assert_eq!(crate::own_models::read(&f.to).unwrap(), d);
+        // From before locking: plain, with its check recorded.
+        let old = File::new("old.bin", dir.join("old.bin"), &sha(&d));
+        std::fs::write(&old.to, &d).unwrap();
+        assert!(is_checked(&old));
+        assert!(!crate::own_models::is_locked(&old.to));
+        let old = old.locked();
+        assert!(is_checked(&old));
+        assert!(crate::own_models::is_locked(&old.to));
+        assert!(is_checked(&old), "the new record holds");
+        crate::computer_key::delete();
     }
 
     #[test]

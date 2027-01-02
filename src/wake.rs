@@ -75,7 +75,7 @@ pub fn dir() -> PathBuf {
 }
 
 fn published() -> crate::fetch::File {
-    crate::fetch::File::new(FILE, dir().join(FILE), SHA256)
+    crate::fetch::File::new(FILE, dir().join(FILE), SHA256).locked()
 }
 
 /// The model to use, if there is one: PANORAM_WAKE_MODEL names a file to try (a run from the
@@ -124,7 +124,9 @@ fn fetch_soon() {
     }
     let _ = std::thread::Builder::new().name("wake model".into()).spawn(|| {
         let stop = AtomicBool::new(false);
-        if let Err(e) = crate::fetch::get("Pano's name model", &[REPO], &[published()], &stop, &|_| {}) { // gate: fetch::get checks each source
+        let sources = crate::own_models::sources(REPO); // gate: fetch::get checks each source
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        if let Err(e) = crate::fetch::get("Pano's name model", &sources, &[published()], &stop, &|_| {}) { // gate: fetch::get checks each source
             crate::logs::append("note", &format!("Pano's name model didn't download ({e:#}); the speech model listens for the name."));
         }
     });
@@ -141,7 +143,8 @@ pub struct Model {
 
 impl Model {
     pub fn load(path: &Path) -> Result<Model> {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        // Opened into memory: Projord's own models are locked on disk (own_models.rs).
+        let bytes = crate::own_models::read(path).with_context(|| format!("reading {}", path.display()))?;
         Model::from_bytes(&bytes)
     }
 

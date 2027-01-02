@@ -399,8 +399,12 @@ mod tests {
     use serde_json::Value;
     use std::time::{Duration, Instant};
 
-    fn candidate() -> &'static crate::understand::Model {
-        crate::setup_model::candidate().expect("assets/setup.bin didn't load")
+    /// The built-in setup model; None (the test stops) when this build doesn't carry it.
+    fn candidate() -> Option<&'static crate::understand::Model> {
+        if crate::setup_model::not_built_in() {
+            return None;
+        }
+        Some(crate::setup_model::candidate().expect("assets/setup.bin didn't load"))
     }
 
     #[test]
@@ -451,7 +455,7 @@ mod tests {
     /// The setup model at the name step: the tool, and the lines always Projord's.
     #[test]
     fn the_setup_model_picks_a_tool() {
-        let m = candidate();
+        let Some(m) = candidate() else { return };
         let a = decide(m, &Step::Name(None), "What's an API key?").unwrap();
         assert_eq!((a.tool, a.say.as_str()), (Tool::Answer(Topic::Keys), answer_line(Topic::Keys).as_str()));
         // An unsure action is asked about first, with a question written here.
@@ -469,7 +473,7 @@ mod tests {
             "Open Chrome.", "Pano, open Spotify for me.", "Can you search for flights to Paris?", "Send an email to my boss.", "Play some music.",
             "What's the weather like tomorrow?", "Close this window.", "Type hello world.", "Go to YouTube.", "Remind me to call Mum at five.",
         ];
-        let m = candidate();
+        let Some(m) = candidate() else { return };
         for said in requests {
             assert!(is_request(said), "{said}");
             for step in every_step() {
