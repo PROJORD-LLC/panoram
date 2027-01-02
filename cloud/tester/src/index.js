@@ -36,7 +36,8 @@ import { testerCheck } from "../../shared/health-checks.js";
 //
 // Nothing a copy says about itself is trusted: Panoram is open source, so any request may come from
 // a changed copy or a script. What ties a member to a person is their Projord account, checked with
-// Projord's accounts service (account_token, a Projord access token: verifiedAccount). Each account
+// Projord's accounts service (account_token, a Projord access token, with account_proof when the
+// token is bound to the computer's session key: verifiedAccount). Each account
 // is one member (accounts/<hash>.json, the SHA-256 of the account id; deleted when the member
 // leaves), so the daily upload limit (MAX_DAY) and the trainer's cap on one member's share of a
 // round are per account. Copies released before this send no account token (the "legacy" path):
@@ -174,15 +175,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // until the path is removed. Real joins are far below it (Projord's own copies, a few a week).
 export const LEGACY_JOINS_PER_DAY = 10;
 const ACCOUNTS_URL = "https://accounts.projord.com";
+// A Projord-Proof header's characters: v1.<ts>.<nonce>.<key>.<signature>, all base64url or digits.
+const PROOF_RE = /^v1\.[0-9]{1,16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 /** The Projord account a request's access token belongs to, as { id, key } (key: the SHA-256 of
  * the id, the only form stored here), or null when the token isn't one Projord's accounts service
- * accepts now (expired, signed out, the account deactivated). Asked of the accounts service
- * itself (GET /api/me), never read from the token alone. */
-export async function verifiedAccount(env, token) {
+ * accepts now (expired, signed out, the account deactivated, or bound to a computer's session key
+ * with no valid proof by it). Asked of the accounts service itself (GET /api/me), never read from
+ * the token alone.
+ *
+ * proof: the copy's Projord-Proof for GET /api/me with this token (account_proof), made by the
+ * session key the token is bound to. It goes to the accounts service as the header, which checks
+ * it as it checks every signed-in request there (projord-accounts worker/proof.js): a copied token
+ * without the key that made it is refused. The check stays there, with the session's current key
+ * and the used nonces; a token that isn't bound needs no proof. */
+export async function verifiedAccount(env, token, proof = null) {
   if (typeof token !== "string" || token.length < 20 || token.length > 4096 || /\s/.test(token)) return null;
+  if (proof != null && (typeof proof !== "string" || proof.length > 512 || !PROOF_RE.test(proof))) return null;
   try {
-    const req = new Request(`${env.ACCOUNTS_URL || ACCOUNTS_URL}/api/me`, { headers: { authorization: `Bearer ${token}` } });
+    const headers = { authorization: `Bearer ${token}`, ...(proof ? { "projord-proof": proof } : {}) };
+    const req = new Request(`${env.ACCOUNTS_URL || ACCOUNTS_URL}/api/me`, { headers });
     const res = env.ACCOUNTS ? await env.ACCOUNTS.fetch(req) : await fetch(req);
     if (res.status !== 200) return null;
     const id = String((await res.json())?.id || "").toLowerCase();
@@ -777,7 +789,7 @@ export default {
       // The Projord account, checked with the accounts service; none from copies released before
       // it was sent (the legacy path).
       const sentAccount = body.account_token != null;
-      const account = sentAccount ? await verifiedAccount(env, body.account_token) : null;
+      const account = sentAccount ? await verifiedAccount(env, body.account_token, body.account_proof) : null;
       console.log(JSON.stringify({ route: "join", path: sentAccount ? "account" : "legacy", account_ok: !!account }));
       if (sentAccount && !account) return fail(403, "Projord couldn't confirm your Projord account. Sign in to Projord in Panoram and try again.");
       if (await banned(env, account?.key, r.install_id)) return fail(403, "This Projord account can't join the Training Program.");
@@ -867,7 +879,7 @@ export default {
       // A member who joined without an account (the legacy path) is tied to it here, when the
       // account has no member yet; one tied already must agree from that account.
       const sentAccount = body.account_token != null;
-      const account = sentAccount ? await verifiedAccount(env, body.account_token) : null;
+      const account = sentAccount ? await verifiedAccount(env, body.account_token, body.account_proof) : null;
       console.log(JSON.stringify({ route: "terms", path: sentAccount ? "account" : "legacy", account_ok: !!account }));
       if (sentAccount && !account) return fail(403, "Projord couldn't confirm your Projord account. Sign in to Projord in Panoram and try again.");
       if (account && record.account && record.account !== account.key)

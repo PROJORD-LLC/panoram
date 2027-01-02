@@ -633,20 +633,25 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     async delete(keys) { for (const key of [].concat(keys)) store.delete(key); },
     async list({ prefix }) { return { objects: [...store.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false }; },
   };
-  // The accounts service: two good tokens, anything else refused.
+  // The accounts service: two good tokens and one bound to a session key, anything else refused.
+  const CAROL_PROOF = "v1.1700000000000.AAAAAAAAAAAAAAAAAAAAAA.carolkey.carolsig";
   const ACCOUNTS = {
     seen: [],
     async fetch(req) {
       this.seen.push(new URL(req.url).pathname);
-      const id = { "token-of-alice-0000000000": "11111111-1111-4111-8111-111111111111", "token-of-bob-00000000000000": "22222222-2222-4222-8222-222222222222" }[
-        (req.headers.get("authorization") || "").slice(7)
-      ];
+      const token = (req.headers.get("authorization") || "").slice(7);
+      // Carol's token is bound to her computer's session key: it needs that key's proof, as there.
+      if (token === "token-of-carol-bound-000000")
+        return req.headers.get("projord-proof") === CAROL_PROOF
+          ? Response.json({ id: "33333333-3333-4333-8333-333333333333", email: "x@example.com" })
+          : Response.json({ error: "proof_needed" }, { status: 401 });
+      const id = { "token-of-alice-0000000000": "11111111-1111-4111-8111-111111111111", "token-of-bob-00000000000000": "22222222-2222-4222-8222-222222222222" }[token];
       return id ? Response.json({ id, email: "x@example.com" }) : Response.json({ error: "signed_out" }, { status: 401 });
     },
   };
   const env = { BUCKET, ACCOUNTS, PROJORD_TESTER_TOKEN_SECRET: "t".repeat(40), PROJORD_TRAINER_WRITE_SECRET: "w".repeat(40), JOIN_LIMIT: { async limit() { return { success: true }; } } };
-  const join = (agreement, account_token) =>
-    worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms: TERMS_VERSION, agreement, ...(account_token !== undefined ? { account_token } : {}) }) }), { cf: { country: "US" } }), env);
+  const join = (agreement, account_token, account_proof) =>
+    worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms: TERMS_VERSION, agreement, ...(account_token !== undefined ? { account_token } : {}), ...(account_proof !== undefined ? { account_proof } : {}) }) }), { cf: { country: "US" } }), env);
 
   let r = await join(receipt(copy(1)), "token-of-alice-0000000000");
   assert.equal(r.status, 200);
@@ -662,6 +667,11 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   // A token the accounts service doesn't accept is refused, not taken as the legacy path.
   assert.equal((await join(receipt(copy(3)), "forged-token-0000000000000")).status, 403);
   assert.equal((await join(receipt(copy(3)), 42)).status, 403);
+  // A token bound to a session key joins only with that key's proof, which goes to the accounts service.
+  assert.equal((await join(receipt(copy(7)), "token-of-carol-bound-000000")).status, 403, "a copied bound token, no proof");
+  assert.equal((await join(receipt(copy(7)), "token-of-carol-bound-000000", "v1.1700000000000.AAAAAAAAAAAAAAAAAAAAAA.carolkey.forged")).status, 403, "a wrong proof");
+  assert.equal((await join(receipt(copy(7)), "token-of-carol-bound-000000", "v1.1.x.y.z\nhost: evil")).status, 403, "a malformed proof isn't sent on");
+  assert.equal((await join(receipt(copy(7)), "token-of-carol-bound-000000", CAROL_PROOF)).status, 200, "with its proof");
   // Another account on a copy that was Alice's is a new member.
   r = await join(receipt(copy(2)), "token-of-bob-00000000000000");
   const bob = await r.json();

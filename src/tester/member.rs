@@ -61,7 +61,10 @@ pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     let res = agent(30)
         .post(url)
         .header("Authorization", format!("Bearer {token}"))
-        .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement, "account_token": account_token() }))
+        .send_json({
+            let (account_token, account_proof) = account_fields();
+            serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement, "account_token": account_token, "account_proof": account_proof })
+        })
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
     answer(res).map_err(|(_, m)| anyhow!(m))?;
     with(true, |s| {
@@ -296,15 +299,21 @@ pub(super) fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::
     }
 }
 
-/// The Projord account's access token, sent when joining and agreeing: the service asks Projord's
-/// accounts service whose it is, and each account is one member. None when nobody is signed in:
-/// the field is then null, which the service takes as a copy that sends no account.
-fn account_token() -> Option<String> {
-    crate::account::access_token().ok().flatten()
+/// The Projord account, sent when joining and agreeing: the access token (`account_token`), which
+/// the service asks Projord's accounts service about (each account is one member), and, when the
+/// session is bound to this run's session key (session_key.rs), that key's proof for the accounts
+/// service's `GET /api/me` with it (`account_proof`), which the service sends on with the question,
+/// so a copied token is refused there. The token is null when nobody is signed in, which the
+/// service takes as a copy that sends no account; the proof is null for an unbound session.
+fn account_fields() -> (Option<String>, Option<String>) {
+    let token = crate::account::access_token().ok().flatten();
+    let me = format!("{}/api/me", crate::account::ACCOUNTS_URL); // gate: only signed, never sent here
+    let proof = token.as_deref().and_then(|t| crate::session_key::proof("GET", &me, b"", t));
+    (token, proof)
 }
 
 /// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs) and the
-/// Projord account (account_token): the service requires the receipt, uses each receipt once,
+/// Projord account (account_fields): the service requires the receipt, uses each receipt once,
 /// checks the account with Projord and where the connection comes from.
 pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     if let Some(why) = unsupported() {
@@ -312,13 +321,15 @@ pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     }
     let url = format!("{SERVICE}/v1/join");
     crate::gate::check(&url)?;
+    let (account_token, account_proof) = account_fields();
     let res = agent(30)
         .post(url)
         .send_json(serde_json::json!({
             "terms": TERMS_VERSION,
             "app_version": env!("CARGO_PKG_VERSION"),
             "agreement": agreement,
-            "account_token": account_token(),
+            "account_token": account_token,
+            "account_proof": account_proof,
         }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
     let body = answer(res).map_err(|(_, m)| anyhow!(m))?;
