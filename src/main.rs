@@ -68,6 +68,8 @@ mod exact;
 mod flights;
 mod calling;
 mod people;
+mod texts_in;
+mod meetings;
 mod weather;
 mod found_sounds;
 mod game;
@@ -1101,6 +1103,10 @@ impl App {
                 self.cfg.save();
             }
             ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
+            ("people_and_phone", Value::Bool(on)) => {
+                self.cfg.people_off = !*on;
+                self.cfg.save();
+            }
             ("home_place", Value::String(p)) => crate::profile::set_home_place(p),
             ("language", Value::String(code)) => {
                 let Some(l) = lang::by_code(code) else { return };

@@ -1198,13 +1198,9 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     crate::interruptions::schedule_from_result(&format!("connector:{}", s.id), &out.structured);
     // People it named (a name with an address or number) are known for this session only
     // (people/), so "call Sara" finds the Sara a service just showed.
-    match &out.structured {
-        Some(v) => crate::people::note_from(&s.name, v),
-        None => {
-            if let Ok(v) = serde_json::from_str::<Value>(out.text.trim()) {
-                crate::people::note_from(&s.name, &v);
-            }
-        }
+    let answer = out.structured.clone().or_else(|| serde_json::from_str::<Value>(out.text.trim()).ok());
+    if let Some(v) = &answer {
+        crate::people::note_from(&s.name, v);
     }
     // Pictures go on a card beside the reply, with the service's name.
     let pictures: Vec<crate::widgets::list::Item> = out
@@ -1215,6 +1211,8 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
         .collect();
     let mut items = pictures;
     items.extend(builtin::cards_from_meta(&out.structured));
+    // The next meeting in a calendar or meeting service's answer (meetings.rs).
+    items.extend(answer.as_ref().and_then(crate::meetings::from_answer));
     if !items.is_empty() {
         builtin::stash(items);
     }

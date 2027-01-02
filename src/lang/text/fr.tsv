@@ -495,3 +495,5 @@ the {} widget	le widget {}
 Should I call {} at {}?	J'appelle {} au {} ?
 Should I call {}?	J'appelle le {} ?
 Should I text {} saying {}?	J'envoie un texto à {} pour dire {} ?
+{} with {}	{} avec {}
+{} with {} and {} more	{} avec {} et {} autres

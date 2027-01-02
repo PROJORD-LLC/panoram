@@ -73,6 +73,10 @@ pub struct Config {
     /// someone who had `share_usage` on.
     #[serde(default)]
     pub usage_merge_told: bool,
+    /// The user turned off contacts, calls and texts (people/, calling.rs): the
+    /// `people_and_phone` setting in the Projord account, on by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub people_off: bool,
     /// The user turned off starting Panoram with the computer (part K); on by default.
     #[serde(default)]
     pub autostart_off: bool,

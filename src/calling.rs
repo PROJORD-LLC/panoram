@@ -71,6 +71,9 @@ fn target(to: &str, find: &dyn Fn(&str) -> Vec<Person>) -> Result<Target, String
 
 /// The call_place tool: asks, then places the call.
 pub fn place_call(input: &Value) -> Result<String, String> {
+    if !people::allowed() {
+        return Err(people::OFF.into());
+    }
     let to = input.get("to").and_then(Value::as_str).unwrap_or_default();
     let t = target(to, &people::find)?;
     if !CAN_CALL {
@@ -88,6 +91,9 @@ pub fn place_call(input: &Value) -> Result<String, String> {
 
 /// The text_send tool: asks with the message, then sends it.
 pub fn send_text(input: &Value) -> Result<String, String> {
+    if !people::allowed() {
+        return Err(people::OFF.into());
+    }
     let to = input.get("to").and_then(Value::as_str).unwrap_or_default();
     let message = input.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty()).ok_or("text_send needs the message")?;
     let t = target(to, &people::find)?;

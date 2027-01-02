@@ -1191,9 +1191,10 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
                 }
             }
-            crate::people::TOOL | crate::calling::CALL_TOOL | crate::calling::TEXT_TOOL => {
+            crate::people::TOOL | crate::calling::CALL_TOOL | crate::calling::TEXT_TOOL | crate::texts_in::TOOL => {
                 let r = match call.action.as_str() {
                     crate::people::TOOL => crate::people::run(&call.input),
+                    crate::texts_in::TOOL => crate::texts_in::run(&call.input),
                     crate::calling::CALL_TOOL => crate::calling::place_call(&call.input),
                     _ => crate::calling::send_text(&call.input),
                 };

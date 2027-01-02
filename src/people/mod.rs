@@ -154,6 +154,15 @@ pub fn best(list: &[Person], said: &str) -> Vec<Person> {
     scored.into_iter().take(5).map(|(_, p)| p.clone()).collect()
 }
 
+/// Whether the `people_and_phone` setting (the Projord account, on by default) lets Pano look
+/// people up, call and text.
+pub fn allowed() -> bool {
+    !crate::config::Config::load().people_off
+}
+
+/// Said to the AI when the setting is off.
+pub const OFF: &str = "The user turned off contacts, calls and texts. They can turn it back on at accounts.projord.com, or ask you to change the setting.";
+
 /// People connected services named this session, in memory only.
 static SEEN: Mutex<Vec<Person>> = Mutex::new(Vec::new());
 /// At most this many are kept; the oldest go first.
@@ -162,6 +171,9 @@ const SEEN_MAX: usize = 500;
 /// A connected service's answer: every person in it (an object with a name and an email address
 /// or phone number) is remembered for this session, from that service.
 pub fn note_from(service: &str, answer: &Value) {
+    if !allowed() {
+        return;
+    }
     let mut found = vec![];
     people_in(answer, service, &mut found, 0);
     if found.is_empty() {
@@ -252,6 +264,9 @@ pub fn for_model(said: &str, found: &[Person]) -> String {
 
 /// The person_find tool.
 pub fn run(input: &Value) -> Result<String, String> {
+    if !allowed() {
+        return Err(OFF.into());
+    }
     let said = input.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("person_find needs the person's name")?;
     Ok(for_model(said, &find(said)))
 }
